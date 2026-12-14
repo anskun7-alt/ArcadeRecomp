@@ -1,0 +1,18 @@
+# never commit game data
+*.chd
+*.bin
+*.cue
+*.iso
+*.img
+*.wav
+*.flac
+build/
+work/
+extracted/
+# local analysis snapshots
+*.rea
+__pycache__/
+*.rom
+*.zip
+*.neo
+*.lo

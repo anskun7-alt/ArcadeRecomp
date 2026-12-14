@@ -1,0 +1,3 @@
+libretro/slang-shaders commit: 5abc83746610d90cced73d6fbe66538a2335fee1
+sonkun presets: new-sonkun-crt-guest-advanced-hd-presets-01-27-2025-v3
+files: 998

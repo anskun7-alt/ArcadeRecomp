@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Neo Geo Launcher
+Comment=Runs Neo Geo CD and cartridge games as statically recompiled native code
+Exec=neogeo-launcher
+Icon=neogeo-launcher
+Categories=Game;
+Terminal=false

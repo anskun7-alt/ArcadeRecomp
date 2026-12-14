@@ -1,0 +1,5 @@
+#!/bin/sh
+# AppImage entry point. The launcher finds its data relative to its own path (../share/neogeo-launcher) and
+# its bundled libraries through its RPATH ($ORIGIN/../lib), so no environment changes are needed here.
+HERE="$(dirname "$(readlink -f "$0")")"
+exec "$HERE/usr/bin/neogeo-launcher" "$@"

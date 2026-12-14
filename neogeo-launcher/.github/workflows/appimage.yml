@@ -1,0 +1,86 @@
+# Release builds: the Linux AppImage on an older Ubuntu (glibc 2.35, runs on most current distributions) and the
+# portable Windows package (MinGW cross build). Manual runs upload them as workflow artifacts; tags "v*" also
+# attach them to a GitHub release.
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  appimage:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake g++ pkg-config libsdl2-dev libgl-dev \
+            squashfs-tools file curl
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: appimagetool
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/appimagetool" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool"
+
+      - name: Build AppImage
+        env:
+          APPIMAGETOOL: ${{ runner.temp }}/appimagetool
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "v$(head -n1 VERSION)" ]; then
+            echo "tag ${GITHUB_REF_NAME} does not match VERSION $(head -n1 VERSION)" >&2; exit 1
+          fi
+          tools/build_appimage.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NeoGeoLauncher-AppImage
+          path: build/NeoGeoLauncher-*-x86_64.AppImage
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/NeoGeoLauncher-*-x86_64.AppImage
+
+  windows:
+    # portable Windows package, cross-built with MinGW (tools/build_windows.sh) in a Fedora container with the
+    # same packages as the development machine (MinGW GCC, Fedora's SDL2, Rust's windows-gnu target), so the
+    # published package matches the one tested locally
+    runs-on: ubuntu-24.04
+    container: fedora:45
+    steps:
+      - name: Build dependencies
+        run: |
+          dnf install -y --setopt=install_weak_deps=False git cmake make gcc gcc-c++ python3 curl findutils \
+            mingw64-gcc mingw64-gcc-c++ mingw64-SDL2 cargo rust-std-static-x86_64-pc-windows-gnu
+
+      - uses: actions/checkout@v4
+
+      - name: Build package
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "v$(head -n1 VERSION)" ]; then
+            echo "tag ${GITHUB_REF_NAME} does not match VERSION $(head -n1 VERSION)" >&2; exit 1
+          fi
+          tools/build_windows.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NeoGeoLauncher-Windows
+          path: build/NeoGeoLauncher-*-windows-x64.zip
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/NeoGeoLauncher-*-windows-x64.zip

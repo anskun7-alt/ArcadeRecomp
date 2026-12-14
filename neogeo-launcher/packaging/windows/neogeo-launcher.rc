@@ -1,0 +1,4 @@
+// Windows resources: icon and application manifest (UTF-8 code page, DPI awareness)
+#include <winuser.h>
+1 ICON "neogeo-launcher.ico"
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "neogeo-launcher.manifest"
