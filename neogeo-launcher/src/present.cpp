@@ -40,6 +40,7 @@ static PFNGLBLITFRAMEBUFFERPROC p_glBlitFramebuffer;
 #include "fullscreen.h"
 #include "ngcd.h"
 #include "neoui.h"
+#include "arcade_look.h"
 #include "controls_ui.h"
 
 #define LIBRA_RUNTIME_OPENGL
@@ -68,6 +69,7 @@ void present_state_slot_step(int d);
 void present_state_done(int action, bool ok, const char *msg);
 void present_auto_load_state(void);
 void present_notify(const char *msg);
+void present_wait(const char *line, const char *code);
 size_t hle_dips_text(char *buf, size_t n);
 const char *cart_title(const char *set, const char **year, const char **maker);
 int present_open(const char *game_path, int scale, bool fullscreen);
@@ -170,6 +172,12 @@ struct Param { std::string name, desc; float value, initial, minimum, maximum, s
 SDL_Window *win = nullptr;
 SDL_GLContext glctx = nullptr;
 GLuint tex_src = 0, fbo_src = 0, tex_out = 0, fbo_out = 0;
+/* ArcadeRecomp, SIDES: GLOW. The empty sides beside a 4:3 picture on a wide screen are filled with the game's own
+   picture, very blurred and dimmed (never the picture itself stretched) */
+GLuint tex_glow1 = 0, fbo_glow1 = 0, tex_glow2 = 0, fbo_glow2 = 0;
+int glow1_w = 0, glow1_h = 0, glow2_w = 0, glow2_h = 0;
+float side_left = 0, side_right = 1, side_top = 0, side_bottom = 1;   /* the picture's edges, as parts of the window */
+bool side_glow = false;
 int src_w = 0, src_h = 0, out_w = 0, out_h = 0;
 bool window_multisampled = false;
 size_t frame_count = 0;
@@ -315,6 +323,7 @@ void save_all()
     disk.fullscreen = cfg.fullscreen;
     disk.exclusive_fullscreen = cfg.exclusive_fullscreen;
     disk.scale_mode = cfg.scale_mode; disk.aspect = cfg.aspect; disk.smooth = cfg.smooth; disk.volume = cfg.volume;
+    disk.sides = cfg.sides;
     disk.fullscreen_integer_scale = cfg.fullscreen_integer_scale;
     disk.picture_width = cfg.picture_width;
     disk.shader_on = cfg.shader_on; disk.shader = cfg.shader; disk.shader_params = cfg.shader_params;
@@ -412,6 +421,15 @@ void target_rect(int dw, int dh, int w, int h, int &x, int &y, int &rw, int &rh)
 {
     double ar = cfg.aspect == ngl::ASPECT_4_3 ? 4.0 / 3.0 : (double)w / h;
     if (cfg.aspect == ngl::ASPECT_STRETCH) { x = 0; y = 0; rw = dw; rh = dh; return; }
+    if (cfg.aspect == ngl::ASPECT_WIDE || cfg.aspect == ngl::ASPECT_ZOOM) {
+        /* fills a wide window whole (as far as 21:9); a window that is not wider than 4:3 shows the plain 4:3 picture */
+        ar = 4.0 / 3.0;
+        if ((double)dw / dh > ar) {
+            rh = dh; rw = std::min(dw, (int)std::lround(dh * 21.0 / 9.0));
+            x = (dw - rw) / 2; y = 0;
+            return;
+        }
+    }
     if (cfg.scale_mode == ngl::SCALE_INTEGER && dh >= h && dw >= std::lround(h * ar)) {
         int k = dh / h;
         if (cfg.fullscreen_integer_scale && (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN))
@@ -426,9 +444,55 @@ void target_rect(int dw, int dh, int w, int h, int &x, int &y, int &rw, int &rh)
     x = (dw - rw) / 2; y = (dh - rh) / 2;
 }
 
+/* the last step of a wide picture: `fbo` holds the whole 4:3 picture, pw x ph, row 0 the top line.
+   ZOOM (ph > rh): the middle rows, 1:1. WIDE (pw < rw): the middle keeps nearly its shape and the edges are
+   stretched more, in strips of 16 window pixels (source x = a*u + (1-a)*u^3 for u from -1 to 1) */
+void blit_wide(GLuint fbo, int pw, int ph, int x, int gy, int rw, int rh)
+{
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    int cy = ph > rh ? (ph - rh) / 2 : 0, sh = std::min(ph, rh);
+    if (pw >= rw) {
+        glBlitFramebuffer(0, cy, pw, cy + sh, x, gy + rh, x + rw, gy, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    } else {
+        /* (wider than 16:9: a little more of the stretch goes to the middle, so the edges stay readable) */
+        const double a = std::clamp(1.15 + ((double)rw / pw - 4.0 / 3.0) * 0.5, 1.15, 1.32);
+        auto src = [&](int dx) {
+            double u = 2.0 * dx / rw - 1.0, s = a * u + (1.0 - a) * u * u * u;
+            return (int)std::lround((s + 1.0) / 2.0 * pw);
+        };
+        for (int dx = 0; dx < rw; dx += 16) {
+            int dx1 = std::min(rw, dx + 16), sx0 = src(dx), sx1 = src(dx1);
+            if (sx1 <= sx0) sx1 = sx0 + 1;
+            glBlitFramebuffer(sx0, cy, sx1, cy + sh, x + dx, gy + rh, x + dx1, gy, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        }
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+/* ArcadeRecomp: the last screen of the game, written when the game ends to the file the launcher named
+   (ARCADE_LAST_PICTURE): the game's picture on the launcher's home screen. A copy is taken every half second. */
+std::vector<uint32_t> last_screen;
+int last_screen_w = 0, last_screen_h = 0;
+void save_last_screen()
+{
+    const char *path = getenv("ARCADE_LAST_PICTURE");
+    if (!path || !*path || last_screen.empty() || frame_count < 600) return;   /* not the start-up screens */
+    SDL_Surface *sf = SDL_CreateRGBSurfaceWithFormatFrom(last_screen.data(), last_screen_w, last_screen_h, 32, last_screen_w * 4, SDL_PIXELFORMAT_XRGB8888);
+    if (!sf) return;
+    const std::string tmp = std::string(path) + ".tmp";
+    if (SDL_SaveBMP(sf, tmp.c_str()) == 0) { remove(path); rename(tmp.c_str(), path); }
+    SDL_FreeSurface(sf);
+}
+
 void draw_picture(const uint32_t *fb, int w, int h)
 {
     int dw, dh;
+    if (frame_count % 30 == 0 && !menu_open && w > 0 && h > 0) {
+        last_screen.assign(fb, fb + (size_t)w * h);
+        last_screen_w = w; last_screen_h = h;
+    }
+    if (frame_count % 1800 == 900) save_last_screen();   /* and every half minute, should the game be closed hard */
     SDL_GL_GetDrawableSize(win, &dw, &dh);
     int source_width = w;
     int width_mode = gcfg.picture_width == ngl::WIDTH_GLOBAL ? cfg.picture_width : gcfg.picture_width;
@@ -450,12 +514,43 @@ void draw_picture(const uint32_t *fb, int w, int h)
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
     if (rw <= 0 || rh <= 0) return;
+    side_glow = false;
+    if (cfg.sides == 1 && (rw < dw || rh < dh) && !window_multisampled) {
+        ensure_tex(tex_glow1, fbo_glow1, glow1_w, glow1_h, 64, 48, true);
+        ensure_tex(tex_glow2, fbo_glow2, glow2_w, glow2_h, 12, 9, true);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_src);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo_glow1);
+        glBlitFramebuffer(0, 0, w, h, 0, 0, 64, 48, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_glow1);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo_glow2);
+        glBlitFramebuffer(0, 0, 64, 48, 0, 0, 12, 9, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_glow2);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        glBlitFramebuffer(0, 0, 12, 9, 0, dh, dw, 0, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        side_glow = true;
+        side_left = (float)x / dw; side_right = (float)(x + rw) / dw;
+        side_top = (float)y / dh; side_bottom = (float)(y + rh) / dh;
+    }
     int gy = dh - y - rh;                         /* GL window coordinates: origin bottom left */
+    /* wide pictures: the whole 4:3 picture is made at pw x ph first, then blit_wide puts it into the window */
+    int pw = rw, ph = rh;
+    if (cfg.aspect == ngl::ASPECT_ZOOM) ph = std::max(rh, (int)std::lround(rw * 3.0 / 4.0));
+    if (cfg.aspect == ngl::ASPECT_WIDE && !window_multisampled) pw = std::min(rw, (int)std::lround(rh * 4.0 / 3.0));
+    bool wide = pw != rw || ph != rh;
+    if (wide && !chain) {
+        ensure_tex(tex_out, fbo_out, out_w, out_h, pw, ph, false);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_src);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo_out);
+        glBlitFramebuffer(0, 0, w, h, 0, 0, pw, ph, GL_COLOR_BUFFER_BIT, cfg.smooth ? GL_LINEAR : GL_NEAREST);
+        blit_wide(fbo_out, pw, ph, x, gy, rw, rh);
+        return;
+    }
     if (chain) {
-        ensure_tex(tex_out, fbo_out, out_w, out_h, rw, rh, false);
+        ensure_tex(tex_out, fbo_out, out_w, out_h, pw, ph, false);
         libra_image_gl_t in{ tex_src, GL_RGBA8, (uint32_t)w, (uint32_t)h };
-        libra_image_gl_t out{ tex_out, GL_RGBA8, (uint32_t)rw, (uint32_t)rh };
-        libra_viewport_t vp{ 0, 0, (uint32_t)rw, (uint32_t)rh };
+        libra_image_gl_t out{ tex_out, GL_RGBA8, (uint32_t)pw, (uint32_t)ph };
+        libra_viewport_t vp{ 0, 0, (uint32_t)pw, (uint32_t)ph };
         frame_gl_opt_t opt{};
         opt.version = LIBRASHADER_CURRENT_VERSION;
         opt.frame_direction = 1;
@@ -472,6 +567,7 @@ void draw_picture(const uint32_t *fb, int w, int h)
         } else {
             /* librashader keeps the input's row order (row 0 = top line): flip like the unshaded path */
             glDisable(GL_SCISSOR_TEST);
+            if (wide) { blit_wide(fbo_out, pw, ph, x, gy, rw, rh); return; }
             glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo_out);
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
             glBlitFramebuffer(0, 0, rw, rh, x, gy + rh, x + rw, gy, GL_COLOR_BUFFER_BIT, GL_NEAREST);
@@ -947,8 +1043,11 @@ void display_page()
             cfg.fullscreen_integer_scale = std::clamp(cfg.fullscreen_integer_scale + d, 0, ngl::MAX_FULLSCREEN_INTEGER_SCALE);
             menu_dirty = true;
         }, "Integer scaling only. Auto uses the largest scale that fits"));
-        rows.push_back(neoui::choice("ASPECT RATIO", { "4:3", "SQUARE PIXELS", "STRETCH" }, []() { return cfg.aspect; },
-                                     [](int v) { cfg.aspect = v; menu_dirty = true; }));
+        rows.push_back(neoui::choice("ASPECT RATIO", { "4:3", "SQUARE PIXELS", "STRETCH", "16:9 WIDE", "16:9 ZOOM" }, []() { return cfg.aspect; },
+                                     [](int v) { cfg.aspect = v; menu_dirty = true; },
+                                     "16:9 wide: fills a wide screen, the middle keeps its shape, the edges are stretched. 16:9 zoom: fills it and cuts the top and bottom"));
+        rows.push_back(neoui::choice("SIDES OF THE SCREEN", { "BLACK", "GLOW" }, []() { return cfg.sides; },
+                                     [](int v) { cfg.sides = v; menu_dirty = true; }, "beside a 4:3 picture on a wide screen: black bars, or a soft glow of the game's colours"));
         rows.push_back(neoui::choice("FILTER", { "SHARP", "SMOOTH" }, []() { return cfg.smooth ? 1 : 0; },
                                      [](int v) { cfg.smooth = v != 0; menu_dirty = true; }, "used when no shader is active"));
         rows.push_back(neoui::choice("FULLSCREEN", { "OFF", "ON" },
@@ -1126,6 +1225,78 @@ void draw_menu()
     menu.draw(ImGui::GetForegroundDrawList(), pos, size, st);
 }
 
+/* ArcadeRecomp, online play: the wait for the other player, in Arcade Launcher's own look (arcade_look.h): the
+   game dimmed, a card in the middle with what is waited for, the match's code one letter to a tile, and how to
+   give up. */
+std::string wait_line, wait_code;
+bool draw_wait()
+{
+    if (wait_line.empty()) return false;
+    using namespace arcade;
+    ImGuiViewport *vp = ImGui::GetMainViewport();
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    ImFont *fr = regular(), *fb = semibold();
+    const float s = scale(vp->Size, cfg.text_size);
+    std::string first = nice(upper(wait_line));
+    while (!first.empty() && first.back() == '.') first.pop_back();
+    const bool code = !wait_code.empty();
+    dl->AddRectFilled(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), IM_COL32(6, 5, 16, 175));
+    const float cw = std::min(vp->Size.x - 32 * s, 540 * s), ch = (code ? 300 : 176) * s;
+    const float cx = vp->Pos.x + vp->Size.x / 2;
+    ImVec2 a(cx - cw / 2, vp->Pos.y + (vp->Size.y - ch) / 2), b(a.x + cw, a.y + ch);
+    glow(dl, a, b, ACCENT_SOFT, 20 * s, 18 * s);
+    dl->AddRectFilled(a, b, SURFACE, 20 * s);
+    dl->AddRect(a, b, ROW_LINE, 20 * s, 0, 1.0f);
+    grad_rect(dl, ImVec2(a.x + 28 * s, a.y), ImVec2(b.x - 28 * s, a.y + 4 * s), HOT1, HOT2, 2 * s);
+    auto centred = [&](ImFont *f, float size, float y, ImU32 col, const std::string &t) {
+        std::string u = fit_end(f, size, t, cw - 40 * s);
+        text(dl, f, size, cx - text_w(f, size, u) / 2, y, col, u);
+    };
+    float y = a.y + 30 * s;
+    centred(fb, 21 * s, y, TEXT, first);
+    y += 44 * s;
+    {   /* three lights, one lit in turn */
+        const int lit = (int)((SDL_GetTicks() / 350) % 3);
+        for (int i = 0; i < 3; i++) {
+            ImVec2 c(cx + (i - 1) * 20 * s, y);
+            if (i == lit) { dl->AddCircleFilled(c, 9 * s, IM_COL32(255, 150, 90, 60), 20); dl->AddCircleFilled(c, 5.5f * s, HOT2, 20); }
+            else dl->AddCircleFilled(c, 4.5f * s, CONTROL_ACTIVE, 20);
+        }
+    }
+    y += 26 * s;
+    if (code) {
+        centred(fb, 12.5f * s, y, THIRD, "MATCH CODE");
+        y += 26 * s;
+        if (wait_code.size() <= 9) {   /* one letter to a tile */
+            float tw = 52 * s, th = 66 * s, gap = 8 * s, dash = 22 * s, total = 0;
+            auto width = [&]() { total = 0; for (char c : wait_code) total += (c == '-' ? dash : tw) + gap; total -= gap; };
+            width();
+            if (total > cw - 40 * s) { float k = (cw - 40 * s) / total; tw *= k; th *= k; gap *= k; dash *= k; width(); }
+            float x = cx - total / 2;
+            const float size = th * 0.56f;
+            for (char c : wait_code) {
+                if (c == '-') {
+                    dl->AddRectFilled(ImVec2(x + 4 * s, y + th / 2 - 2 * s), ImVec2(x + dash - 4 * s, y + th / 2 + 2 * s), THIRD, 2 * s);
+                    x += dash + gap;
+                    continue;
+                }
+                dl->AddRectFilled(ImVec2(x, y), ImVec2(x + tw, y + th), FIELD, 12 * s);
+                dl->AddRect(ImVec2(x, y), ImVec2(x + tw, y + th), LINE, 12 * s, 0, 1.2f * s);
+                const std::string one(1, c);
+                text(dl, fb, size, x + (tw - text_w(fb, size, one)) / 2, y + (th - text_h(fb, size)) / 2, ACCENT, one);
+                x += tw + gap;
+            }
+            y += th + 20 * s;
+        } else {
+            centred(fb, 26 * s, y, ACCENT, wait_code);
+            y += 52 * s;
+        }
+        centred(fr, 14.5f * s, y, SUCCESS, "Copied. Paste it to your friend in a chat, or read it out.");
+    }
+    centred(fr, 13 * s, b.y - 36 * s, THIRD, "Esc: give up");
+    return true;
+}
+
 /* small notice outside the menu (shader errors and the like) */
 void draw_toast()
 {
@@ -1200,11 +1371,16 @@ int present_open(const char *game_path, int scale, bool fullscreen)
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     int w = 320 * scale, h = 240 * scale;
-    win = SDL_CreateWindow("Neo Geo Launcher", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h,
+    win = SDL_CreateWindow("Arcade Launcher", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h,
                            SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI |
                            (fullscreen && !cfg.exclusive_fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
     if (!win) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return -1; }
     if (fullscreen) set_game_fullscreen(true);
+    if (const char *t = getenv("NGL_PRESENT_ASPECT")) cfg.aspect = std::clamp(atoi(t), 0, 4);   /* test: the picture's shape */
+    if (const char *t = getenv("NGL_PRESENT_SIZE")) {   /* test: the window's size, "1280x540" */
+        int tw = 0, th = 0;
+        if (sscanf(t, "%dx%d", &tw, &th) == 2 && tw > 0 && th > 0) SDL_SetWindowSize(win, tw, th);
+    }
     glctx = SDL_GL_CreateContext(win);
 #ifdef _WIN32
     p_glGenFramebuffers = (PFNGLGENFRAMEBUFFERSPROC)SDL_GL_GetProcAddress("glGenFramebuffers");
@@ -1227,6 +1403,8 @@ int present_open(const char *game_path, int scale, bool fullscreen)
     ImGuiIO &io = ImGui::GetIO();
     io.IniFilename = nullptr;
     neoui::load_font(exe_dir());
+    arcade::load_fonts();                      /* the wait for a friend is drawn in the launcher's look */
+    arcade::set_theme(cfg.theme != 0);
     ImGui_ImplSDL2_InitForOpenGL(win, glctx);
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;   /* the pointer is ours (hidden in fullscreen) */
     ImGui_ImplOpenGL3_Init("#version 330");
@@ -1294,6 +1472,11 @@ void present_state_done(int action, bool ok, const char *msg)
 }
 
 void present_notify(const char *msg) { say(msg); }
+void present_wait(const char *line, const char *code)
+{
+    wait_line = line ? line : "";
+    wait_code = code ? code : "";
+}
 
 void present_auto_load_state(void)
 {
@@ -1351,6 +1534,17 @@ int present_frame(const uint32_t *fb, int w, int h)
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplSDL2_NewFrame();
     ImGui::NewFrame();
+    if (side_glow) {   /* the glow beside the picture, dimmed so that it never takes the eye off the game */
+        ImGuiViewport *vp = ImGui::GetMainViewport();
+        ImDrawList *bg = ImGui::GetBackgroundDrawList();
+        const ImU32 dim = IM_COL32(0, 0, 0, 165);
+        float x0 = vp->Pos.x, x1 = vp->Pos.x + vp->Size.x, y0 = vp->Pos.y, y1 = vp->Pos.y + vp->Size.y;
+        float l = x0 + vp->Size.x * side_left, r = x0 + vp->Size.x * side_right, t = y0 + vp->Size.y * side_top, b = y0 + vp->Size.y * side_bottom;
+        if (l > x0) bg->AddRectFilled(ImVec2(x0, y0), ImVec2(l, y1), dim);
+        if (r < x1) bg->AddRectFilled(ImVec2(r, y0), ImVec2(x1, y1), dim);
+        if (t > y0) bg->AddRectFilled(ImVec2(l, y0), ImVec2(r, t), dim);
+        if (b < y1) bg->AddRectFilled(ImVec2(l, b), ImVec2(r, y1), dim);
+    }
     if (const char *t = getenv("NGL_SHADER_CHECK")) {   /* test: compile every bundled preset (or every Nth), then quit */
         plat_unsetenv("NGL_SHADER_CHECK");
         shader_check(atoi(t) > 0 ? atoi(t) : 1);
@@ -1365,7 +1559,7 @@ int present_frame(const uint32_t *fb, int w, int h)
     }
     if (menu_open) menu.poll(pads);
     load_pending_preset();
-    if (menu_open) draw_menu(); else draw_toast();
+    if (menu_open) draw_menu(); else if (!draw_wait()) draw_toast();
     ImGui::Render();
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     test_shot();
@@ -1382,6 +1576,7 @@ int present_frame(const uint32_t *fb, int w, int h)
 
 void present_close(void)
 {
+    save_last_screen();
     if (menu_dirty) save_all();
     play_time_save();
     free_chain();

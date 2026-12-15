@@ -23,7 +23,9 @@ std::string file_stem(const std::string &path);
 
 enum ScaleMode { SCALE_FIT = 0, SCALE_INTEGER = 1 };
 constexpr int MAX_FULLSCREEN_INTEGER_SCALE = 20;
-enum Aspect { ASPECT_4_3 = 0, ASPECT_SQUARE = 1, ASPECT_STRETCH = 2 };
+/* ArcadeRecomp: ASPECT_WIDE and ASPECT_ZOOM fill a wide screen (up to 16:9). WIDE keeps the middle of the picture
+   nearly in shape and stretches the edges more; ZOOM fills the width and cuts the top and bottom */
+enum Aspect { ASPECT_4_3 = 0, ASPECT_SQUARE = 1, ASPECT_STRETCH = 2, ASPECT_WIDE = 3, ASPECT_ZOOM = 4 };
 enum PictureWidth { WIDTH_GLOBAL = -1, WIDTH_AUTO = 0, WIDTH_304 = 1, WIDTH_320 = 2 };
 
 using ShaderParams = std::map<std::string, float>;
@@ -43,7 +45,11 @@ struct Settings {
     bool free_play = true;        /* arcade mode: start without coins */
     int scale_mode = SCALE_FIT;
     int fullscreen_integer_scale = 0; /* 0 = largest integer scale that fits */
-    int aspect = ASPECT_4_3;
+    int aspect = ASPECT_WIDE;     /* ArcadeRecomp: a wide screen is filled by default (the user asked for 16:9) */
+    int picture_v = 0;            /* ArcadeRecomp: 2 once an older settings file's 4:3 was moved to 16:9 WIDE */
+    int theme = 0;                /* ArcadeRecomp: the launcher's colours: 0 dark, 1 light */
+    int covers = 0;               /* ArcadeRecomp: a game's picture: 0 its official cover (fetched), 1 its last screen */
+    int sides = 1;                /* ArcadeRecomp: beside a 4:3 picture on a wide screen: 0 black, 1 the picture's own glow */
     int picture_width = WIDTH_320;
     bool smooth = false;          /* bilinear filter when no shader is active */
     int volume = 100;             /* percent */

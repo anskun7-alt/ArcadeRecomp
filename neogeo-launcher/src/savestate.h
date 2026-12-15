@@ -55,6 +55,7 @@ const char *state_error(void);            /* reason of the last failure */
 /* ArcadeRecomp, Phase 0: in memory, uncompressed (rollback); the buffer is reused between saves */
 bool state_mem_save(uint8_t **buf, size_t *len, size_t *cap);
 bool state_mem_load(const uint8_t *buf, size_t len);
+bool state_mem_load_other(const uint8_t *buf, size_t len);   /* a state another machine kept (online play) */
 uint32_t state_mem_unsaved(void);   /* hash of the memory a small rollback state leaves out: must never change */
 
 #ifdef __cplusplus

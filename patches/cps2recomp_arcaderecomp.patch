@@ -1,0 +1,32 @@
+diff --git a/port/main.cpp b/port/main.cpp
+index 7d46383..9dbe99b 100644
+--- a/port/main.cpp
++++ b/port/main.cpp
+@@ -6712,7 +6712,9 @@ bool ParseArgs(int argc, char **argv, port::Options &o) {
+             const std::string how = next();
+             o.net.relay = how == "only" ? 1 : how == "off" ? -1 : 0;
+         } else if (a == "--net-forward") {
+-            o.net.forward = next() != "off";
++            // (ArcadeRecomp fix: next() is a const char *, and comparing it with "off" compared two addresses, so
++            // "--net-forward off" left the router forward on. The text is compared now.)
++            o.net.forward = std::string(next()) != "off";
+         } else if (a == "--net-list") {
+             o.net.listed = true;
+         } else if (a == "--net-arcade") {
+diff --git a/port/netplay.cpp b/port/netplay.cpp
+index 30798fb..4af8adb 100644
+--- a/port/netplay.cpp
++++ b/port/netplay.cpp
+@@ -975,7 +975,11 @@ void Netplay::Hello() {
+ }
+ 
+ bool Netplay::Begin(Port &port, std::string &error) {
+-    if (!socket.Open(settings.hosting ? settings.port : 0, error)) {
++    // ArcadeRecomp change (the only one in this file; the rest is cps2recomp's, commit 9b61346): a joining side's own
++    // UDP port can be fixed with ARCADERECOMP_NET_LOCAL_PORT. The launcher's connection codes tell the host where
++    // this side will send from before the game is started, so the port must be the one the code was made for.
++    const char *fixedPort = settings.hosting ? nullptr : std::getenv("ARCADERECOMP_NET_LOCAL_PORT");
++    if (!socket.Open(settings.hosting ? settings.port : fixedPort ? atoi(fixedPort) : 0, error)) {
+         return false;
+     }
+     local = settings.hosting ? 0 : 1; // (joining: which, the host says as the match begins)

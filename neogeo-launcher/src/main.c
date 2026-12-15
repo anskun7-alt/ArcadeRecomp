@@ -52,6 +52,7 @@
 #include "recomp_rt.h"
 #include "input.h"
 #include "platform.h"
+#include "ngl_net.h"
 
 #define NGL_EXIT_QUIT_ALL 10   /* exit status: the library (gui.cpp) quits as well */
 #define SDL_MAIN_HANDLED       /* our own main() on Windows too (no SDL2main) */
@@ -484,6 +485,47 @@ static void run_frame(void)
     ng->frame++;
 }
 
+/* ArcadeRecomp, online play (ngl_net.h): one frame with both players' controls as bits NGI_UP.. (input.h), as the
+   main loop makes them from the keyboard and the gamepads. A frame run again in a rollback is not drawn. */
+void ngl_net_step(const uint16_t *players, bool draw)
+{
+    const unsigned b1 = players[0], b2 = players[1];
+    const unsigned coin = 1u << NGI_COIN | (ngl_mvs ? 1u << NGI_SELECT : 0);
+    ng->in_p1 = (uint8_t)b1; ng->in_p2 = (uint8_t)b2;
+    ngl_in_p3 = ngl_in_p4 = 0;
+    ng->in_status = 0;
+    if (b1 & 1u << NGI_START) ng->in_status |= ST_P1START;
+    if (b1 & 1u << NGI_SELECT) ng->in_status |= ST_P1SELECT;
+    if (b2 & 1u << NGI_START) ng->in_status |= ST_P2START;
+    if (b2 & 1u << NGI_SELECT) ng->in_status |= ST_P2SELECT;
+    ngl_in_coin = (uint8_t)((b1 & coin ? 1 : 0) | (b2 & coin ? 2 : 0));
+    ngl_no_draw = !draw;
+    run_frame();
+    ngl_no_draw = false;
+}
+
+/* Tests, --net-auto SEED: a player's controls made up, new every few frames (not random_input's generator: that
+   one is part of the state, which the joining side takes from the host) */
+/* Why a match could not be made, for the launcher that started the game (--net-result) */
+static void net_write_result(const char *path, const char *text)
+{
+    FILE *f = fopen(path, "w");
+    if (f) { fputs(text, f); fclose(f); }
+}
+
+static unsigned net_auto_controls(uint32_t *rng, unsigned *held, uint64_t frame)
+{
+    if (frame % 6 == 0) {
+        *rng ^= *rng << 13; *rng ^= *rng >> 17; *rng ^= *rng << 5;
+        unsigned b = *rng & 0xFF;
+        if ((b & 0x03) == 0x03) b &= ~0x03u;
+        if ((b & 0x0C) == 0x0C) b &= ~0x0Cu;
+        if ((*rng >> 8) % 12 == 0) b |= 1u << NGI_START;
+        *held = b;
+    }
+    return *held;
+}
+
 static int cmp_double(const void *a, const void *b)
 {
     const double x = *(const double *)a, y = *(const double *)b;
@@ -626,6 +668,7 @@ static void load_bios_data(const char *explicit_path, const char *disc, bool car
 }
 
 int gui_main(const char *argv0);   /* gui.cpp: library frontend */
+int online_cli(int argc, char **argv);   /* online_code.cpp: tests of the connection codes; -1: not one */
 /* present.cpp: game window (OpenGL, slang shaders via librashader, in-game menu) */
 int  present_open(const char *game_path, int scale, bool fullscreen);
 void present_event(const SDL_Event *e);
@@ -642,6 +685,8 @@ int  present_state_slot(void);
 void present_state_slot_step(int d);
 void present_state_done(int action, bool ok, const char *msg);
 void present_auto_load_state(void);
+void present_notify(const char *msg);
+void present_wait(const char *line, const char *code);   /* the wait for the other player, kept on screen; NULL: gone */
 const NglInputMap *present_input_map(void);
 int  present_frame_rate_mode(void);   /* 0 original, 1 60 Hz (AUTO resolved) */
 double present_refresh_hz(void);      /* refresh rate of the window's display, 0 = unknown */
@@ -656,7 +701,8 @@ int main(int argc, char **argv)
     if (argc == 1 || (argc == 2 && !strcmp(argv[1], "--gui"))) {
         return gui_main(argv[0]);
     }
-    if (argc == 2 && !strcmp(argv[1], "--version")) { printf("Neo Geo Launcher %s\n", NGL_VERSION); return 0; }
+    if (argc == 2 && !strcmp(argv[1], "--version")) { printf("Arcade Launcher %s (Neo Geo Launcher with online play)\n", NGL_VERSION); return 0; }
+    { int online = online_cli(argc, argv); if (online >= 0) return online; }
     bool fullscreen = false;
     int region_cli = 0, mvs_cli = -1, free_play_cli = -1, cpu_cli = -1, four_player = -1;
     const char *disc = NULL, *lo = NULL, *bios = NULL, *recomp_lib = NULL, *profile_path = NULL;
@@ -668,6 +714,11 @@ int main(int argc, char **argv)
     int scale = 3;
     long headless = 0;
     const char *wav = NULL;
+    /* ArcadeRecomp, online play (ngl_net.h) */
+    NglNetSettings net_set = { 0 };
+    net_set.delay = -1;                           /* the usual one, unless --net-delay says otherwise */
+    bool net_on = false;
+    const char *net_auto = NULL, *net_replay = NULL, *net_result = NULL;
     ng->dip_count[0] = ng->dip_count[1] = -1;
     for (int i = 0; i < 10; i++) ng->dip_opt[i] = -1;
     {
@@ -755,7 +806,32 @@ int main(int argc, char **argv)
             if (c) { dumps[ndumps].frame = strtoull(s2, NULL, 10); snprintf(dumps[ndumps].path, 256, "%s", c + 1); ndumps++; }
         }
         else if (!strcmp(argv[i], "--press") && i + 1 < argc) parse_press(argv[++i]);
+        else if (!strcmp(argv[i], "--host")) {
+            net_on = true; net_set.hosting = true;
+            if (i + 1 < argc && atoi(argv[i + 1]) > 0) net_set.port = atoi(argv[++i]);
+        }
+        else if (!strcmp(argv[i], "--join") && i + 1 < argc) { net_on = true; net_set.hosting = false; net_set.address = argv[++i]; }
+        else if (!strcmp(argv[i], "--net-delay") && i + 1 < argc) net_set.delay = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--net-name") && i + 1 < argc) net_set.name = argv[++i];
+        else if (!strcmp(argv[i], "--net-peer") && i + 1 < argc) net_set.peers = argv[++i];
+        else if (!strcmp(argv[i], "--net-local") && i + 1 < argc) net_set.local_port = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--net-forward") && i + 1 < argc) net_set.forward = strcmp(argv[++i], "off") != 0;
+        else if (!strcmp(argv[i], "--net-service") && i + 1 < argc) net_set.service = argv[++i];
+        else if (!strcmp(argv[i], "--net-result") && i + 1 < argc) net_result = argv[++i];
+        else if (!strcmp(argv[i], "--net-fake") && i + 1 < argc)
+            sscanf(argv[++i], "%d:%d:%d", &net_set.fake_lag, &net_set.fake_jitter, &net_set.fake_loss);
+        else if (!strcmp(argv[i], "--net-auto") && i + 1 < argc) net_auto = argv[++i];
+        else if (!strcmp(argv[i], "--net-hash") && i + 1 < argc) net_set.hash_log = argv[++i];
+        else if (!strcmp(argv[i], "--net-pads") && i + 1 < argc) net_set.pads_log = argv[++i];
+        else if (!strcmp(argv[i], "--net-replay") && i + 1 < argc) net_replay = argv[++i];
         else disc = argv[i];
+    }
+    if (net_on || net_replay) {
+        /* a match: no memory card and a fixed clock on both sides (neither is in the state the host sends), and
+           no saved state loaded by itself */
+        ng->save_dir[0] = 0;
+        ng->fixed_time = true;
+        restarting = true;
     }
     if (!disc) {
         fprintf(stderr, "usage: %s <disc.cue|disc.chd|set.zip|game.neo> [--lo 000-lo.lo] [--scale N] [--trace] [--headless N] [--shot F:x.ppm] [--press F:keys]\n", argv[0]);
@@ -1020,6 +1096,54 @@ int main(int argc, char **argv)
     if (print_dips) { hle_print_dips(); return 0; }
     state_init(framebuf, sizeof framebuf, cart ? cart_id() : disc_id());
 
+    if (headless && net_replay) {
+        /* ArcadeRecomp, test: a match's confirmed controls (--net-pads) played straight through, offline. Its
+           --net-hash must be the same as each side's of the match. */
+        if (!ngl_net_replay_open(net_replay, net_set.hash_log)) { fprintf(stderr, "replay: could not read %s\n", net_replay); return 1; }
+        long n = 0;
+        while (n < headless && ngl_net_replay_frame()) n++;
+        ngl_net_replay_close();
+        port_log("replay: %ld frames\n", n);
+        return 0;
+    }
+    if (headless && net_on) {
+        /* ArcadeRecomp, test: a match without a window, at the game's speed. --net-auto makes this side's controls. */
+        char text[512] = "";
+        if (!ngl_net_begin(&net_set, text, sizeof text)) { fprintf(stderr, "online: %s\n", text); return 1; }
+        int st;
+        bool net_code_said = false;
+        const double began = now_ms();
+        while ((st = ngl_net_waiting(text, sizeof text)) == 0) {
+            SDL_Delay(2);
+            if (ngl_net_code()[0] && !net_code_said) { net_code_said = true; fprintf(stderr, "online: match code %s\n", ngl_net_code()); fflush(stderr); }
+            if (now_ms() - began > (net_set.peers || net_set.service ? 330000 : 60000)) { st = -1; snprintf(text, sizeof text, "nobody came in time"); break; }
+        }
+        if (st < 0) { fprintf(stderr, "online: %s\n", text); ngl_net_end(); return 1; }
+        uint32_t rng = (net_auto ? (uint32_t)strtoul(net_auto, NULL, 0) : 1) * 0x9E3779B9u | 1;
+        unsigned held = 0;
+        const double tick_ms = 1000.0 / 59.185;
+        double next = now_ms();
+        int16_t snd[4096 * 2];
+        while ((long)ngl_net_frames() < headless) {
+            next += tick_ms;
+            double now = now_ms();
+            if (next > now) wait_until(next);
+            else if (now - next > 200) next = now;
+            if (!ngl_net_ready()) {
+                if (ngl_net_ended()) break;
+                continue;
+            }
+            ngl_net_frame(net_auto ? net_auto_controls(&rng, &held, ngl_net_frames()) : 0);
+            while (ngl_net_take_sound(snd, 4096) > 0) { }
+        }
+        /* a moment more, so that the other side has this side's last controls and the last frames are confirmed */
+        for (double until = now_ms() + 1500; now_ms() < until && !ngl_net_ended(); SDL_Delay(5)) ngl_net_ready();
+        const char *why = ngl_net_ended();
+        const bool failed = ngl_net_failed();
+        port_log("online: %llu frames run%s%s\n", (unsigned long long)ngl_net_frames(), why ? "; ended: " : "", why ? why : "");
+        ngl_net_end();
+        return failed ? 1 : 0;
+    }
     if (headless) {
         int16_t dump[4096 * 2];
         /* Tests: NGL_STATE_LOAD=file loads a state before the first frame, NGL_STATE_SAVE=file@N saves one
@@ -1220,6 +1344,26 @@ int main(int argc, char **argv)
     unsigned vsync_tick = 0;
     int16_t abuf[4096 * 2], rbuf[4200 * 2];
 
+    /* ArcadeRecomp, online play (ngl_net.h): --host or --join. The game stands still until the other player is
+       here; then each side plays with its own player 1 controls. No memory card, no save states, no fast-forward
+       and no pause in a match. If it does not go, the game is played alone. */
+    bool net_connecting = false;
+    unsigned net_own = 0;
+    uint32_t net_rng = (net_auto ? (uint32_t)strtoul(net_auto, NULL, 0) : 1) * 0x9E3779B9u | 1;
+    unsigned net_held = 0;
+    double net_said = 0;
+    bool net_code_said = false;
+    char net_text[512] = "", net_status_text[512] = "";
+    if (net_on) {
+        if (ngl_net_begin(&net_set, net_text, sizeof net_text)) net_connecting = true;
+        else {
+            fprintf(stderr, "online: %s\n", net_text);
+            present_notify(net_text);
+            net_on = false;
+            if (net_result) { net_write_result(net_result, net_text); running = false; }
+        }
+    }
+
     while (running) {
         int state_action = 0;                     /* 3 save, 4 load: between two frames */
         SDL_Event e;
@@ -1237,6 +1381,14 @@ int main(int argc, char **argv)
                     }
             } else if (e.type == SDL_KEYDOWN && !e.key.repeat) {
                 SDL_Scancode sc = e.key.keysym.scancode;
+                if (sc == SDL_SCANCODE_ESCAPE && net_connecting) {   /* waiting for the other player: Esc gives up */
+                    fprintf(stderr, "online: gave up waiting\n");
+                    present_wait(NULL, NULL);
+                    ngl_net_end();
+                    net_on = false; net_connecting = false;
+                    running = false;
+                    continue;
+                }
                 if ((sc == SDL_SCANCODE_ESCAPE || sc == SDL_SCANCODE_F1) && !menu_was_open) present_toggle_menu();
                 if (sc == SDL_SCANCODE_F11) present_toggle_fullscreen();
                 if (sc == SDL_SCANCODE_F12) save_ppm("neogeo-launcher_screenshot.ppm");
@@ -1281,6 +1433,7 @@ int main(int argc, char **argv)
             const NglInputMap *map = present_input_map();
             unsigned b1 = player_bits(map, 0, k, pad[0]), b2 = player_bits(map, 1, k, pad[1]);
             ng->in_p1 = (uint8_t)b1; ng->in_p2 = (uint8_t)b2;
+            net_own = b1 & 0xFFFF;
             if (b1 & 1u << NGI_START) ng->in_status |= ST_P1START;
             if (b1 & 1u << NGI_SELECT) ng->in_status |= ST_P1SELECT;
             if (b2 & 1u << NGI_START) ng->in_status |= ST_P2START;
@@ -1336,9 +1489,61 @@ int main(int argc, char **argv)
             }
         }
 
-        if (!present_menu_active() && emulate) { /* the menu pauses the game */
-            run_frame();
-            int n = sound_fetch(abuf, 4096);
+        const bool net_pass = net_on;   /* this pass is the match's (or its wait): the game is not run by itself */
+        bool net_ran = false;
+        if (present_menu_active() || combo) net_own = 0;
+        if (net_on) {
+            fast = false;
+            if (net_connecting) {
+                int st = ngl_net_waiting(net_text, sizeof net_text);
+                /* the wait stays on screen, with the match's code once the service has given one (as a CPS game) */
+                if (st == 0) {
+                    const char *code = ngl_net_code();
+                    present_wait(net_text, code);
+                    if (code[0] && !net_code_said) {
+                        net_code_said = true;
+                        fprintf(stderr, "online: match code %s\n", code);
+                        SDL_SetClipboardText(code);   /* ready to paste in a chat */
+                    }
+                } else present_wait(NULL, NULL);
+                if (st < 0) {
+                    fprintf(stderr, "online: %s\n", net_text);
+                    present_notify(net_text);
+                    ngl_net_end();
+                    net_on = false;
+                    /* started from the launcher's Online page: back to it, which says why (not the game played alone) */
+                    if (net_result) { net_write_result(net_result, net_text); running = false; }
+                } else if (st > 0) {
+                    net_connecting = false;
+                    if (adev) SDL_ClearQueuedAudio(adev);
+                    present_notify(ngl_net_player() == 0 ? "THE MATCH IS ON: YOU ARE PLAYER 1" : "THE MATCH IS ON: YOU ARE PLAYER 2");
+                    net_said = t_loop;
+                }
+            } else if (emulate) {
+                if (ngl_net_ready()) {
+                    ngl_net_frame(net_auto ? net_auto_controls(&net_rng, &net_held, ngl_net_frames()) : net_own);
+                    net_ran = true;
+                    if (t_loop - net_said > 20000) {   /* now and then: how the connection is */
+                        net_said = t_loop;
+                        ngl_net_status(net_text, sizeof net_text);
+                        fprintf(stderr, "online: %s\n", net_text);
+                    }
+                } else if (ngl_net_ended()) {
+                    snprintf(net_text, sizeof net_text, "%s", ngl_net_ended());
+                    fprintf(stderr, "online: %s\n", net_text);
+                    ngl_net_status(net_status_text, sizeof net_status_text);
+                    fprintf(stderr, "online: at the end: %s\n", net_status_text);
+                    if (net_result) { char said[700]; snprintf(said, sizeof said, "ENDED: %s", net_text); net_write_result(net_result, said); }
+                    present_notify(net_text);
+                    ngl_net_end();
+                    net_on = false;
+                }
+            }
+        }
+        if (net_pass ? net_ran : (!present_menu_active() && emulate)) { /* the menu pauses the game (not a match) */
+            int n;
+            if (net_pass) n = ngl_net_take_sound(abuf, 4096);
+            else { run_frame(); n = sound_fetch(abuf, 4096); }
             int vol = present_volume();
             if (vol < 100) for (int i = 0; i < n * 2; i++) abuf[i] = (int16_t)(abuf[i] * vol / 100);
             if (adev && n > 0 && !fast) {
@@ -1355,6 +1560,7 @@ int main(int argc, char **argv)
 
         int act = present_frame(framebuf, SCREEN_W, SCREEN_H);
         if (act == 3 || act == 4) state_action = act;
+        if (net_on && state_action) { state_action = 0; present_notify("NO SAVE STATES IN A MATCH"); }
         if (state_action) {
             const char *path = state_slot_path(present_state_slot());
             bool ok = state_action == 3 ? state_save(path) : state_load(path);
@@ -1389,6 +1595,7 @@ int main(int argc, char **argv)
             else if (now - next > 100) next = now;
         } else next = now_ms();
     }
+    if (ngl_net_active()) ngl_net_end();          /* the other player is told */
     plat_focus_before_close(!restart && !quit_all);   /* Windows: back to the library window (issue #40) */
     present_close();
     if (restart) {                                /* restart the game with the same arguments (new settings apply) */

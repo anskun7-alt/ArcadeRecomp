@@ -48,7 +48,8 @@ const ImU32 COL_WHITE = IM_COL32(255, 255, 255, 255), COL_YELLOW = IM_COL32(255,
             COL_SHADOW = IM_COL32(0, 0, 0, 255);
 
 struct Style {
-    std::string heading;                       /* after "NEO-GEO" in the first line */
+    std::string brand = "NEO-GEO";             /* the first line's first word, in red */
+    std::string heading;                       /* after it in the first line */
     std::string status;                        /* line above the button help (empty: none) */
     int background_alpha = 191;                /* black behind the menu (191 = 75 %) */
     bool fit_width = false;                    /* background only as wide as the text plus a margin */
@@ -82,6 +83,9 @@ public:
     bool capturing() const { return (bool)capture_; }
     int capture_seconds_left() const;
     void draw(ImDrawList *dl, ImVec2 pos, ImVec2 size, const Style &style, Uint32 *redraw_in_ms = nullptr);
+    /* ArcadeRecomp: the same page in the Arcade Launcher look (arcade_look.h), with the mouse; s = the scale */
+    void draw_modern(ImDrawList *dl, ImVec2 pos, ImVec2 size, const Style &style, float s, Uint32 *redraw_in_ms = nullptr);
+    bool note(std::string *text) const;        /* the message of say(), while it is shown */
     Uint32 revision() const { return revision_; }
     int selected() const { return pages.empty() ? -1 : pages.back().sel; }
 

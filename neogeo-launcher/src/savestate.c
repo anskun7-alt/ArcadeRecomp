@@ -385,15 +385,27 @@ bool state_mem_save(uint8_t **buf, size_t *len, size_t *cap)
     return !s.err;
 }
 
-bool state_mem_load(const uint8_t *buf, size_t len)
+static bool mem_load(const uint8_t *buf, size_t len, bool other)
 {
     ngstate_t s = { .buf = (uint8_t *)buf, .cap = len, .saving = false, .mem = true };
     ST_IO(&s, s.gen);
     ST_IO(&s, s.small);
+    if (other) s.gen = 0;   /* never this machine's count (it starts at 1): the code map is always rebuilt */
     machine_state(&s);
     if (s.err || s.pos != s.cap) return false;
     adopt_run_mode(&s);
     return true;
+}
+
+bool state_mem_load(const uint8_t *buf, size_t len) { return mem_load(buf, len, false); }
+
+/* Online play: a state another machine kept (the host's, as the match begins). What this machine worked out for
+   its own states (the code map's count) does not hold for it. A small state is only right when both machines
+   started the same game the same way; netplay.cpp's game signature sees to that. */
+bool state_mem_load_other(const uint8_t *buf, size_t len)
+{
+    if (len < sizeof(uint64_t) + sizeof(bool)) return false;
+    return mem_load(buf, len, true);
 }
 
 typedef struct {

@@ -1,5 +1,6 @@
 /* Neo Geo style menus (see neoui.h). */
 #include "neoui.h"
+#include "arcade_look.h"
 #include "settings.h"
 
 #include <algorithm>
@@ -309,11 +310,11 @@ void Menu::draw(ImDrawList *dl, ImVec2 pos, ImVec2 size, const Style &st, Uint32
         float bx0 = st.fit_width ? x0 - 12 * k : pos.x, bx1 = st.fit_width ? x0 + bw + 12 * k : pos.x + W;
         dl->AddRectFilled(ImVec2(bx0, pos.y), ImVec2(bx1, pos.y + H), IM_COL32(0, 0, 0, st.background_alpha));
     }
-    text(dl, x0, y, sz, COL_RED, "NEO-GEO", k);
+    text(dl, x0, y, sz, COL_RED, st.brand, k);
     if (pages.size() != seen_depth_ || pg.sel != seen_sel_ || pg.title != seen_title_) {
         seen_depth_ = pages.size(); seen_sel_ = pg.sel; seen_title_ = pg.title; sel_since_ = now;
     }
-    draw_field(x0 + 8 * cw, y, COL_WHITE, upper(st.heading), cols - 8, 0, true);
+    draw_field(x0 + ((int)st.brand.size() + 1) * cw, y, COL_WHITE, upper(st.heading), cols - (int)st.brand.size() - 1, 0, true);
     y += lh;
     std::string sub = pg.subtitle ? pg.subtitle() : "";
     int sub_chars = std::min((int)sub.size(), cols / 2);
@@ -400,6 +401,174 @@ void Menu::draw(ImDrawList *dl, ImVec2 pos, ImVec2 size, const Style &st, Uint32
     if (!st.status.empty()) { text(dl, x0, by, sz, COL_CYAN, fit(upper(st.status), cols), k); by += 12 * k; }
     std::string help = !pg.help.empty() ? pg.help : (int)st.help.size() <= cols ? st.help : "A:OK B:BACK <>:CHANGE";
     text(dl, x0, by, sz, COL_WHITE, fit(help, cols), k);
+}
+
+/* ---- ArcadeRecomp: the launcher's pages in the Arcade Launcher look (arcade_look.h) ------------------------------
+   The same pages and rows as draw(), as cards of rows in a normal font, and with the mouse: the pointer picks a row,
+   a click opens or changes it (the left arrow of a choice steps back), the wheel moves, the right button or "Back"
+   goes back. What a click does is run after the drawing, through input(), exactly as the key would. */
+bool Menu::note(std::string *text) const
+{
+    if (note_.empty() || SDL_TICKS_PASSED(SDL_GetTicks(), note_until_)) return false;
+    if (text) *text = note_;
+    return true;
+}
+
+void Menu::draw_modern(ImDrawList *dl, ImVec2 pos, ImVec2 size, const Style &st, float s, Uint32 *redraw_in_ms)
+{
+    using namespace arcade;
+    if (pages.empty()) return;
+    Page &pg = pages.back();
+    std::vector<Row> rows = pg.build();
+    fix_sel(pg, rows);
+    Uint32 now = SDL_GetTicks();
+    if (redraw_in_ms && capture_ && !SDL_TICKS_PASSED(now, capture_until_))
+        *redraw_in_ms = std::min(*redraw_in_ms, (capture_until_ - now - 1) % 1000 + 1);
+    ImGuiIO &io = ImGui::GetIO();
+    ImFont *fr = regular(), *fb = semibold();
+    const float W = size.x, H = size.y;
+    const float cw = std::min(W - 40 * s, 860 * s), x0 = pos.x + std::floor((W - cw) / 2);
+    float y = pos.y + 22 * s;
+    int pending = 0, times = 1;
+    const bool mouse = !capture_;
+    const bool can_back = pages.size() > 1 || (bool)on_close;
+
+    float tx = x0;
+    if (can_back) {
+        if (button(dl, ImVec2(x0, y), ImVec2(x0 + 84 * s, y + 34 * s), "<  Back", SECONDARY, s) && mouse) pending = K_BACK;
+        tx = x0 + 100 * s;
+    }
+    std::string sub = pg.subtitle ? nice(pg.subtitle()) : "";
+    float sub_w = 0;
+    if (!sub.empty()) {
+        sub = fit_end(fr, 14 * s, sub, cw * 0.45f);
+        sub_w = text_w(fr, 14 * s, sub);
+        arcade::text(dl, fr, 14 * s, x0 + cw - sub_w, y + 10 * s, SECOND, sub);
+    }
+    arcade::text(dl, fb, 25 * s, tx, y, TEXT, fit_end(fb, 25 * s, nice(pg.title), cw - (tx - x0) - sub_w - 16 * s));
+    y += 54 * s;
+
+    const float rh = 52 * s, footer = 84 * s;
+    const float list_bottom = pos.y + H - footer;
+    int visible = pg.visible = std::max(1, (int)((list_bottom - y) / rh));
+    int n = (int)rows.size();
+    if (pg.sel >= 0) {
+        if (pg.sel < pg.top) pg.top = pg.sel;
+        if (pg.sel >= pg.top + visible) pg.top = pg.sel - visible + 1;
+    }
+    pg.top = std::clamp(pg.top, 0, std::max(0, n - visible));
+    /* a heading directly above the first row shown stays in view when there is room */
+    if (pg.top > 0 && pg.sel >= 0 && rows[(size_t)pg.top - 1].kind == ROW_HEADER && pg.sel < pg.top - 1 + visible) pg.top--;
+    const bool moved = io.MouseDelta.x != 0 || io.MouseDelta.y != 0;
+    const int end = std::min(n, pg.top + visible);
+    for (int i = pg.top; i < end;) {
+        if (rows[(size_t)i].kind == ROW_HEADER) {
+            float ry = y + (i - pg.top) * rh;
+            grad_rect(dl, ImVec2(x0 + 2 * s, ry + rh - 22 * s), ImVec2(x0 + 6 * s, ry + rh - 8 * s), HOT1, HOT2, 2 * s, 0, true);
+            arcade::text(dl, fb, 12.5f * s, x0 + 14 * s, ry + rh - 24 * s, SECOND, fit_end(fb, 12.5f * s, upper(rows[(size_t)i].label), cw - 20 * s));
+            i++;
+            continue;
+        }
+        int j = i;
+        while (j < end && rows[(size_t)j].kind != ROW_HEADER) j++;
+        for (int r_i = i; r_i < j; r_i++) {
+            const Row &r = rows[(size_t)r_i];
+            float ry = y + (r_i - pg.top) * rh;
+            ImVec2 a(x0, ry + 3 * s), b(x0 + cw, ry + rh - 3 * s);   /* a bar of its own */
+            bool can = selectable(r), hot = mouse && over(a, b);
+            if (hot && moved && can) pg.sel = r_i;
+            bool sel = r_i == pg.sel;
+            if (sel) {
+                glow(dl, a, b, ACCENT_SOFT, 12 * s, 8 * s);
+                grad_rect(dl, a, b, CONTROL_ACTIVE, SURFACE_HI, 12 * s);
+                dl->AddRect(a, b, ACCENT, 12 * s, 0, 1.5f * s);
+                grad_rect(dl, ImVec2(a.x, a.y + 9 * s), ImVec2(a.x + 4 * s, b.y - 9 * s), HOT1, HOT2, 2 * s, 0, true);
+            } else {
+                dl->AddRectFilled(a, b, hot && can ? SURFACE_HI : SURFACE, 12 * s);
+                dl->AddRect(a, b, hot && can ? CONTROL_ACTIVE : ROW_LINE, 12 * s, 0, 1.0f);
+            }
+            const float size_l = 15 * s, ty = ry + (rh - text_h(fr, size_l)) / 2;
+            std::string val = r.value ? r.value() : "";
+            val = nice(val);
+            const bool stepper = r.kind == ROW_CHOICE || r.kind == ROW_NUMBER;
+            const bool arrows = stepper || (r.kind == ROW_PAGE && r.change);
+            const float right = x0 + cw - 22 * s;
+            float vmax = cw * 0.42f, vx_end = right;
+            if (r.kind == ROW_PAGE) {             /* ">" at the right edge */
+                float cx = right - 4 * s, cy = ry + rh / 2;
+                ImVec2 pts[3] = { ImVec2(cx - 4 * s, cy - 6 * s), ImVec2(cx + 2 * s, cy), ImVec2(cx - 4 * s, cy + 6 * s) };
+                dl->AddPolyline(pts, 3, !r.enabled ? THIRD : sel ? ACCENT : SECOND, 0, 2.0f * s);
+                vx_end = right - 18 * s;
+            }
+            float left_arrow = 0;
+            if (arrows) vx_end -= 16 * s;
+            ImU32 vc = r.value_col == COL_GREEN ? SUCCESS : r.value_col == COL_RED ? DANGER
+                     : r.value_col == COL_ORANGE || r.value_col == COL_YELLOW ? WARN
+                     : r.value_col == COL_WHITE || r.value_col == COL_GREY ? SECOND
+                     : r.value_col ? r.value_col : r.kind == ROW_INFO ? TEXT : sel ? TEXT : SECOND;
+            float val_w = 0;
+            if (!val.empty()) {
+                ImFont *fv = arrows && sel ? fb : fr;
+                val = fit_end(fv, size_l, val, vmax);
+                val_w = text_w(fv, size_l, val);
+                arcade::text(dl, fv, size_l, vx_end - val_w, ty, vc, val);
+            }
+            if (arrows) {   /* the value in a chip, an arrow at each side */
+                dl->AddRectFilled(ImVec2(vx_end - val_w - 26 * s, ry + 11 * s), ImVec2(vx_end + 24 * s, ry + rh - 11 * s), sel ? FIELD : CONTROL, 9 * s);
+                arcade::text(dl, sel ? fb : fr, size_l, vx_end - val_w, ty, vc, val);
+                ImU32 ac = sel ? HOT2 : THIRD;
+                float cy = ry + rh / 2, rx = vx_end + 8 * s;
+                dl->AddTriangleFilled(ImVec2(rx, cy - 6 * s), ImVec2(rx, cy + 6 * s), ImVec2(rx + 7 * s, cy), ac);
+                left_arrow = vx_end - val_w - 10 * s;
+                dl->AddTriangleFilled(ImVec2(left_arrow, cy - 6 * s), ImVec2(left_arrow, cy + 6 * s), ImVec2(left_arrow - 7 * s, cy), ac);
+            }
+            float lmax = (val.empty() ? vx_end : vx_end - val_w - (arrows ? 34 * s : 16 * s)) - (x0 + 18 * s);
+            ImU32 lc = r.kind == ROW_INFO ? SECOND : !r.enabled ? THIRD : TEXT;
+            arcade::text(dl, sel && can ? fb : fr, size_l, x0 + 20 * s, ty, lc, fit_end(sel && can ? fb : fr, size_l, nice(r.label), lmax - 2 * s));
+            if (hot && can && io.MouseClicked[0]) {
+                pg.sel = r_i;
+                pending = arrows && io.MousePos.x < left_arrow + 14 * s && io.MousePos.x > left_arrow - 26 * s ? K_LEFT : K_OK;
+            }
+        }
+        i = j;
+    }
+    /* more above / below */
+    if (pg.top > 0) {
+        float cx = x0 + cw + 14 * s;
+        dl->AddTriangleFilled(ImVec2(cx - 5 * s, y + 10 * s), ImVec2(cx + 5 * s, y + 10 * s), ImVec2(cx, y + 3 * s), THIRD);
+    }
+    if (pg.top + visible < n) {
+        float cx = x0 + cw + 14 * s, by = y + visible * rh;
+        dl->AddTriangleFilled(ImVec2(cx - 5 * s, by - 10 * s), ImVec2(cx + 5 * s, by - 10 * s), ImVec2(cx, by - 3 * s), THIRD);
+    }
+
+    /* below the list: what the chosen row does (or a message), then the keys and the status */
+    float fy = pos.y + H - footer + 8 * s;
+    dl->AddLine(ImVec2(x0, fy), ImVec2(x0 + cw, fy), LINE, 1.0f);
+    std::string inf;
+    ImU32 inf_col = SECOND;
+    if (note(&inf)) {
+        inf = nice(upper(inf));
+        inf_col = ACCENT;
+        if (redraw_in_ms) *redraw_in_ms = std::min(*redraw_in_ms, note_until_ - now);
+    } else if (pg.sel >= 0 && pg.sel < n) inf = nice(upper(rows[(size_t)pg.sel].desc));
+    if (!inf.empty())
+        dl->AddText(fr, 13.5f * s, ImVec2(x0, fy + 8 * s), inf_col, inf.c_str(), inf.c_str() + inf.size(), cw);
+    std::string help = nice(!pg.help.empty() ? pg.help : st.help);
+    float status_w = 0;
+    if (!st.status.empty()) {
+        std::string status = nice(upper(st.status));
+        status_w = text_w(fr, 12.5f * s, status);
+        arcade::text(dl, fr, 12.5f * s, x0 + cw - status_w, pos.y + H - 26 * s, THIRD, status);
+    }
+    arcade::text(dl, fr, 12.5f * s, x0, pos.y + H - 26 * s, THIRD, fit_end(fr, 12.5f * s, help, cw - status_w - 20 * s));
+
+    if (mouse && !pending && over(pos, ImVec2(pos.x + W, pos.y + H))) {
+        if (io.MouseWheel > 0) { pending = K_UP; times = 2; }
+        else if (io.MouseWheel < 0) { pending = K_DOWN; times = 2; }
+        else if (io.MouseClicked[1] && can_back) pending = K_BACK;
+    }
+    for (int i = 0; pending && i < times; i++) input(pending);   /* may change the pages: nothing of them is used after */
 }
 
 } // namespace neoui

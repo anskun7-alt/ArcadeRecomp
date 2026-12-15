@@ -79,9 +79,22 @@ target_compile_options(imgui PRIVATE -w)
 # --- Port ------------------------------------------------------------------
 add_executable(neogeo-launcher
   src/main.c src/bus68k.c src/hle_bios.c src/video.c src/disc.c src/cart.c src/cart_prot.c src/sound.cpp
-  src/recomp_rt.c src/savestate.c src/gui.cpp src/datfile.cpp src/settings.cpp src/neoui.cpp src/controls_ui.cpp src/present.cpp src/fullscreen.cpp
+  src/recomp_rt.c src/savestate.c src/gui.cpp src/online_code.cpp src/datfile.cpp src/settings.cpp src/neoui.cpp src/arcade_look.cpp src/controls_ui.cpp src/present.cpp src/fullscreen.cpp
   src/platform.c third_party/neogeorecomp/src/cpu.c)
 target_compile_definitions(neogeo-launcher PRIVATE NGL_VERSION="${NGL_VERSION}")
+# --- ArcadeRecomp: online play. cps2recomp's netplay.cpp (GPL-3.0, src/net/README.md), unchanged, and the Neo Geo
+# machine behind it (src/ngl_net.cpp). A program built with it is under GPL-3.0 as a whole.
+add_library(nglnet STATIC src/net/port/netplay.cpp src/ngl_net.cpp)
+set_target_properties(nglnet PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+target_include_directories(nglnet PRIVATE src src/net/shim ${CMAKE_SOURCE_DIR}/third_party/libchdr/deps/miniz-3.1.2
+  $<TARGET_PROPERTY:miniz,INTERFACE_INCLUDE_DIRECTORIES>)
+target_compile_definitions(nglnet PRIVATE NGL_VERSION="${NGL_VERSION}")
+target_compile_options(nglnet PRIVATE -w)
+if(WIN32)
+  target_link_libraries(nglnet PUBLIC ws2_32 iphlpapi winhttp)
+endif()
+target_link_libraries(nglnet PUBLIC miniz)
+target_link_libraries(neogeo-launcher PRIVATE nglnet)
 # Every Z80 encoding as native code, generated from the reference core (chips z80.h).
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(NGL_Z80_GENERIC ${CMAKE_BINARY_DIR}/z80_generic.inc)
@@ -109,7 +122,7 @@ if(WIN32)
   # no console window; UTF-8 code page and icon from the resource file; runtime DLLs of MinGW linked in
   target_sources(neogeo-launcher PRIVATE packaging/windows/neogeo-launcher.rc)
   find_library(NGL_SDL2_IMPLIB NAMES libSDL2.dll.a REQUIRED)       # import library: SDL2.dll ships next to the .exe
-  target_link_libraries(neogeo-launcher PRIVATE ymfm chdr-static miniz imgui OpenGL::GL ${NGL_SDL2_IMPLIB} winmm)
+  target_link_libraries(neogeo-launcher PRIVATE ymfm chdr-static miniz imgui OpenGL::GL ${NGL_SDL2_IMPLIB} winmm windowscodecs ole32 uuid urlmon)
   target_link_options(neogeo-launcher PRIVATE -mwindows -static)   # only SDL2.dll and system DLLs stay dynamic
 else()
   target_link_libraries(neogeo-launcher PRIVATE ymfm chdr-static miniz imgui OpenGL::GL ${CMAKE_DL_LIBS} ${SDL2_LIBRARIES} m)

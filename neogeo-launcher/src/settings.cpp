@@ -199,7 +199,11 @@ Settings load_settings()
         else if (k == "scale_mode") s.scale_mode = std::clamp(i, 0, 1);
         else if (k == "fullscreen_integer_scale")
             s.fullscreen_integer_scale = std::clamp(i, 0, MAX_FULLSCREEN_INTEGER_SCALE);
-        else if (k == "aspect") s.aspect = std::clamp(i, 0, 2);
+        else if (k == "aspect") s.aspect = std::clamp(i, 0, 4);
+        else if (k == "sides") s.sides = std::clamp(i, 0, 1);
+        else if (k == "picture_v") s.picture_v = i;
+        else if (k == "theme") s.theme = std::clamp(i, 0, 1);
+        else if (k == "covers") s.covers = std::clamp(i, 0, 1);
         else if (k == "picture_width") s.picture_width = std::clamp(i, (int)WIDTH_AUTO, (int)WIDTH_320);
         else if (k == "smooth") s.smooth = i != 0;
         else if (k == "volume") s.volume = std::clamp(i, 0, 100);
@@ -210,6 +214,8 @@ Settings load_settings()
         else if (k.rfind("param.", 0) == 0) s.shader_params[k.substr(6)] = (float)atof(v.c_str());
         else read_input_binding(k, v, s.input);
     });
+    /* ArcadeRecomp: 16:9 is the default shape now; a settings file from before that still on plain 4:3 is moved once */
+    if (s.picture_v < 2) { if (s.aspect == ASPECT_4_3) s.aspect = ASPECT_WIDE; s.picture_v = 2; }
     return s;
 }
 
@@ -229,6 +235,8 @@ void save_settings(const Settings &s)
     t += "auto_retranslate=" + std::to_string(s.auto_retranslate) + "\n";
     t += "fullscreen_integer_scale=" + std::to_string(s.fullscreen_integer_scale) + "\n";
     t += "picture_width=" + std::to_string(s.picture_width) + "\n";
+    t += "sides=" + std::to_string(s.sides) + "\n";
+    t += "picture_v=" + std::to_string(s.picture_v) + "\ntheme=" + std::to_string(s.theme) + "\ncovers=" + std::to_string(s.covers) + "\n";
     t += "frame_rate=" + std::to_string(s.frame_rate) + "\n";
     t += "mvs=" + std::to_string(s.mvs ? 1 : 0) + "\nfree_play=" + std::to_string(s.free_play ? 1 : 0) + "\n";
     t += fmt_input(s.input);

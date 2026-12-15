@@ -1,0 +1,19 @@
+// ArcadeRecomp: stand-in for cps2recomp's generated game_info.h. The game as the two sides name it ("neogeo-kof97"),
+// and what must be the same on both (ngl_net.cpp: the set, the BIOS, the mode).
+#pragma once
+
+#include <string>
+
+extern "C" const char *ngl_net_game_id(void);    // "neogeo-kof97"
+extern "C" const char *ngl_net_signature(void);  // the set's and the BIOS's checksums and the mode, as text
+
+namespace port {
+inline std::string PlayedId() { return ngl_net_game_id(); }
+inline std::string PlayedName() { return ngl_net_game_id(); }
+} // namespace port
+
+#define GAME_ID "neogeo"
+#define GAME_PROGRAM ngl_net_signature()
+#ifndef RECOMP_VERSION
+#define RECOMP_VERSION "arcaderecomp-neogeo-1"
+#endif

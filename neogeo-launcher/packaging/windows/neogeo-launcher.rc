@@ -1,4 +1,4 @@
 // Windows resources: icon and application manifest (UTF-8 code page, DPI awareness)
 #include <winuser.h>
-1 ICON "neogeo-launcher.ico"
+1 ICON "arcade-launcher.ico"   // ArcadeRecomp: Arcade Launcher's own icon (scripts/make_icon.ps1)
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "neogeo-launcher.manifest"
