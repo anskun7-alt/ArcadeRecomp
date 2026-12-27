@@ -45,7 +45,25 @@ prepared at their first Play). That took under a minute here. After that a game 
 | PC Engine | three small sample programs | https://github.com/yhzmr442/P.C.Engine |
 | Atari 2600 | 2048, Berta and Butterflies | https://github.com/unwiredben/2048-2600, https://github.com/vandalton/BertaAndButterflies/releases |
 
-Developers get all 38 test files at once with `bash scripts/get_free_games.sh "/a/new/folder"`.
+**Games of the newer machines.** Free too, and played here:
+
+| Machine | Game | Where |
+|---|---|---|
+| Atari Lynx | Cracky, Mazy 2, TreeJumper | http://inufuto.web.fc2.com, https://github.com/OldAtAtari/TreeJumper |
+| Atari Jaguar | Downfall, 2048, Jag Ball | https://reboot-games.com, https://github.com/toarnold/jag2048, https://github.com/42Bastian/JaguarDemos |
+| Virtual Boy | VUEngine Platformer Demo, SPONG, Virtual Breakout | https://github.com/VUEngine, https://github.com/czarh85/virtual-breakout |
+| Vectrex (needs your own system file) | E-SRG, Croc and Doc | https://github.com/emmulator/vectrex-e-srg/releases, https://github.com/albrechu/CrocNDoc/releases |
+| Pokémon mini | Controller Test, Mini Cookie | https://github.com/gus33000/pokemon-mini-controller-test/releases, http://sebastianmihai.com |
+| Saturn | Disasteroids, Twelve Snakes | https://github.com/slinga-homebrew/Disasteroids/releases, https://github.com/slinga-homebrew/Twelve-Snakes/releases |
+| DOS | SkyRoads, Jetpack, Kazugrid | http://www.bluemoon.ee/history/skyroads, https://www.adeptsoftware.com/jetpack, https://mateusz.fr/kazugrid |
+| Dreamcast | Volgarr the Viking | http://volgarr.rkd.zone |
+| PlayStation 2 (needs your own system file) | Xump, Fruit'Y | https://www.retroguru.com/xump, https://www.retroguru.com/fruity |
+| Adventure games | Beneath a Steel Sky, Drascula, Flight of the Amazon Queen, Lure of the Temptress | https://www.scummvm.org/games |
+| MSX | Triton, Westen House, XRacing, XSpelunker, Transball | https://github.com/santiontanon |
+
+Not played: 32X, PC Engine CD, Game & Watch. A Sega CD test disc stays on its loading screen.
+
+Developers get the files of the cartridge machines and DOS at once with `bash scripts/get_free_games.sh "/a/new/folder"`.
 
 **Capcom games:** we know of no free ones. Please test with the ZIPs you already own. We played `dino`, `ffight`, `sfa`,
 `sfa3u` and `punisheru`. The other 58 Capcom games in the package were only built and loaded, so your copies of those
@@ -88,8 +106,9 @@ The buttons on the screen are those of the controller you use. Move the mouse or
 | AG Menu: library, online, friends, settings, and More, which has Quit | Start (Menu) | Options |
 
 **To leave a game:** Start and Back together (PS4: Options and Share). In Capcom, Neo Geo, PlayStation and older console
-games the AG Menu opens, on Resume. One step to the left is Quit: choose it twice. In MAME, Dolphin, PSP, Nintendo 64 and DS
-hold the two buttons for 2 seconds; the game closes.
+games the AG Menu opens, on Resume. One step to the left is Quit: choose it twice. In the games of every other machine (arcade
+games of MAME, Wii, GameCube, Nintendo 64, DS, PSP, Dreamcast, PlayStation 2, adventure games, MSX) hold the two buttons for 2
+seconds; the game closes.
 
 A PS4 controller works by cable and over Bluetooth without another program. Close DS4Windows and programs like it first.
 Connect the controller before you start a Nintendo DS game: its buttons are set at the start.
@@ -113,7 +132,22 @@ Everything that plays them is in the package. Nothing is downloaded: you only ad
   cartridge games tell us most**: please note the game, whether picture and sound are right, and whether it saves.
 - **PSP** games (`.iso`, `.cso`, `.chd`, `.pbp`) are played by PPSSPP. No BIOS. F5 saves, F9 loads, Esc opens its menu. For
   friends at one PC, "PSPs on this PC" on the game's page gives each player a PSP and a window; then choose the game's own
-  wireless mode (Ad Hoc). We had no PSP game, only a test program of our own, so **any PSP game tells us a lot**.
+  wireless mode (Ad Hoc). We played two PSP games, one after the other and alone, so **any other PSP game tells us a lot**.
+- **Atari Lynx and Jaguar, ColecoVision, Vectrex, Virtual Boy, Pokémon mini, Game & Watch, 32X:** the game's file, also in a ZIP. F1,
+  F5, F9 and Continue are the same as in our own games.
+- **Saturn, Sega CD, PC Engine CD:** the disc image, `.cue` with its files, or `.chd`. The same keys.
+- **DOS:** the game's ZIP, as it is. The keys are the PC's own, so the menu is on F12.
+- **Dreamcast** (`.cdi`, `.gdi`), **PlayStation 2** (`.iso`), **adventure games** (the game's folder, or a ZIP of it) and **MSX** (`.rom`, `.mx1`,
+  `.mx2`) open in programs of their own: Flycast, PCSX2, ScummVM and openMSX. F5 and F9 save and load; in ScummVM the menu is on
+  Ctrl+F5.
+- **Arcade games of NAOMI, NAOMI 2, System SP and Atomiswave** (Metal Slug 6, Marvel vs. Capcom 2, Crazy Taxi and more) are played by
+  Flycast. Add the game's ZIP and, once, the BIOS of its board: `awbios.zip` for Atomiswave, `naomi.zip` for most of the others.
+  A game on a disc also needs `<set>/<disc>.chd` beside its ZIP, and the ZIP then keeps its own name. **We have none of these games, so
+  yours is the first to be played:** please note whether it starts, the keys, F5, F9 and Continue.
+- **Your own system file** is needed for ColecoVision, Vectrex, 32X, PC Engine CD and PlayStation 2. Add it like a game: the
+  launcher knows it by its contents. Without it the game waits under "Missing" and says which file it needs.
+- **Downloads as they are:** a disc or an arcade set in a ZIP, RAR, 7z or a file that unpacks itself can be added without unpacking it.
+  Please note any that the launcher does not know, or names wrongly.
 - The keys of each are in `READ ME FIRST.txt`.
 
 ## Online, with two PCs

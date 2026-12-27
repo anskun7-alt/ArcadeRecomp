@@ -13,7 +13,8 @@ Not a release: please do not pass it on. It plays, from your own files:
   PlayStation 2: with PCSX2 (new)
   Point-and-click adventure games: with ScummVM (new)
   MSX: with openMSX (new)
-  Other arcade games: with MAME
+  Other arcade games: with MAME. Those of NAOMI and Atomiswave, such as
+  Metal Slug 6: with Flycast (new, prepared but not played by us)
   Wii and GameCube: with Dolphin
   Nintendo 64: with RMG
   Nintendo DS: with melonDS
@@ -63,7 +64,8 @@ WITH A CONTROLLER ALONE (new, please try it)
  To leave a game press Start and Back together (PS4: Options and Share).
    Capcom, Neo Geo, PlayStation, older consoles: the AG Menu opens, on Resume.
    One step to the left is Quit: choose it twice.
-   MAME, Dolphin, PSP, Nintendo 64, DS: hold the two for 2 seconds.
+   Every other machine (arcade, Wii, GameCube, Nintendo 64, DS, PSP,
+   Dreamcast, PlayStation 2, adventure games, MSX): hold the two for 2 seconds.
  PS4: close DS4Windows and programs like it first, they are not needed.
  Connect the controller before you start a Nintendo DS game.
 
@@ -111,6 +113,13 @@ GAMES OF OTHER MACHINES (new, please try them)
  Dreamcast (new): the disc image, .cdi, or .gdi with its files. No BIOS is
  needed. A S D Z are A B X Y, Q and W the triggers, 1 start, I J K L the
  stick, Tab is Flycast's own menu. F5 saves, F9 loads.
+ Arcade games of NAOMI and Atomiswave (new): the game's ZIP, and once the
+ BIOS of its board: awbios.zip for Atomiswave (Metal Slug 6), naomi.zip for
+ most others. Add both like games; "Missing" names what is not there. A game
+ on a disc also needs its .chd in a folder beside the ZIP; the page of the
+ game says which. A S D Z X C are the buttons 1 to 6, 5 coin, 1 start, Q and
+ W the pedals, F2 the board's own menu, Tab Flycast's. F5 saves, F9 loads.
+ A controller has no coin button there: press 5 on the keyboard.
  PlayStation 2 (new): the disc image, .iso, and a BIOS of your own (above).
  Keys as on the first PlayStation: A S D Z X C Q W are Cross, Circle, L1,
  Square, Triangle, R1, L2, R2. F5 saves, F9 loads, F11 is full screen, Esc
@@ -160,6 +169,17 @@ IF A GAME IS NOT READY
    of the game that is not supported. The releases that are, are named.
  Files that are not a game for this launcher are named when you add a folder.
 
+DOWNLOADS AS THEY ARE (new, please try them)
+ A disc or an arcade set in a .zip, .rar, .7z or a file that unpacks itself
+ (.exe) can be added as it is. The launcher looks inside, says which machine
+ the game is for and gives it its name. A disc is unpacked once, into this
+ folder (user\cache): that takes a minute or two for a big one, and the drive
+ needs room for the whole disc and 1 GB more. If there is no room, the
+ launcher says so. Then unpack the file yourself on a bigger drive and add
+ the .iso.
+ Programs in a download are never started and never unpacked.
+ A file that is cut short, damaged or has a password is named, not added.
+
 PLEASE CHECK FOR EACH GAME, AND NOTE pass / fail / not tested
  - one ready entry for each game, no question about an EXE
  - picture, sound from the speakers, keyboard, a controller
@@ -171,22 +191,26 @@ PLEASE CHECK FOR EACH GAME, AND NOTE pass / fail / not tested
  - save and load, in a slot you do not need
  - close a game in the middle of play, then press Continue
  - normal exit, two restarts, play history, a favorite and a setting kept
+ - the soft click in the menus (new): do you like it? AG Settings, Audio,
+   "Menu sounds" switches it off, and the launcher remembers that
  Older consoles, played by us: 38 free games and test programs, at least one
  for each machine; no commercial game. For the first Game Boy and the first
  Neo Geo Pocket we had only games that also know the Color model.
- Newer machines, played by us with free games: Lynx, Jaguar, Virtual Boy,
- Vectrex and Pokemon mini; Saturn (2 games); DOS (SkyRoads, Jetpack,
- Kazugrid); Dreamcast (2, as .cdi); PlayStation 2 (2, and a tester's own
- game on a DVD); adventure games (Beneath a Steel Sky, Drascula, Flight of
- the Amazon Queen, Lure of the Temptress); MSX (5 cartridges).
- Not played by us: ColecoVision and Game & Watch through the window, Sega
- 32X and PC Engine CD (no system file here), and Sega CD: our free test disc
- stays on its loading screen. With the four programs of their own the tests
- heard no sound and used no controller and no second player.
+ Newer machines, played by us with free games: Lynx, Jaguar, ColecoVision,
+ Virtual Boy, Vectrex and Pokemon mini; Saturn (2 games); DOS (SkyRoads,
+ Jetpack, Kazugrid); Dreamcast (2, as .cdi); PlayStation 2 (2, and a tester's
+ own game on a DVD); adventure games (Beneath a Steel Sky, Drascula, Flight
+ of the Amazon Queen, Lure of the Temptress); MSX (5 cartridges).
+ Not played by us: any arcade game of NAOMI and Atomiswave (nobody here has
+ one), Game & Watch (we found no free game), Sega 32X and PC Engine CD (no
+ system file here), and Sega CD: our free test disc stays on its loading
+ screen. With the four programs of their own the tests heard no sound and had
+ no second player; of a controller they only used the two buttons that leave.
  Other machines, played by us: Penguin Brothers and Gridlee (MAME), Tetrade
  (PlayStation), Trogdor and SuDokuL (GameCube), Super Mario 64, Mario Kart 64
- and Super Smash Bros. (Nintendo 64), Sonic Classic Collection (DS). No disc
- of a Wii game was tried, and no PSP game: only a test program of our own.
+ and Super Smash Bros. (Nintendo 64), Sonic Classic Collection (DS), and two
+ PSP games of a tester's own (one of them ended by itself once in five runs).
+ No Wii game was tried.
  Played by us from their ZIP: Cadillacs and Dinosaurs, Final Fight, The
  Punisher (USA), Street Fighter Alpha, Street Fighter Alpha 3 (USA), The
  King of Fighters '97 and '97 Plus, and Metal Slug 5 (Neo Geo: prepared in

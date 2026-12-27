@@ -90,6 +90,29 @@ simulated, and all launchers of a match were on one PC:
 | Two people at one PC in a match of three | pass |
 | Three PSPs in one match | pass |
 
+The newer machines, and games known by what is in the file (26 to 28 December). The branches of the controllers and of the newer
+machines were joined on 28 December, and the most important cases were run again with the joined launcher (marked "joined").
+Controllers were simulated, nothing was heard, and the desktop of the tests was hidden:
+
+| Case | Result |
+|---|---|
+| Lynx, Jaguar, Virtual Boy, Vectrex, Pokémon mini, 15 free games: start, picture, sound, a saved game comes back exactly, Continue | pass, joined. "Mainframe" (Pokémon mini) follows the PC's clock, so no two runs are the same |
+| ColecoVision, two games with a free replacement of its BIOS: one from a ZIP, one played: keys, F5, F9, Continue | pass, joined |
+| Saturn: Disasteroids, Twelve Snakes, as `.cue` and `.chd` | they start, save and go on; a picture may come one earlier or later than before, the same with both launchers |
+| Sega CD: 240p Test Suite, hazzaMCD | fail: the engine's own loading screen stays |
+| DOS: SkyRoads, Jetpack, Kazugrid, God of Thunder: keys, saving, Continue | pass, joined; SkyRoads also through the window there |
+| Dreamcast: Volgarr. PlayStation 2: Xump. MSX: Triton. Play, close with Start and Select, Continue, close | pass, joined |
+| Adventure game: Drascula. Play, close with Start and Select | pass, joined |
+| PSP: two games of a tester's own, from `.iso` and one also from its ZIP; one was played into a fight | pass, joined; one of them ended by itself after 51 seconds in one of five runs, and we do not know why |
+| Leaving with Start and Select held: also a GameCube and a MAME game | pass, joined |
+| Neo Geo: The King of Fighters '97 and Metal Slug 5. Prepared in 87 and 67 seconds, played, closed, Continue; F5 and F9 in Metal Slug 5; the wide picture | pass, joined. In the wide picture a mission of Metal Slug 5 starts with a dark strip at the right edge for a moment |
+| Arcade boards of Flycast, with stand-in files (right names, sizes and checksums, nothing of a game in them; the BIOS a small program of our own that draws stripes): a whole set, one under another name with the BIOS inside, one without its BIOS, without its main set, without its disc, with parts missing | each is known and named, and the file that is missing is named. With the BIOS added later it is ready. It starts, closes, and Continue goes on. Flycast's own page of controls shows our keys with the game's names for them |
+| **A real game on these boards** | **not tried: nobody here has one** |
+| A disc in a ZIP, a RAR and a file that unpacks itself: known, named, unpacked once, played | pass: an arcade set, a PlayStation 2 disc of 4 GB and a PSP disc |
+| The same, cut short, damaged or with a password | nothing is added and the launcher says why |
+| The launcher is closed, or the game taken off the list, while a disc is unpacked | nothing half-done is left |
+| The menu sound: each kind of action, off, off after a restart, no loudspeaker | pass |
+
 The other 58 Capcom games were built and load. We have no copy of them, so nobody has played them here; online stays off for them.
 
 ## What was checked
