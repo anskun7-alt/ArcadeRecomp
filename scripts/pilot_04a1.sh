@@ -89,6 +89,11 @@ if [[ -z $prior ]]; then
     [[ -n $work ]] || work=$(mktemp -d "$project/Build-04A1-XXXXXX")
     echo "Build: $work"
     opts=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DAG_CPS_PILOT=ON)
+    # The Capcom parts have a commit's number in them. The last commit that changed their source, not the newest one of all:
+    # with that one, all 63 would be built again after every commit.
+    RECOMP_COMMIT=$(git log -1 --abbrev=8 --format=%h -- cps2recomp)
+    [[ -z $(git status --porcelain -- cps2recomp) ]] || RECOMP_COMMIT+=-dirty
+    export RECOMP_COMMIT
     cmake -S cps2recomp -B "$work/module" "${opts[@]}" "-DGAMES=$(cut -d" " -f1 <<< "$titles" | paste -sd";")" -DRECOMP_ARCHIVE_RAR=OFF
     cmake --build "$work/module" --target $(cut -d" " -f1 <<< "$titles") --parallel 8
     cmake -S neogeo-launcher -B "$work/ui" "${opts[@]}" -DNGL_REFERENCE_CPUS=OFF

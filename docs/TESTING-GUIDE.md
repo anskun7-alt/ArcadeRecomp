@@ -54,7 +54,7 @@ prepared at their first Play). That took under a minute here. After that a game 
 | Virtual Boy | VUEngine Platformer Demo, SPONG, Virtual Breakout | https://github.com/VUEngine, https://github.com/czarh85/virtual-breakout |
 | Vectrex (needs your own system file) | E-SRG, Croc and Doc | https://github.com/emmulator/vectrex-e-srg/releases, https://github.com/albrechu/CrocNDoc/releases |
 | Pokémon mini | Controller Test, Mini Cookie | https://github.com/gus33000/pokemon-mini-controller-test/releases, http://sebastianmihai.com |
-| Saturn | Disasteroids, Twelve Snakes | https://github.com/slinga-homebrew/Disasteroids/releases, https://github.com/slinga-homebrew/Twelve-Snakes/releases |
+| Saturn | Disasteroids, Twelve Snakes | https://github.com/slinga-homebrew/Disasteroids/releases, https://github.com/slinga-homebrew/Twelve-Snakes/releases. The ZIP of Disasteroids has no music: put the four `.WAV` files of https://github.com/slinga-homebrew/Disasteroids beside its `.cue`, or it does not start |
 | DOS | SkyRoads, Jetpack, Kazugrid | http://www.bluemoon.ee/history/skyroads, https://www.adeptsoftware.com/jetpack, https://mateusz.fr/kazugrid |
 | Dreamcast | Volgarr the Viking | http://volgarr.rkd.zone |
 | PlayStation 2 (needs your own system file) | Xump, Fruit'Y | https://www.retroguru.com/xump, https://www.retroguru.com/fruity |

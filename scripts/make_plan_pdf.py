@@ -52,6 +52,7 @@ def blocks(text):
         if l.startswith("## "):
             t = l[3:]; small = " &nbsp;&nbsp;/&nbsp;&nbsp; ".join(html.escape(x.strip()) for x in small_titles.get(t, "Development plan").split("/"))
             out.append(f'<div class="title"><p class="small">{small}</p><h2 id="{anchor(t)}">{inline(t)}</h2></div>')
+        elif l.startswith("#### "): out.append(f'<h4 id="{anchor(l[5:])}">{inline(l[5:])}</h4>')
         elif l.startswith("### "): out.append(f'<h3 id="{anchor(l[4:])}">{inline(l[4:])}</h3>')
         elif l.startswith("> "): out.append(f'<p class="lead">{inline(l[2:])}</p>')
         elif l.strip(): out.append(f"<p>{inline(l)}</p>")
@@ -78,7 +79,7 @@ body { font: 11.4pt/16.6pt Inter, "Segoe UI", sans-serif; color: #203832 }
 .small { margin: 0; color: #D6283F; font-weight: 700; font-size: 8.6pt; text-transform: uppercase } h2 { margin: 2pt 0 9pt; font-size: 24pt; line-height: 30pt; color: #0F2822 }
 .go-on { margin: 0 0 6pt; color: #D6283F; font-weight: 700; font-size: 8.6pt; text-transform: uppercase }
 .lead { margin: 0 0 13pt; padding: 10pt 14pt 11pt 12pt; background: #E9F4EF; border-left: 3pt solid #00654F; font-size: 11.6pt; line-height: 16.8pt }
-.new { font-size: 10pt; line-height: 14.2pt; margin: 0 0 11pt } h3 { margin: 13pt 0 6pt; padding-left: 7pt; border-left: 3pt solid #D6283F; font-size: 14.4pt; line-height: 13pt; color: #0F2822 }
+.new { font-size: 10pt; line-height: 14.2pt; margin: 0 0 11pt } h3 { margin: 13pt 0 6pt; padding-left: 7pt; border-left: 3pt solid #D6283F; font-size: 14.4pt; line-height: 13pt; color: #0F2822 } h4 { margin: 11pt 0 4pt; font-size: 11.4pt; line-height: 14pt; color: #0F2822 }
 p { margin: 0 0 9.4pt } b { color: #0A4538 } a { color: #00654F } code { font: 10.2pt "DejaVu Sans Mono", Consolas, monospace; color: #004D40 }
 pre { margin: 2pt 0 12pt; padding: 9pt 12pt; background: #0F2822; color: #fff; font: 9.4pt/14.4pt "DejaVu Sans Mono", Consolas, monospace; white-space: pre-wrap }
 table { width: 100%; border-collapse: collapse; margin: 2pt 0 10pt; font-size: 9.4pt; line-height: 12.2pt } th { background: #0F2822; color: #fff; text-align: left; font-weight: 700 }
@@ -91,7 +92,7 @@ const from = document.getElementById('all'), sheets = [], el = (t, c) => { const
 let page, chapter = '';
 const sheet = () => { const s = el('div', 'sheet'); s.innerHTML = BAND; page = el('div', 'page'); s.append(page); document.body.append(s); sheets.push(s) };
 const full = () => page.lastElementChild.getBoundingClientRect().bottom > page.getBoundingClientRect().bottom - 2;
-const next = () => { const last = page.lastElementChild, take = last && last.tagName === 'H3' ? last : null; sheet(); const g = el('p', 'go-on'); g.textContent = chapter + ' / continued'; page.append(g); if (take) page.append(take) };
+const next = () => { const last = page.lastElementChild, take = last && /^H[34]$/.test(last.tagName) ? last : null; sheet(); const g = el('p', 'go-on'); g.textContent = chapter + ' / continued'; page.append(g); if (take) page.append(take) };
 for (const b of [...from.children]) {
   if (b.className === 'title') { chapter = b.querySelector('h2').textContent; sheet() }
   if (b.tagName !== 'TABLE') { page.append(b); if (full()) { b.remove(); next(); page.append(b) } continue }
