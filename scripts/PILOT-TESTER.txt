@@ -17,6 +17,7 @@ Not a release: please do not pass it on. It plays, from your own files:
   Wii and GameCube: with Dolphin
   Nintendo 64: with RMG
   Nintendo DS: with melonDS
+  PSP: with PPSSPP (new)
 No game and no BIOS is included. Everything else is in this folder: nothing
 is installed or downloaded. You only add your games.
 
@@ -36,12 +37,35 @@ PLAY
     Keys: arrows move, A attack, S jump, 5 coin, 1 start, F1 menu
     (Neo Geo: A S D F, and Enter starts too).
     Player 2: I J K L move, F G H and V B N attack, 6 coin, 2 start (Neo Geo:
-    7 8 9 0 attack). Players 3 and 4 use controllers.
+    7 8 9 0 attack). Players 3 and 4 need a controller or a keyboard each.
+    Controllers go to the players in the order you connect them. To choose
+    who has which, or to give a player a keyboard of their own: AG Settings,
+    "Keys and gamepads". It counts for every machine but Nintendo 64 and DS.
     F5 save, F9 load, F6 and F7 change the slot (the same in every game).
     To leave: close the window, or F1, Quit, then Enter. The game remembers
     where you were: "Continue" goes on from there, "Play" starts it anew.
  5. Close the launcher, open the same arcade-launcher.exe again and press
     Play. It must work without adding the game again. Do this twice.
+
+WITH A CONTROLLER ALONE (new, please try it)
+ Xbox, PlayStation, Nintendo and most others, by cable or Bluetooth. The
+ buttons on the screen are those of the controller you use. Move the mouse or
+ press a key, and the launcher looks as before.
+   D-pad or left stick   move
+   A / Cross             choose, play
+   B / Circle            back
+   Y / Triangle          the game's options
+   X / Square            search
+   LB RB / L1 R1         the tabs of a page
+   right stick           to the next letter, or scroll
+   Start / Options       the AG Menu: library, online, friends, settings,
+                         and More, which has Quit
+ To leave a game press Start and Back together (PS4: Options and Share).
+   Capcom, Neo Geo, PlayStation, older consoles: the AG Menu opens, on Resume.
+   One step to the left is Quit: choose it twice.
+   MAME, Dolphin, PSP, Nintendo 64, DS: hold the two for 2 seconds.
+ PS4: close DS4Windows and programs like it first, they are not needed.
+ Connect the controller before you start a Nintendo DS game.
 
 GAMES OF OTHER MACHINES (new, please try them)
  "+ Add games" also has a button "Add the whole folder".
@@ -70,7 +94,14 @@ GAMES OF OTHER MACHINES (new, please try them)
  tab "Missing" names the file a game waits for. Saturn and Lynx start
  without one.
  Wii and GameCube: .iso, .rvz, .wbfs, .gcm, .wia, .ciso, or .dol.
+ Arrows are the stick, A S D Z the buttons A B X Y, C is Z, Q W are L R,
+ I J K L the C stick, T F G H the cross, 1 start.
  In Dolphin: Shift+F1 saves, F1 loads, Esc ends the game.
+ PSP: .iso, .cso, .chd or .pbp. No BIOS is needed. Arrows are the cross,
+ I J K L the stick, A is Cross, S Circle, Z Square, X Triangle, D and C the
+ shoulders, 1 start, 5 select. F5 saves, F9 loads, Esc is its menu.
+ Friends at one PC: "PSPs on this PC" on the game's page gives each player
+ a PSP and a window. Then choose the wireless mode (Ad Hoc) in the game.
  Nintendo 64: .z64, .n64 or .v64, also in a ZIP. Arrows are the stick, A and
  S the buttons A and B, Z the trigger, I J K L the C buttons, T F G H the
  cross, Q and W the shoulders, 1 start. F5 saves, F9 loads.
@@ -91,17 +122,33 @@ GAMES OF OTHER MACHINES (new, please try them)
  is needed. F5 saves, F9 loads; the MSX's own F5 key is F6. Disks and tapes
  are not taken yet.
  Dreamcast, PlayStation 2, adventure games and MSX each run in a program of
- its own: its menus and messages do not look like the launcher's yet.
- These games are for one PC: nothing here plays them online.
+ its own: its menus and messages do not look like the launcher's yet, and
+ these games are for one PC: nothing here plays them online.
 
 PLAY ONLINE (a first test: please tell us how it goes)
  Both PCs need this same package and the same game file.
- 1. Choose the game and press "Host match". Send the short code it shows.
+ 1. Choose the game and press "Host match". Send the short code it shows (it
+    is copied already).
  2. The others open "Private match", paste the code and press Join.
+ 3. You see the name of everyone who asks. Let them in or turn them away, one
+    by one. You can remove somebody again and wait for another friend.
+ 4. When every place is taken, the host starts the match.
  Capcom: Cadillacs and Dinosaurs for 2, 3 or 4; Final Fight, The Punisher,
  Street Fighter Alpha and Alpha 3 for 2. The others stay on one PC until
  they are tested. Neo Geo games: 2.
- For 3 or 4, set the number of players before you host.
+ For 3 or 4, set the number of players before you host, or open more places
+ in the lobby.
+ New, please try them: arcade games of MAME (we played Penguin Brothers),
+ PlayStation, the older consoles that have two controllers, and PSP games
+ with a wireless mode (Ad Hoc). Most are for 2; up to 4 in a MAME game made
+ for it, with a multitap (Super Nintendo, PlayStation) and on PSP. The first
+ time you host a game, the launcher tries it by itself for up to a minute. If
+ it does not run the same way twice, its page says so and it stays offline.
+ Saving is off in a match. For PSP: when both are in, choose the wireless
+ mode in the game.
+ Wii and GameCube: "Online with Dolphin" on the game's page opens Dolphin's
+ own window for it, with codes of its own. We have not played a match there.
+ Nintendo 64 and DS are not online.
  A match service on the internet gives the code (online_service.txt).
  The others in a match can see your internet address, as in most games.
 
@@ -116,6 +163,10 @@ IF A GAME IS NOT READY
 PLEASE CHECK FOR EACH GAME, AND NOTE pass / fail / not tested
  - one ready entry for each game, no question about an EXE
  - picture, sound from the speakers, keyboard, a controller
+ - two to four players, each with a controller or keyboard of their own (we
+   had only simulated ones: which real ones you used tells us most)
+ - the launcher with a controller alone, by cable and over Bluetooth: play,
+   leave, add a game, change a setting, quit; are the buttons named right?
  - F1 opens the menu, Resume goes on
  - save and load, in a slot you do not need
  - close a game in the middle of play, then press Continue
@@ -134,7 +185,8 @@ PLEASE CHECK FOR EACH GAME, AND NOTE pass / fail / not tested
  heard no sound and used no controller and no second player.
  Other machines, played by us: Penguin Brothers and Gridlee (MAME), Tetrade
  (PlayStation), Trogdor and SuDokuL (GameCube), Super Mario 64, Mario Kart 64
- and Super Smash Bros. (Nintendo 64), Sonic Classic Collection (DS). No disc of a Wii game was tried.
+ and Super Smash Bros. (Nintendo 64), Sonic Classic Collection (DS). No disc
+ of a Wii game was tried, and no PSP game: only a test program of our own.
  Played by us from their ZIP: Cadillacs and Dinosaurs, Final Fight, The
  Punisher (USA), Street Fighter Alpha, Street Fighter Alpha 3 (USA), The
  King of Fighters '97 and '97 Plus, and Metal Slug 5 (Neo Geo: prepared in

@@ -12,6 +12,7 @@
 #include "menu.h"
 #include "movie.h"
 #include "netplay.h"
+#include "over_game.h"
 #include "present.h"
 #include "rewind.h"
 #include "run_timer.h"
@@ -39,6 +40,11 @@
 #include <string>
 #include <tuple>
 #include <vector>
+
+namespace ag::lobby {
+struct View;
+struct Choice;
+}
 
 namespace port {
 
@@ -249,6 +255,8 @@ struct Port {
     // heard as an MP4 in the player's folder's videos/, until either again; or --record-video's file, the whole run
     VideoRecorder recorder;
     uint64_t videoFrame = 0; // (the frame the last picture handed to it was of)
+    arcaderecomp::OverGame videoWords; // (what is written over them)
+    void Film(VideoRecorder &video, arcaderecomp::OverGame &over, int frames, bool overlays);
     bool shooting = false;   // (a screenshot being taken: the window's line about the recording not in it)
     void RecordVideo();      // (starts or stops)
     bool StartVideo(const std::string &path);
@@ -280,6 +288,7 @@ struct Port {
         uint64_t madeFrom = 0, at = 0, end = 0;
         std::vector<uint8_t> state;
         VideoRecorder recorder;
+        arcaderecomp::OverGame words;
     } replay;
     void ReplayKeep(const uint16_t *pressed); // (each frame, before it runs)
     void SaveReplay();
@@ -356,14 +365,21 @@ struct Port {
     // where on it the readout's panels went (none: not asked)
     // (`over`: drawn over a picture all of `base` instead of the game's: for the readouts alone, Readouts)
     // (`notices`: the port's lines at the bottom too, as the window has them: the speed, the zoom, a screenshot saved...)
+    // (`words`: what is written too, not only the boxes; the window has the words over the picture instead: Words)
     void Shown(std::vector<uint32_t> &pixels, std::vector<SDL_Rect> *panels = nullptr, bool over = false, uint32_t base = 0,
-               bool boxes = true, bool notices = true) const;
-    // Draw the requested game HUD parts, then the notices and online overlays on either the board or the framed court.
-    void Overlays(uint32_t *px, int W, int H, std::vector<SDL_Rect> *panels, bool notices, unsigned hudParts, bool waiting) const;
+               bool boxes = true, bool notices = true, bool words = true) const;
+    // Draw the game's readouts, then the notices and online overlays on either the board or the framed court.
+    void Overlays(const arcaderecomp::Ink &ink, std::vector<SDL_Rect> *panels, bool notices, bool waiting) const;
+    void Written(uint32_t *px, int W, int H, std::vector<SDL_Rect> *panels, bool notices, bool waiting) const;
+    // (ArcadeRecomp: all that is written over the game in the window, in the launcher's font on the window's own pixels:
+    // over_game.h, begun for the window and where the picture is in it. wordsApart: the frontend does that, so that the
+    // picture it gets, Windowed's, is without them)
+    void Words(arcaderecomp::OverGame &over, bool notices = true) const;
+    bool wordsApart = false;
     // The readouts alone (all Shown draws over the game's picture), for the GPU's picture (gpu_picture.h): red, green,
     // blue, alpha bytes, the colours times the alpha; from Shown over black and over white, whose difference is what
     // the readouts leave of what is under them
-    void Readouts(std::vector<uint32_t> &rgba, std::vector<SDL_Rect> *panels = nullptr) const;
+    void Readouts(std::vector<uint32_t> &rgba, std::vector<SDL_Rect> *panels = nullptr, bool words = true) const;
     // The camera's zoom (zoom.h), the window's: a gamepad's left stick held and a shoulder pressed
     Zoom zoom;
     // The picture for the window, a step of the zoom on: as Shown, or zoomed (true), as `zoomed` says (present.h)
@@ -432,8 +448,8 @@ struct Port {
     void MatchSwitch(std::initializer_list<const char *> shown, const char *what);
     void MatchControls();
     int MatchTick();
-    void MatchBar(uint32_t *px, int W, int H) const;
-    void MatchZone(uint32_t *px, int W, int H, float x, float y, float w, float h, MatchReplay::Click click) const;
+    void MatchBar(const arcaderecomp::Ink &ink) const;
+    void MatchZone(const arcaderecomp::Ink &ink, float x, float y, float w, float h, MatchReplay::Click click) const;
     MatchReplay::Click MatchUnder(float x, float y) const; // (what a click there does)
     int64_t MatchTimeAt(float x) const;                    // (the frame at that place on the timeline)
     bool MatchMouse(MatchReplay::Mouse what, float x, float y, int wheel = 0); // (true: the in-game menu asked for)
@@ -482,6 +498,11 @@ struct Port {
     bool leaving = false;    // (online, watching or waiting: Esc asked whether to leave; said on the screen until answered)
     // (this side's player, and the other side's, have pressed Start in the match: "PRESS START TO JOIN" is said until then)
     bool cameIn = false;
+    // (ArcadeRecomp: what the player has in hand now, a controller or the keyboard; and what is called there what has this bit
+    // of the board's controls, goes back to where a replay was taken over, or opens the menu: "" where nothing does)
+    bool byPad = false;
+    enum : uint32_t { kGoesBack = 0x10000, kOpensMenu = 0x20000 };
+    std::function<std::string(uint32_t what)> called;
     bool otherIn = false;
     // Online: each side's win streak (matches won in a row, the other player's against them): the matches the set's score
     // gives, on confirmed frames (Netplay::Frame, port/first_to.h), so every machine counts the same; said under the life
@@ -619,6 +640,16 @@ struct Port {
     void Again(const std::string &why);
     std::string rejoin;
     uint64_t againAt = 0; // (joining: the tick to try again at)
+    // (ArcadeRecomp) The wait for a match is a lobby (host_say.h), which the window shows and whose keys it hears
+    // (lobby_card.h). A match hosted from the game's own menu: it comes up over the player's own game when somebody asks to
+    // join, and the game stands still meanwhile (AskedMeanwhile); the match begins once they are let in
+    bool LobbyOpen() const {
+        return !opt.headless && (connecting ? net ? !net->Arcade() : !rejoin.empty() : AskedMeanwhile());
+    }
+    bool AskedMeanwhile() const;
+    ag::lobby::View LobbyNow() const;
+    void LobbyDo(const ag::lobby::Choice &choice);
+    void LobbyReady(Netplay::Settings &settings); // (before a match is hosted or joined)
     void RunAhead();
     int RunsAhead() const; // (the frames run-ahead runs now: 0 when it does not)
     // Run-ahead's choice, Auto's level, and the game's own lag as the cap (auto_ahead.h): AheadChosen is the frames the

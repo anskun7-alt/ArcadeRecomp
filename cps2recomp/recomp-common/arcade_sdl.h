@@ -63,8 +63,8 @@ inline std::string ArcadeDescription(const ArcadeBoard &board) {
 }
 constexpr const char *kScreenDescription = "Which screen the game opens on and goes full screen on, where there are several: the main "
                                            "one or another, in the order the system lists them. One that isn't connected: the main. "
-                                           "Set on the launcher; the in-game menu can only put it back to the main one.";
-constexpr const char *kCompactDescription = "The in-game menu in small letters with its rows close together, as suits a screen of few "
+                                           "Set on the launcher; the AG Menu can only put it back to the main one.";
+constexpr const char *kCompactDescription = "The AG Menu in small letters with its rows close together, as suits a screen of few "
                                             "lines (a small window, an arcade monitor): a page's rows all shown at once, none running "
                                             "into the next. Off: compact only in full screen at an arcade resolution.";
 

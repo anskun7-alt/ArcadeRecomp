@@ -1,10 +1,12 @@
 # Arcade Games development plan
 
-Version 3 · Alpha 4 · Windows x64 · Revision 1.7 · 26 December 2026
+Version 3 · Alpha 4 · Windows x64 · Revision 1.8 · 27 December 2026
 
-**New in revision 1.7**, a request from Ans to Yuri and Yuri's AI: [make the launcher better to use with a controller alone](#06--refine-the-launcher-pages).
+**New in revision 1.8**, a request from Ans to Yuri and Yuri's AI: [the engines that still need our menu and look](#engines-that-still-need-our-menu-and-look), nine programs, so that none is forgotten.
 
-**New in revision 1.6**, at the end, added by Ans and waiting for Yuri's review: [every machine in one launcher](#every-machine-in-one-launcher), [the main goal, one engine for every game](#the-main-goal-one-engine-for-every-game), the [speed plan](#speed-plan) and the [size plan](#size-plan). The chapters before them are revision 1.5 as Yuri wrote it, but for that one request. How far the work has come since then is in [STATUS.md](STATUS.md).
+**The request of revision 1.7 is done**, please do not build it again: [the launcher with a controller alone](#06--refine-the-launcher-pages). It is on Ans's branch `ans/controllers` and waits for a try with a real controller.
+
+**New in revision 1.6**, at the end, added by Ans and waiting for Yuri's review: [every machine in one launcher](#every-machine-in-one-launcher), [the main goal, one engine for every game](#the-main-goal-one-engine-for-every-game), the [speed plan](#speed-plan) and the [size plan](#size-plan). The chapters before them are revision 1.5 as Yuri wrote it, but for these two requests. How far the work has come since then is in [STATUS.md](STATUS.md).
 
 ## Start here: build once, play again
 
@@ -181,6 +183,8 @@ out=$(mktemp -d) && g++ -std=c++17 scripts/test_discovery.cpp -o "$out/test"
 
 **Controller navigation (added by Ans in revision 1.7).** A request to Yuri and Yuri's AI: please improve how the launcher is moved through with a controller alone, wherever it can be made better. That is the library with its filters and its search, a game's page, Add games, Settings, Rooms, Profile and every window that pops up. The focus should always be easy to see and never get lost, and the same button should select and the same one go back on every page. A test for it: put keyboard and mouse away, then find a game, play it, come back, add a game, change a setting and quit. Note what could not be done with the controller alone. Which controller or keyboard belongs to which player is separate work that Ans is doing: leave that part as it is.
 
+**Done since then (revision 1.8).** All of this is on the branch `ans/controllers`, with the test above passed by simulated PlayStation and Xbox controllers. What is left is to try it with a real one and to say what does not feel right.
+
 **Rooms, Settings and More (06, 07, 08, 10).** Retain host/join separation and public review. Refine layouts and controller focus. Retest autosave and search across General, Game Library, Display, Audio, Controls, Online, Gameplay and About. Check tools, shortcuts, updates, quit confirmation and credits.
 
 ### 08 / After online testing (09)
@@ -264,6 +268,53 @@ The ten new engines need no BIOS for games on cartridges. All 16 new machines we
 **Nothing to download for the player.** The engine is in the package with its licence and its source. A BIOS never is: the launcher says which file is missing, and the player adds their own.
 
 **Played before it counts.** At least one free game or a tester's own copy, from adding it to Continue. Its speed, memory and size go into the table in [ENGINES.md](ENGINES.md).
+
+## Engines that still need our menu and look
+
+> Added in revision 1.8, a request from Ans to Yuri and Yuri's AI: some programs in the package still show a menu, a font and settings of their own. Every game should feel like one Arcade Games, whatever plays it. This list is here so that none is forgotten.
+
+### What every game should have
+
+**One window.** The AG logo and the game's name in the title line, on the taskbar and in Alt+Tab.
+
+**One menu.** The AG Menu over the game, with AG Settings in it: the same words, order, font and colours everywhere. It opens with F1, or with Start and Select together. With a controller it opens on Resume, and L1 and R1 change the tabs.
+
+**One set of controls.** The launcher knows which controller or keyboard belongs to which player, and shows the right button names for PlayStation, Xbox and Nintendo controllers. F5 saves, F9 loads.
+
+**One lobby.** Everyone sees who asks to join; the host lets in, turns away or removes, and only the host starts the match.
+
+### Where each engine stands
+
+| Engine | Machines | Ours already | Still its own |
+|---|---|---|---|
+| Our three players | Neo Geo, Capcom, PlayStation, the older consoles | everything | nothing; but our menu is there twice until M6 |
+| MAME | other arcade games | logo and name, lobby, controllers, font and colours of its menu | the menu itself, its settings, short notices at the start |
+| PPSSPP | PSP | logo and name, lobby, controllers, colours of its menu | the menu itself, its settings, the font |
+| Dolphin | Wii, GameCube | logo and name, controllers | no menu over the game; own windows for settings and online |
+| RMG | Nintendo 64 | logo and name, our keys | the menu bar and the settings; it reads the controllers itself |
+| melonDS | Nintendo DS | logo and name, our keys, the buttons of each controller | the menu bar and the settings; it reads the controllers itself |
+| Flycast | Dreamcast | our keys | the menu (Tab), its settings, the font |
+| PCSX2 | PlayStation 2 | our keys | the menu (Esc), its settings, the font |
+| ScummVM | adventure games | nothing yet | the menu (Ctrl+F5), its settings, the font |
+| openMSX | MSX | nothing yet | its menu, its console (F10), the font |
+
+The last four are on the branch `ans/all-engines`. They get our logo and the game's name by themselves when both branches are together: `plat_dress` in `platform.c` does it for every program the launcher starts.
+
+### How to do it
+
+**First both branches, then the menus.** The shared menu, the lobby and the controllers are on `ans/controllers`, the newest machines on `ans/all-engines`. Please start on a menu only when both are in: `menu_page.inc`, `neoui.cpp` and `gui.cpp` changed a lot.
+
+**The real answer is the plug.** An engine that becomes a library in our player has our menu, controls, saving and look at once, and nothing of its own menu is left. That is M2 to M5 of [the steps](#the-steps-m1-to-m8). Dreamcast is in M3; PlayStation 2, adventure games and MSX need a step of their own there. So please do not build our menu into a foreign program.
+
+**Until then, the small things.** Several programs take a look from outside: Dolphin and RMG read style sheets (`.qss`), PCSX2 and ScummVM have themes, PPSSPP's fonts are files in its folder `assets`. The launcher can write such a file at the first start, as `mame_look` in `ag_engines.cpp` does for MAME. What the player changed there stays.
+
+### How to check one
+
+One engine is one pull request. Start a free game of that machine from the launcher and look: is it our logo with the game's name? Do F1, and Start and Select together, open the AG Menu? Do volume, Save, Load, AG Settings and Quit work with the controller alone, and is the launcher back afterwards? Then write into [STATUS.md](STATUS.md) what was tried and what was not.
+
+### Who does it
+
+Ans asks Yuri to take over this list once both branches are in. Whoever starts on an engine writes their name beside it here, so that nobody does it twice.
 
 ## The main goal: one engine for every game
 

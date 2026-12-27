@@ -51,8 +51,10 @@ pilot | cores/gw_libretro.dll | cores/gw_libretro.dll
 pilot | cores/clownmdemu_libretro.dll | cores/clownmdemu_libretro.dll
 pilot | cores/yabause_libretro.dll | cores/yabause_libretro.dll
 pilot | cores/dosbox_pure_libretro.dll | cores/dosbox_pure_libretro.dll
-# What plays other arcade games, Wii, GameCube, Nintendo 64, Nintendo DS, Dreamcast, PlayStation 2, adventure games and MSX:
-# programs of their own, each with its licence in its folder
+# Our own part that gives each PPSSPP window the controllers of its player
+pilot | cores/psp_pads.dll | cores/psp_pads.dll
+# What plays other arcade games, Wii, GameCube, Nintendo 64, Nintendo DS and PSP, Dreamcast, PlayStation 2, adventure games
+# and MSX: programs of their own, each with its licence in its folder
 tree | engines | engines
 # For the tester
 repo | scripts/PILOT-TESTER.txt | READ ME FIRST.txt

@@ -4,6 +4,7 @@
  *   ~/.local/share/neogeo-launcher/stats/<name>.ini  per game: play time, last start (written by the game)
  * <name> is the set name of a cartridge ZIP or the file name (without extension) of a CD image. */
 #pragma once
+#include "devices.h"
 #include "input.h"
 
 #include <map>
@@ -77,6 +78,7 @@ struct Settings {
     std::string shader;           /* .slangp preset, "bundled:<path>" for the shipped ones */
     ShaderParams shader_params;   /* parameter overrides for that preset */
     NglInputMap input;            /* controls for all players */
+    PlayerDevices devices;        /* ArcadeRecomp: each player's own controller and keyboard, where one was chosen */
     Settings() { ngl_input_defaults(&input); }
 };
 

@@ -167,6 +167,17 @@ public:
     const recomp::MenuFont *Font() const {
         return m_menu.Font();
     }
+    // (ArcadeRecomp: the controller used now, pad_look.h, or nullptr; and whether a long text goes by, to be drawn again)
+    void SetPad(const recomp::MenuPad *pad) {
+        m_menu.SetPad(pad);
+        m_onlineMenu.SetPad(pad);
+        m_pad = pad;
+    }
+    bool Moves() const {
+        return Shown().Moves();
+    }
+    // (the name of the key or button that does this now, for what is asked outside the menu)
+    std::string ButtonName(recomp::MenuPad::Button button) const;
 
 private:
     static void Speeds(recomp::MenuConfig &config);
@@ -183,6 +194,7 @@ private:
 
     recomp::Menu m_menu;
     recomp::Menu m_onlineMenu; // (made afresh at each OpenOnline: on its page, its first row)
+    const recomp::MenuPad *m_pad = nullptr;
     bool m_online = false;
     size_t m_command = 0, m_replay = 0, m_scene = 0;
     recomp::Hotkeys m_hotkeys;

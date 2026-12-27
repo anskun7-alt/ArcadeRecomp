@@ -233,12 +233,23 @@ static DWORD foreground_pid(void)
     return pid;
 }
 
+/* that process, or one it started (ArcadeRecomp: a game another program plays, behind ag_play.cpp) */
+static bool of_game(DWORD pid, const plat_proc *game)
+{
+    if (!pid || pid == game->pid) return pid != 0;
+    if (!game->job || pid == GetCurrentProcessId()) return false;
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    BOOL in = FALSE;
+    if (h) { IsProcessInJob(h, game->job, &in); CloseHandle(h); }
+    return in != FALSE;
+}
+
 static BOOL CALLBACK activate_game_window(HWND window, LPARAM param)
 {
     const plat_proc *game = (const plat_proc *)param;
     DWORD pid = 0;
     GetWindowThreadProcessId(window, &pid);
-    if (pid != game->pid || !IsWindowVisible(window) || GetWindow(window, GW_OWNER) ||
+    if (!IsWindowVisible(window) || !of_game(pid, game) || GetWindow(window, GW_OWNER) ||
         (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_NOACTIVATE)) return TRUE;
     if (foreground_pid() == GetCurrentProcessId()) SetForegroundWindow(window);
     return FALSE;
@@ -247,10 +258,85 @@ static BOOL CALLBACK activate_game_window(HWND window, LPARAM param)
 bool plat_game_has_foreground(plat_proc *p)
 {
     DWORD pid = foreground_pid();
-    if (pid == p->pid) return true;
+    if (of_game(pid, p)) return true;
     if (pid != GetCurrentProcessId()) return false;
     EnumWindows(activate_game_window, (LPARAM)p);
-    return foreground_pid() == p->pid;
+    return of_game(foreground_pid(), p);
+}
+bool plat_game_in_front(plat_proc *p) { return p && of_game(foreground_pid(), p); }
+unsigned long plat_proc_id(const plat_proc *p) { return p ? p->pid : 0; }
+/* Windows 11 gives a program without a visible window its milliseconds in lumps of 16, unless it is told not to */
+void plat_steady(plat_proc *p)
+{
+    typedef BOOL (WINAPI *set_information)(HANDLE, int, void *, DWORD);
+    struct { ULONG version, control, state; } keep = { 1, 4 /* PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION */, 0 };
+    set_information set = (set_information)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessInformation");
+    if (set) set(p ? p->proc : GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &keep, sizeof keep);
+}
+static BOOL CALLBACK close_game_window(HWND window, LPARAM param)
+{
+    DWORD pid = 0;
+    GetWindowThreadProcessId(window, &pid);
+    if (IsWindowVisible(window) && !GetWindow(window, GW_OWNER) && of_game(pid, (const plat_proc *)param)) PostMessageW(window, WM_CLOSE, 0, 0);
+    return TRUE;
+}
+void plat_close(plat_proc *p) { if (p) EnumWindows(close_game_window, (LPARAM)p); }
+
+/* A game that another program plays carries our name and logo as every other game does: in the title line, on the taskbar
+   and in Alt+Tab. Asked again and again while it runs: a program may open its window late, or write its own title anew.
+   What is this program once more (the lobby, our own players) has both already. */
+struct dress { const plat_proc *game; const wchar_t *title; HICON small, big; };
+static bool is_this_program(DWORD pid)
+{
+    static DWORD asked;                             /* (nearly always the same one, again and again) */
+    static bool was;
+    if (pid == asked) return was;
+    wchar_t own[1024] = L"", its[1024] = L"";
+    DWORD n = 1024, m = 1024;
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    was = h && QueryFullProcessImageNameW(GetCurrentProcess(), 0, own, &m) && QueryFullProcessImageNameW(h, 0, its, &n) && !_wcsicmp(own, its);
+    if (h) CloseHandle(h);
+    asked = pid;
+    return was;
+}
+static BOOL CALLBACK dress_game_window(HWND window, LPARAM param)
+{
+    static struct { HWND at; int times; } seen[8];
+    static int next;
+    static DWORD of;
+    const struct dress *d = (const struct dress *)param;
+    DWORD pid = 0;
+    if (of != d->game->pid) { of = d->game->pid; memset(seen, 0, sizeof seen); }
+    GetWindowThreadProcessId(window, &pid);
+    if (!IsWindowVisible(window) || GetWindow(window, GW_OWNER) || (GetWindowLongPtrW(window, GWL_EXSTYLE) & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) ||
+        !of_game(pid, d->game) || is_this_program(pid)) return TRUE;
+    wchar_t kind[16] = L"", now[256] = L"";
+    GetClassNameW(window, kind, 16);
+    if (!wcscmp(kind, L"#32770")) return TRUE;      /* (a question or a message of the program: that is its own) */
+    int i = 0;
+    while (i < 8 && seen[i].at != window) i++;
+    if (i == 8) { i = next; next = (next + 1) % 8; seen[i].at = window; seen[i].times = 0; }
+    const int times = seen[i].times < 100 ? seen[i].times++ : 100;
+    if (times == 0 || times == 10 || times == 40) { /* (once more after it: some put their own there when the window is already seen) */
+        PostMessageW(window, WM_SETICON, ICON_SMALL, (LPARAM)d->small);
+        PostMessageW(window, WM_SETICON, ICON_BIG, (LPARAM)d->big);
+    }
+    GetWindowTextW(window, now, 256);
+    if (wcsncmp(now, L"Arcade Games", 12)) SetWindowTextW(window, d->title);
+    return TRUE;
+}
+void plat_dress(plat_proc *p, const char *title)
+{
+    static HICON small, big;
+    if (!big) {                                     /* (the first icon of the .rc file; this program keeps it as long as it runs) */
+        HINSTANCE own = GetModuleHandleW(NULL);
+        small = (HICON)LoadImageW(own, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
+        big = (HICON)LoadImageW(own, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0);
+    }
+    wchar_t *t = p && small && big ? wide(title) : NULL;
+    struct dress d = { p, t, small, big };
+    if (t) EnumWindows(dress_game_window, (LPARAM)&d);
+    free(t);
 }
 
 void plat_note_library_window(void *native_window)
@@ -287,6 +373,7 @@ bool plat_pid_alive(long pid)
     CloseHandle(h);
     return alive;
 }
+long plat_pid(void) { return (long)GetCurrentProcessId(); }
 const char *plat_spawn_error(void) { return s_spawn_err; }
 
 /* quoting for CreateProcess (the rules of CommandLineToArgvW / the C runtime) */
@@ -416,7 +503,7 @@ static plat_proc *spawn(const char *const *argv, HANDLE out, int flags)
     /* a job object holds the process and everything it starts, so plat_stop ends the whole tree */
     p->job = CreateJobObjectW(NULL, NULL);
     if (p->job) AssignProcessToJobObject(p->job, pi.hProcess);
-    if ((flags & PLAT_GAME_WINDOW) && foreground_pid() == GetCurrentProcessId())
+    if (flags & PLAT_GAME_WINDOW)   /* (Windows does it only for the one in front, or one that was allowed to by it) */
         AllowSetForegroundWindow(p->pid);
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
@@ -603,6 +690,9 @@ const char *plat_strcasestr(const char *hay, const char *needle)
 
 struct plat_proc { pid_t pid; int done, code; };
 const char *plat_spawn_error(void) { return strerror(errno); }
+long plat_pid(void) { return (long)getpid(); }
+void plat_close(plat_proc *p) { if (p) kill(p->pid, SIGTERM); }
+void plat_steady(plat_proc *p) { (void)p; }
 bool plat_pid_alive(long pid) { return pid > 0 && (kill((pid_t)pid, 0) == 0 || errno == EPERM); }
 void plat_note_library_window(void *native_window) { (void)native_window; }
 void plat_focus_before_close(bool to_library) { (void)to_library; }

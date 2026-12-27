@@ -133,6 +133,7 @@ struct MatchReplay {
         Click click;
     };
     mutable std::vector<Zone> zones;
+    mutable int reach = 0; // (ArcadeRecomp: how far up from the bottom of the picture the bar is, in its lines, while it is shown there)
     mutable float timelineLeft = 0, timelineAcross = 0;
     float mouseX = -1, mouseY = -1;
     uint64_t mouseUntil = 0;                  // (the tick what is under it is lit until: moved lately)

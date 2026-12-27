@@ -174,6 +174,19 @@ extern int video_wide_margin, video_wide_w;
 extern bool video_wide_live;
 extern bool video_wide_always;     /* test: the sides are also filled where no stage is found */
 extern int video_wide_hud;         /* the game's own display over the stage: 1 at the wider picture's edges, 0 in its middle */
+/* what lies beside the screen (wide_side.c): the picture of the frame about to be drawn, looked at before; how far the
+   wider picture reaches beyond the screen; the same picture with the game's camera moved to that side; the rest */
+bool video_wide_picture(const uint16_t *v, bool anew, int need[2]);   /* false: no stage. need: [0] left, [1] right, 0 = nothing */
+typedef struct { int got, layers;               /* how far the stage moved on the screen; how many of its layers moved */
+                 int moved, partly, still, other, lost, fresh; } VideoSide;   /* columns of 16 pixels that are no layer of the stage:
+                                                                moved with it; less far (farther back); not at all; otherwise; gone;
+                                                                not in the screen's own picture */
+void video_wide_judge(const uint16_t *v, const uint16_t *moved, int want, VideoSide *s);
+bool video_wide_side(int right, const uint16_t *moved, int want, VideoSide *s);   /* false: not taken */
+void video_wide_finish(void);
+void video_wide_none(void);                     /* nothing was looked at before: the picture is taken as it is drawn */
+int  video_wide_layers(int base[], int place[], int max);   /* the stage's layers: first sprite, place counted in pixels */
+bool video_wide_touched(int right);             /* something that is not of the display lies at that edge */
 uint16_t video_lspc_read(uint32_t a);
 void video_lspc_write(uint32_t a, uint16_t v);
 void video_end_frame(void);
@@ -235,6 +248,19 @@ void hle_bios_set_header(void);
 const uint8_t *hle_board_fix(void);             /* the BIOS's sfix while $3A000B selects it, else NULL */
 extern bool ngl_fix_board;
 bool hle_load_bios_data(const char *path); /* NULL/invalid -> generate tables */   /* once per frame (CD-DA mailbox) */
+
+/* main.c, ArcadeRecomp, for the wider view: the 68000 alone, without sound, picture and files */
+extern bool ngl_quiet;
+void ngl_quiet_lines(int from, int to);
+/* wide_side.c */
+extern uint32_t ngl_hold_cell;             /* a word of work RAM that is held at a value while the game runs; 0: none */
+extern bool ngl_hold_hit;                  /* the game wrote to it */
+void wide_side_hold(void);
+void wide_side_frame(bool drawn);          /* as a frame begins */
+void wide_side_vblank(void);               /* before its VBlank interrupt */
+void wide_side_lost(void);                 /* another state was loaded */
+double wide_side_ms(void);                 /* test: how long the last frame's part took */
+void wide_side_load(double ms);            /* a frame that was drawn took so long: a slow PC does less of this */
 
 /* sound.cpp */
 void sound_init(void);

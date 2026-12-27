@@ -193,6 +193,16 @@ struct MenuFont {
     }
 };
 
+// (ArcadeRecomp) The buttons of the controller the player uses, for the tabbed menu drawn as a page (menu_page.inc): what is
+// printed on them, and how they look, `size` pixels high (port/pad_look.h)
+struct MenuPad {
+    enum Button { Confirm, Back, Previous, Next, Hotkey, Change }; // (Change: left and right)
+    virtual ~MenuPad() = default;
+    virtual std::string Name(Button button) const = 0;
+    virtual float Width(const MenuFont *font, const std::string &name, float size) const = 0;
+    virtual void Draw(uint32_t *pixels, int width, int height, const MenuFont *font, float x, float y, float size, const std::string &name) const = 0;
+};
+
 // Presses, with the arrows repeating while held, for a host that knows whether each button is down: given what is down
 // each frame (kMenu... bits), what is pressed this frame: what has gone down since the last, and Up, Down, Left and
 // Right again while held alone (after kRepeatAfter frames, then every kRepeatEvery; faster after kFasterAfter)
@@ -284,6 +294,17 @@ public:
     const MenuFont *Font() const {
         return m_font;
     }
+    // (ArcadeRecomp: the controller the player uses now, whose buttons are then shown; nullptr: the keyboard and the mouse,
+    // whose keys are MenuConfig's names. It must last as long as the menu)
+    void SetPad(const MenuPad *pad) {
+        m_pad = pad;
+    }
+    // (the name of the key or button that does this now)
+    std::string ButtonName(MenuPad::Button button) const;
+    // (a text goes by, more of it than there is room for: to be drawn again a few times a second)
+    bool Moves() const {
+        return m_open && m_moves;
+    }
     bool Tabbed() const {
         return !m_config.tabs.empty();
     }
@@ -309,11 +330,15 @@ private:
     Chosen ButtonsTabbed(unsigned pressed);
     Chosen MouseTabbed(MenuMouse what, float x, float y);
     void DrawTabbed(uint32_t *pixels, int width, int height) const;
-    // (ArcadeRecomp: the launcher's Settings page over the game, menu_page.inc, for the window look in a font of the host's:
-    // the tabs one under another at the left, so that Up and Down go through them and Right to the rows)
+    // (ArcadeRecomp: the launcher's Settings page over the game, menu_page.inc, in a font of the host's: the tabs one under
+    // another at the left, so that Up and Down go through them and Right to the rows, but where there is no room for that, or
+    // while a controller is used: then they are over the rows, and Left and Right go through them)
     void DrawPage(uint32_t *pixels, int width, int height) const;
     bool AsPage() const {
-        return m_font && !m_compact;
+        return m_font != nullptr;
+    }
+    bool TabsBeside() const {
+        return AsPage() && !m_across;
     }
     void ShowTab(int tab);
     bool InTab(const std::string &page) const;
@@ -335,6 +360,7 @@ private:
     int m_powerArmed = -1, m_powerWas = -1; // (Restart or Shutdown pressed once, by its row kind: they want a second)
     bool m_slotEdit = false; // (the bar's Slot taken up: Left and Right change it)
     const MenuFont *m_font = nullptr;
+    const MenuPad *m_pad = nullptr;
     // (where DrawTabbed last put each thing the mouse can point at)
     struct Hit {
         int what; // kHit...
@@ -345,6 +371,8 @@ private:
     mutable int m_firstShown = 0; // (the tab's first row shown, when they do not all fit)
     mutable float m_scroll = 0;   // (DrawPage: how far its rows are moved up, and the row that was last brought into view)
     mutable int m_seenRow = -1;
+    mutable bool m_across = false, m_moves = false; // (DrawPage: the tabs are over the rows, and a text goes by)
+    mutable std::string m_said;                     // (that text, going by since m_scrollFrom)
     bool Favourites(size_t feature) const;
     const MenuPage *PageOf(const std::string &name) const;
     std::string Parent(const std::string &page) const;

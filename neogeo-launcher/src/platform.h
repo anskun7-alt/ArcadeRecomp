@@ -54,9 +54,15 @@ int  plat_wait(plat_proc *p, int *code);
 void plat_stop(plat_proc *p);                  /* ends the process (and its group / children) */
 void plat_free(plat_proc *p);
 const char *plat_spawn_error(void);
+long plat_pid(void);                           /* this program's own */
 bool plat_pid_alive(long pid);                 /* a process with this id is running */           /* why the last plat_spawn/plat_capture failed */
 #ifdef _WIN32
 bool plat_game_has_foreground(plat_proc *p);   /* transfer focus from this process if the game window is visible */
+void plat_steady(plat_proc *p);                /* a game that must keep its time also when none of its windows is seen (NULL: this program) */
+void plat_close(plat_proc *p);                 /* asks its windows to close, as their X does */
+void plat_dress(plat_proc *p, const char *title);   /* its windows get this title and our logo, if they are another program's */
+bool plat_game_in_front(plat_proc *p);         /* only asks: a window of it, or of a program it started */
+unsigned long plat_proc_id(const plat_proc *p);   /* Windows' number of it */
 #endif
 /* Windows focus handoff back to the library (issue #40): the library names its window for the game it starts;
    the game, while it is still the foreground process, shows and activates that window before it closes its

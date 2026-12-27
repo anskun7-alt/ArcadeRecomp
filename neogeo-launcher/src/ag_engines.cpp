@@ -5,6 +5,8 @@
 #include "ag_discs.h"
 #include "ag_machines.h"
 #include "ag_paths.h"
+#include "ag_psp.h"
+#include "devices.h"
 #include "miniz.h"
 #include <libchdr/chd.h>
 #include <algorithm>
@@ -26,6 +28,7 @@ const std::vector<Engine> all = {
     { "dolphin", "Dolphin", "Dolphin.exe" },
     { "n64", "RMG", "RMG.exe" },
     { "nds", "melonDS", "melonDS.exe" },
+    { "psp", "PPSSPP", "PPSSPPWindows64.exe" },
     /* (these are machines of ag_machines.h as well: their names, their covers and their places in the library are there) */
     { "dc", "Flycast", "flycast.exe" },
     { "ps2", "PCSX2", "pcsx2-qt.exe" },
@@ -46,7 +49,9 @@ bool installed(const Engine &e) { return there(folder(e) + "/" + e.program) && (
 static std::string core(const machines::Machine &m) { return paths::package() + "/cores/" + m.file; }
 bool ready(const std::string &id) { const auto *e = find(id); const auto *m = machines::find(id); return e ? installed(*e) : m && there(core(*m)); }
 std::string name(const std::string &id) { const auto *e = find(id); const auto *m = machines::find(id); return e ? e->name : m ? m->engine : id; }
+bool in_our_player(const std::string &id) { return !find(id) && machines::find(id); }
 static std::string home(const std::string &id) { return root() + "/" + id + "-saves"; }
+std::string saves(const std::string &id) { return home(id); }
 std::string log(const std::string &id) { std::error_code x; fs::create_directories(fs::u8path(home(id)), x); return home(id) + "/last game.log"; }
 /* the newest file of a folder whose name ends so; "": none */
 static std::string newest(const std::string &dir, const std::string &ending)
@@ -65,8 +70,12 @@ static std::string newest(const std::string &dir, const std::string &ending)
 }
 static std::string ps2_state(const std::string &set);
 static std::string msx_name(const std::string &set);
+static bool played_behind(const std::string &id) { return id == "mame" || id == "dolphin" || id == "psp"; }
+bool reads_controllers(const std::string &id) { return find(id) && !played_behind(id); }
+std::string start_log(const std::string &id) { return played_behind(id) ? log(id).substr(0, log(id).rfind('/')) + "/last start.log" : log(id); }
 bool kept(const std::string &id, const std::string &set)
 {
+    if (id == "psp") return psp::kept(set);
     if (id == "msx") return there(home(id) + "/savestates/" + msx_name(set) + ".resume.oms");   /* (what openMSX saves when the game is closed) */
     if (id == "dc") return !newest(home(id) + "/states/" + set, ".state").empty();   /* (what Flycast saves when the game is closed) */
     if (id == "ps2") return !ps2_state(set).empty();                                 /* (and PCSX2) */
@@ -359,8 +368,8 @@ bool disc(const std::string &file, Match &m)
 {
     const std::string x = lower(fs::u8path(file).extension().u8string());
     static const std::set<std::string> wii = { ".iso", ".gcm", ".rvz", ".wia", ".wbfs", ".ciso", ".dol" }, ps = { ".cue", ".bin", ".img", ".iso", ".chd", ".pbp" },
-        other = { ".cue", ".bin", ".img", ".iso", ".chd", ".gdi", ".cdi", ".ccd" };
-    return (wii.count(x) && nintendo_disc(file, m)) || (ps.count(x) && playstation_disc(file, m)) || (other.count(x) && console_disc(file, m)) || cartridge(file, m);
+        psp = { ".iso", ".cso", ".chd", ".pbp" }, other = { ".cue", ".bin", ".img", ".iso", ".chd", ".gdi", ".cdi", ".ccd" };
+    return (wii.count(x) && nintendo_disc(file, m)) || (ps.count(x) && playstation_disc(file, m)) || (psp.count(x) && psp::game(file, m)) || (other.count(x) && console_disc(file, m)) || cartridge(file, m);
 }
 
 /* A game for DOS: a ZIP with DOS programs in it and no Windows ones, or a .dosz, which is such a ZIP. Its engine opens
@@ -510,7 +519,7 @@ static std::string n64_settings()
     }
     return s;
 }
-/* Nintendo DS: the numbers are Qt's keys, and the buttons of a usual controller; the mouse is the pen */
+/* Nintendo DS: the numbers are Qt's keys, and the buttons of an Xbox controller (nds_buttons); the mouse is the pen */
 static std::string nds_settings()
 {
     return "PauseLostFocus = true\n\n[Instance0]\nSaveFilePath = \"\"\nSavestatePath = \"\"\n\n[Instance0.Keyboard]\nA = 65\nB = 83\nX = 68\nY = 90\nL = 81\nR = 87\nStart = 49\nSelect = 53\n"
@@ -534,8 +543,32 @@ static void nds_places(const std::string &file, const std::string &to)
     fs::create_directories(fs::u8path(to + "/saves"), x);
     fs::create_directories(fs::u8path(to + "/states"), x);
 }
+/* In both scripts inside MAME: some games have switches of their own on keys that mean something here (Penguin Brothers: F1
+   is its test mode, and F1 opens the menu). They lose those keys; the test mode is on F2 then, MAME's usual key for it. In a
+   match (`match`) no key does anything in the game: it would be pressed on one side only, and the two games would come apart */
+#define MAME_GAME_KEYS R"lua(
+do
+    local input, ours = m.input, { F1 = true, TAB = true, ESC = true, F5 = true, F6 = true, F7 = true, F9 = true, P = true }
+    local none, taken, test = input:seq_from_tokens("NONE"), false, nil
+    for _, port in pairs(m.ioport.ports) do
+        for _, field in pairs(port.fields) do
+            for _, kind in ipairs({ "standard", "increment", "decrement" }) do
+                local keys = input:seq_to_tokens(field:input_seq(kind))
+                local off = match and keys ~= "" and keys ~= "NONE"
+                for key in keys:gmatch("KEYCODE_(%w+)") do off = off or ours[key] taken = taken or key == "F2" end
+                if off then
+                    field:set_input_seq(kind, none)
+                    if not match and m.ioport:input_type_to_token(field.type, field.player) == "SERVICE" then test = field end
+                end
+            end
+        end
+    end
+    if test and not taken then test:set_input_seq("standard", input:seq_from_tokens("KEYCODE_F2")) end
+end
+)lua"
 /* the game's last screen is its picture in the library: taken a while after the start, and when the game is closed */
 static const char mame_picture[] =
+    "local m, match = manager.machine, false\n" MAME_GAME_KEYS
     "local function take()\n"
     "    for _, s in pairs(manager.machine.screens) do s:snapshot(\"last/\" .. manager.machine.system.name .. \".png\") return end\n"
     "end\n"
@@ -749,9 +782,342 @@ static std::vector<std::string> msx_command(const std::string &program, const st
     }
     return { program, "-cart", windows(game), "-script", windows(script) };
 }
+/* what this launcher writes for itself, each time anew */
+static void write_new(const std::string &file, const std::string &text)
+{
+    { std::ifstream f(fs::u8path(file), std::ios::binary); if (f && std::string(std::istreambuf_iterator<char>(f), {}) == text) return; }
+    std::error_code x;
+    fs::create_directories(fs::u8path(file).parent_path(), x);
+    std::ofstream(fs::u8path(file), std::ios::binary) << text;
+}
+/* MAME stops before a game to say what of it is not perfect, until a key is pressed. It does not when it has no picture,
+   and this small part of ours says so once the picture is there. (The library says which games do not work well) */
+static const char plugin_words[] = "{ \"plugin\": { \"name\": \"arcadegames\", \"description\": \"Arcade Games\", \"version\": \"1\", \"author\": \"Arcade Games\", \"type\": \"plugin\", \"start\": \"false\" } }\n";
+static const char plugin_script[] =
+    "local it = { name = \"arcadegames\", version = \"1\", description = \"Arcade Games\", license = \"GPL-3.0-only\", author = { name = \"Arcade Games\" } }\n"
+    "function it.startplugin()\n"
+    "    emu.register_before_load_settings(function() manager.options.entries.video:value(\"none\") end)\n"
+    "end\n"
+    "return it\n";
+/* MAME's own menu and its messages in this launcher's font and dark colours (arcade_look.cpp, set_theme). Put in once, where
+   MAME's own were still: what a player changes in MAME's menu afterwards stays */
+static void mame_look(const std::string &own)
+{
+    struct Line { const char *file, *name, *mames, *ours; };
+    static const Line look[] = {
+#ifdef _WIN32
+        { "mame.ini", "uifont", "default", "\"Segoe UI\"" },
+#endif
+        { "ui.ini", "font_rows", "30", "36" }, { "ui.ini", "ui_border_color", "ffffffff", "ff374a41" }, { "ui.ini", "ui_bg_color", "ef101030", "f50e1713" },
+        { "ui.ini", "ui_text_color", "ffffffff", "ffe2ebe6" }, { "ui.ini", "ui_text_bg_color", "ef000000", "f50e1713" }, { "ui.ini", "ui_subitem_color", "ffffffff", "ffb4c6bc" },
+        { "ui.ini", "ui_clone_color", "ff808080", "ff9fb3a8" }, { "ui.ini", "ui_unavail_color", "ff404040", "ff5f7369" }, { "ui.ini", "ui_dipsw_color", "ffffff00", "ffffc857" },
+        { "ui.ini", "ui_slider_color", "ffffffff", "fff33340" }, { "ui.ini", "ui_gfxviewer_color", "ef101030", "f50e1713" },
+        { "ui.ini", "ui_selected_color", "ffffff00", "ffffffff" }, { "ui.ini", "ui_selected_bg_color", "ef808000", "fff33340" },
+        { "ui.ini", "ui_mouseover_color", "ffffff80", "ffffffff" }, { "ui.ini", "ui_mouseover_bg_color", "70404000", "ff2a3d34" },
+        { "ui.ini", "ui_mousedown_color", "ffffff80", "ffffffff" }, { "ui.ini", "ui_mousedown_bg_color", "b0606000", "ff374a41" },
+    };
+    const std::string done = own + "/look-1.txt";
+    if (there(done)) return;
+    for (const std::string file : { "mame.ini", "ui.ini" }) {
+        std::ifstream in(fs::u8path(own + "/" + file), std::ios::binary);
+        std::string text, line;
+        std::set<std::string> have;
+        while (std::getline(in, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            const size_t n = std::min(line.find(' '), line.size()), v = line.find_first_not_of(' ', n);
+            for (const auto &l : look) if (file == l.file && line.substr(0, n) == l.name) {
+                have.insert(l.name);
+                if (v != std::string::npos && line.substr(v) == l.mames) line = std::string(l.name) + " " + l.ours;
+            }
+            text += line + "\n";
+        }
+        in.close();
+        for (const auto &l : look) if (file == l.file && !have.count(l.name)) text += std::string(l.name) + " " + l.ours + "\n";
+        if (!text.empty()) write_new(own + "/" + file, text);
+    }
+    write_new(done, "MAME's menu was given the launcher's colours. Without this file it is given them again.\n");
+}
+/* MAME's keys when the launcher has the players' controllers and keys: its own do nothing in the game, but it can still be
+   called with F1, or Start and Select together, and its menu works with a controller. match: nothing that would stop, save
+   or change one side's game alone */
+static std::string link_keys(bool match)
+{
+    std::string s = "<?xml version=\"1.0\"?>\n<!-- Arcade Games, while the launcher has the controllers -->\n<mameconfig version=\"10\">\n  <system name=\"default\">\n    <input>\n";
+    auto port = [&s](const std::string &type, const std::string &keys) { s += "      <port type=\"" + type + "\"><newseq type=\"standard\">" + keys + "</newseq></port>\n"; };
+    for (int p = 1; p <= 4; p++) {
+        const std::string n = std::to_string(p), P = "P" + n + "_";
+        for (const char *stick : { "JOYSTICK_", "JOYSTICKLEFT_", "JOYSTICKRIGHT_" }) for (const char *way : { "UP", "DOWN", "LEFT", "RIGHT" }) port(P + stick + way, "NONE");
+        for (int i = 1; i <= 8; i++) port(P + "BUTTON" + std::to_string(i), "NONE");
+        for (const char *t : { "START", "COIN" }) port(t + n, "NONE");
+        for (const char *t : { "START", "SELECT" }) port(P + t, "NONE");
+    }
+    auto pads = [](const std::string &what) { std::string t; for (int j = 1; j <= 4; j++) t += " OR JOYCODE_" + std::to_string(j) + "_" + what; return t; };
+    if (match) {
+        for (const char *off : { "UI_MENU", "UI_SAVE_STATE_QUICK", "UI_LOAD_STATE_QUICK", "UI_SAVE_STATE", "UI_LOAD_STATE", "UI_PAUSE", "UI_PAUSE_SINGLE", "UI_REWIND_SINGLE", "UI_RESET_MACHINE", "UI_SOFT_RESET",
+                                 "UI_THROTTLE", "UI_FAST_FORWARD", "UI_SHOW_GFX", "UI_SHOW_PROFILER", "UI_TOGGLE_UI", "UI_DEBUG_BREAK" }) port(off, "NONE");
+    } else {
+        std::string both;
+        for (int j = 1; j <= 4; j++) both += " OR JOYCODE_" + std::to_string(j) + "_START JOYCODE_" + std::to_string(j) + "_SELECT";
+        port("UI_MENU", "KEYCODE_F1 OR KEYCODE_TAB" + both);
+        port("UI_UP", "KEYCODE_UP" + pads("HAT1UP") + pads("YAXIS_UP_SWITCH")); port("UI_DOWN", "KEYCODE_DOWN" + pads("HAT1DOWN") + pads("YAXIS_DOWN_SWITCH"));
+        port("UI_LEFT", "KEYCODE_LEFT" + pads("HAT1LEFT") + pads("XAXIS_LEFT_SWITCH")); port("UI_RIGHT", "KEYCODE_RIGHT" + pads("HAT1RIGHT") + pads("XAXIS_RIGHT_SWITCH"));
+        port("UI_SELECT", "KEYCODE_ENTER NOT KEYCODE_LALT NOT KEYCODE_RALT OR KEYCODE_ENTERPAD" + pads("BUTTON1")); port("UI_BACK", "KEYCODE_ESC" + pads("BUTTON2"));
+        port("UI_SAVE_STATE_QUICK", "KEYCODE_F5"); port("UI_LOAD_STATE_QUICK", "KEYCODE_F9"); port("UI_SAVE_STATE", "KEYCODE_F6"); port("UI_LOAD_STATE", "KEYCODE_F7"); port("UI_PAUSE", "KEYCODE_P");
+    }
+    for (const char *off : { "UI_FRAMESKIP_INC", "UI_FRAMESKIP_DEC", "UI_TOGGLE_CHEAT", "UI_ON_SCREEN_DISPLAY" }) port(off, "NONE");
+    return s + "    </input>\n  </system>\n</mameconfig>\n";
+}
+/* The script inside MAME (ag_link.h: what is said on the way). The players' controls come from the launcher: a game on
+   this PC goes on with the last ones, a match waits for those of each frame */
+static const char link_script[] = R"lua(
+local m = manager.machine
+local match, final = os.getenv("AG_LINK_MATCH") == "1", tonumber(os.getenv("AG_LINK_LAST") or "")
+local wire = emu.file("", "rw")
+if wire:open("socket.127.0.0.1:" .. os.getenv("AG_LINK_PORT")) then print("link: no way to the launcher") m:exit() return end
+)lua" MAME_GAME_KEYS R"lua(
+local bits = { UP = 0, DOWN = 1, LEFT = 2, RIGHT = 3 }
+local all, own, special, two, six = {}, {}, 0, 0, 0
+for tag, port in pairs(m.ioport.ports) do
+    for name, field in pairs(port.fields) do
+        local token = m.ioport:input_type_to_token(field.type, field.player)
+        local p, stick, way = token:match("^P(%d+)_JOYSTICK(%a*)_(%a+)$")
+        local e
+        if way and bits[way] then
+            e = { p = p, bit = bits[way] + (stick == "RIGHT" and 8 or 0), four = field.way == 4 and stick ~= "RIGHT" }
+            if stick == "RIGHT" then two = 2 end
+        else
+            local n
+            p, n = token:match("^P(%d+)_BUTTON(%d+)$")
+            n = tonumber(n)
+            if n and n <= 8 then e = { p = p, bit = 3 + n } if n == 6 then six = 1 end
+            elseif n then special = 1
+            else
+                n, p = token:match("^(%a+)(%d+)$")
+                if n ~= "START" and n ~= "COIN" then p, n = token:match("^P(%d+)_(%a+)$") end
+                if n == "START" then e = { p = p, bit = 12 } elseif n == "COIN" or n == "SELECT" then e = { p = p, bit = 13 } end
+            end
+        end
+        if field.is_analog or token:find("MAHJONG") or token:find("HANAFUDA") or token:find("GAMBLE") or token:find("KEYPAD") or token:find("POKER") or token:find("SLOT") then special = 1 end
+        if e then
+            e.p = tonumber(e.p)
+            e.field = field
+            if e.p <= 4 then
+                all[#all + 1] = e
+                if e.bit < 12 and not field.cocktail then own[e.p] = true end
+            end
+        end
+    end
+end
+if two == 2 then   -- the second stick is where buttons 5 to 8 are
+    local some = {}
+    for _, e in ipairs(all) do if e.bit < 8 or e.bit > 11 or e.field.way > 0 then some[#some + 1] = e end end
+    all, six = some, 0
+end
+local players = own[4] and 4 or own[3] and 3 or own[2] and 2 or 1
+local turns = not own[2]          -- one stick that the players take in turns: both have it
+print(string.format("link: %d players, %d controls%s%s%s", players, #all, two == 2 and ", two sticks" or "", six == 1 and ", six buttons" or "", special == 1 and ", more than sticks and buttons" or ""))
+
+local sticks = { {}, {}, {}, {} }
+local function four(s, d)         -- a stick that knows four ways only: of two at once, the newer
+    local r = d
+    if d & 3 ~= 0 and d & 12 ~= 0 then
+        local new = d & ~(s.last or 0)
+        if new & 3 ~= 0 and new & 12 == 0 then r = d & 3
+        elseif new & 12 ~= 0 and new & 3 == 0 then r = d & 12
+        elseif d & (s.out or 0) ~= 0 then r = d & s.out
+        else r = d & 3 end
+    end
+    s.last, s.out = d, r
+    return r
+end
+local function put(v)
+    if turns then local b = (v[1] | v[2]) & 0xfff v[1] = v[1] | b end
+    local w = {}
+    for p = 1, 4 do w[p] = v[p] & ~15 | four(sticks[p], v[p] & 15) end
+    for _, e in ipairs(all) do e.field:set_value((e.four and w or v)[e.p] >> e.bit & 1) end
+end
+
+local n, inbox = 0, ""
+local function more() local x = wire:read(4096) if x and #x > 0 then inbox = inbox .. x return true end end
+local t0 = os.time()
+repeat more() until #inbox > 0 or os.time() - t0 > 15
+inbox = inbox:sub(2)
+wire:write(string.pack("<c2BBBI2B", "AG", six + two, players, special, 0, 0))
+
+local shares, words = {}, 0       -- a match: a sum of the game's memories, some of each every time when they are large
+for tag, share in pairs(m.memory.shares) do shares[#shares + 1] = { tag = tag, share = share } words = words + share.size // 4 end
+table.sort(shares, function(a, b) return a.tag < b.tag end)
+local step = math.max(1, (words + 32767) // 32768)
+local function sum()
+    local h, from = 5381, n // 300 % step
+    for _, s in ipairs(shares) do
+        for a = from * 4, s.share.size - 4, step * 4 do h = (h * 33 + s.share:read_u32(a)) & 0xffffffff end
+    end
+    return h
+end
+
+frames = emu.add_machine_frame_notifier(function()
+    if match then
+        local summed = n > 0 and n % 300 == 0
+        wire:write(string.pack("<I4I4", summed and 1 or 0, summed and sum() or 0))
+        local since = os.time()
+        while not (more() or #inbox >= 8) do
+            if os.time() - since > 15 then print("link: the launcher does not answer") m:exit() return end
+        end
+        while #inbox < 8 do more() end
+    else while more() do end end
+    n = n + 1
+    local at = match and 1 or #inbox - #inbox % 8 - 7
+    if at > 0 and #inbox >= 8 then
+        local v = { string.unpack("<I2I2I2I2", inbox, at) }
+        inbox = inbox:sub(at + 8)
+        if v[1] == 0xffff and v[4] == 0xffff then m:exit() return end
+        put(v)
+    end
+    if final and (n % 600 == 0 or n == final) then m.video:snapshot() end
+    if n == final then m:exit() end
+end)
+
+-- the game's last screen is its picture in the library: taken a while after the start, and when the game is closed
+if not match then
+    local function take()
+        for _, s in pairs(m.screens) do s:snapshot("last/" .. m.system.name .. ".png") return end
+    end
+    at_the_end = emu.add_machine_stop_notifier(take)
+    emu.wait(20)
+    take()
+end
+)lua";
+
+/* ---- Dolphin's controllers: this launcher's own four, which Dolphin finds as a "DSU" server on this PC (ag_play.cpp) ----
+   A file the player changed in Dolphin's own window stays theirs: `kept` beside it is what was written here last */
+static const char dolphin_keys[] = "[GCPad1]\nDevice = DInput/0/Keyboard Mouse\nButtons/A = `A`\nButtons/B = `S`\nButtons/X = `D`\nButtons/Y = `Z`\nButtons/Z = `C`\n"
+    "Buttons/Start = `1` | `RETURN`\nMain Stick/Up = `UP`\nMain Stick/Down = `DOWN`\nMain Stick/Left = `LEFT`\nMain Stick/Right = `RIGHT`\nTriggers/L = `Q`\nTriggers/R = `W`\n"
+    "C-Stick/Up = `I`\nC-Stick/Down = `K`\nC-Stick/Left = `J`\nC-Stick/Right = `L`\nD-Pad/Up = `T`\nD-Pad/Down = `G`\nD-Pad/Left = `F`\nD-Pad/Right = `H`\n";
+static std::string text_of(const std::string &file) { std::ifstream f(fs::u8path(file), std::ios::binary); return { std::istreambuf_iterator<char>(f), {} }; }
+/* melonDS reads the controller itself, by its plain numbers, and every kind of controller has other ones. So player 1's are
+   written before every start (devices.h, PlainPad). Where the player has set a button in melonDS, all stay as they are:
+   `note` holds what was written last */
+static void nds_buttons(const std::string &file, const std::string &note)
+{
+    static const char *const names[12] = { "A", "B", "X", "Y", "L", "R", "Select", "Start", "Up", "Down", "Left", "Right" };
+    static const int first[12] = { 1, 0, 3, 2, 4, 5, 6, 7, 257, 260, 264, 258 };   /* (nds_settings) */
+    const auto pad = ngl::plain_pad();
+    if (pad.place < 0) return;
+    std::vector<std::string> lines;
+    std::string part;
+    size_t at[12] = {}, instance = 0, place = 0;   /* (the numbers of the lines, from 1) */
+    int now[12] = {};
+    std::ifstream in(fs::u8path(file), std::ios::binary);
+    for (std::string line; std::getline(in, line);) {
+        lines.push_back(line);
+        if (!line.empty() && line[0] == '[') {
+            part = line.substr(0, line.find(']') + 1);
+            if (part == "[Instance0]") instance = lines.size();
+        }
+        const size_t is = line.find(" = ");
+        if (is == std::string::npos) continue;
+        const std::string key = line.substr(0, is);
+        if (part == "[Instance0]" && key == "JoystickID") place = lines.size();
+        if (part == "[Instance0.Joystick]") for (int i = 0; i < 12; i++) if (key == names[i]) { at[i] = lines.size(); now[i] = atoi(line.c_str() + is + 3); }
+    }
+    in.close();
+    for (const size_t l : at) if (!l || !instance) return;
+    auto list = [](const int (&code)[12]) { std::string s; for (const int c : code) s += std::to_string(c) + " "; return s; };
+    if (list(now) != list(first) && list(now) != text_of(note)) return;
+    for (int i = 0; i < 12; i++) lines[at[i] - 1] = std::string(names[i]) + " = " + std::to_string(pad.code[i]);
+    const std::string which = "JoystickID = " + std::to_string(pad.place);
+    if (place) lines[place - 1] = which;
+    else lines.insert(lines.begin() + (std::ptrdiff_t)instance, which);
+    std::string text;
+    for (const auto &line : lines) text += line + "\n";
+    write_new(file, text);
+    write_new(note, list(pad.code));
+}
+static std::set<std::string> settings_in(const std::string &text)   /* (Dolphin writes them in its own order; which section is in the name) */
+{
+    std::set<std::string> r;
+    std::string line, section;
+    for (const char c : text + "\n") {
+        if (c == '\r') continue;
+        if (c != '\n') { line += c; continue; }
+        if (!line.empty() && line[0] == '[') section = line;
+        else if (line.find('=') != std::string::npos && line.find("Source") != 0) r.insert(section + line);
+        line.clear();
+    }
+    return r;
+}
+static bool dolphin_own_file(const std::string &file, const std::string &text)
+{
+    const std::string kept = file + ".arcade-games", now = text_of(file);
+    const auto is = settings_in(now);
+    const std::string last = text_of(kept);
+    if (!is.empty() && is != settings_in(last) && is != settings_in(dolphin_keys)) return false;
+    write_new(file, text);
+    write_new(kept, text);
+    return true;
+}
+static void dolphin_controls(const std::string &own, const std::string &set, const Linked &link)
+{
+    std::string gc, wii;
+    const int kind = wii_controller(set);
+    for (int p = 0; p < 4; p++) {
+        const std::string n = std::to_string(p + 1), device = "Device = DSUClient/" + std::to_string(p) + "/Arcade Games\n",
+            shake = link.rumble[p] < 0 ? "" : "Rumble/Motor = `XInput/" + std::to_string(link.rumble[p]) + "/Gamepad:Motor L` | `XInput/" + std::to_string(link.rumble[p]) + "/Gamepad:Motor R`\n";
+        auto stick = [](const std::string &to, const std::string &from) {
+            return to + "/Up = `" + from + " Y+`\n" + to + "/Down = `" + from + " Y-`\n" + to + "/Left = `" + from + " X-`\n" + to + "/Right = `" + from + " X+`\n";
+        };
+        auto cross = [](const std::string &to) { return to + "/Up = `Pad N`\n" + to + "/Down = `Pad S`\n" + to + "/Left = `Pad W`\n" + to + "/Right = `Pad E`\n"; };
+        gc += "[GCPad" + n + "]\n" + device + "Buttons/A = `Cross`\nButtons/B = `Square`\nButtons/X = `Circle`\nButtons/Y = `Triangle`\nButtons/Z = `R1`\nButtons/Start = `Options`\n" +
+            stick("Main Stick", "Left") + stick("C-Stick", "Right") + "Triggers/L = `L2`\nTriggers/R = `R2`\nTriggers/L-Analog = `L2`\nTriggers/R-Analog = `R2`\n" + cross("D-Pad") + shake;
+        wii += "[Wiimote" + n + "]\n" + device + shake;
+        if (kind == WII_SIDEWAYS)   /* held across, as a small pad: 2 jumps, 1 runs */
+            wii += "Options/Sideways Wiimote = True\nButtons/2 = `Cross`\nButtons/1 = `Square`\nButtons/A = `Circle`\nButtons/B = `Triangle`\nButtons/- = `Share`\nButtons/+ = `Options`\nButtons/Home = `PS`\n"
+                   "D-Pad/Up = `Pad N` | `Left Y+`\nD-Pad/Down = `Pad S` | `Left Y-`\nD-Pad/Left = `Pad W` | `Left X-`\nD-Pad/Right = `Pad E` | `Left X+`\n"
+                   "Shake/X = `R1` | `L1`\nShake/Y = `R1` | `L1`\nShake/Z = `R1` | `L1`\nTilt/Left = `Right X-` | `L2`\nTilt/Right = `Right X+` | `R2`\nTilt/Forward = `Right Y+`\nTilt/Backward = `Right Y-`\n";
+        else if (kind == WII_CLASSIC)
+            wii += "Extension = Classic\nClassic/Buttons/A = `Circle`\nClassic/Buttons/B = `Cross`\nClassic/Buttons/X = `Triangle`\nClassic/Buttons/Y = `Square`\nClassic/Buttons/ZL = `L2`\nClassic/Buttons/ZR = `R2`\n"
+                   "Classic/Buttons/- = `Share`\nClassic/Buttons/+ = `Options`\nClassic/Buttons/Home = `PS`\nClassic/Triggers/L = `L1`\nClassic/Triggers/R = `R1`\nClassic/Triggers/L-Analog = `L1`\nClassic/Triggers/R-Analog = `R1`\n" +
+                   stick("Classic/Left Stick", "Left") + stick("Classic/Right Stick", "Right") + cross("Classic/D-Pad");
+        else
+            wii += "Buttons/A = `Cross`\nButtons/B = `R2` | `Circle`\nButtons/1 = `Square`\nButtons/2 = `Triangle`\nButtons/- = `Share`\nButtons/+ = `Options`\nButtons/Home = `PS`\n" + cross("D-Pad") +
+                   (link.mouse && !p ? "IR/Up = `DInput/0/Keyboard Mouse:Cursor Y-`\nIR/Down = `DInput/0/Keyboard Mouse:Cursor Y+`\nIR/Left = `DInput/0/Keyboard Mouse:Cursor X-`\nIR/Right = `DInput/0/Keyboard Mouse:Cursor X+`\n" : stick("IR", "Right")) +
+                   "Shake/X = `R1`\nShake/Y = `R1`\nShake/Z = `R1`\nExtension = Nunchuk\nNunchuk/Buttons/C = `L1`\nNunchuk/Buttons/Z = `L2`\n" + stick("Nunchuk/Stick", "Left") +
+                   "Nunchuk/Shake/X = `L3`\nNunchuk/Shake/Y = `L3`\nNunchuk/Shake/Z = `L3`\n";
+    }
+    if (!dolphin_own_file(own + "/Config/GCPadNew.ini", gc)) printf("Dolphin's GameCube controllers are as the player set them in Dolphin.\n");
+    if (link.wii && !dolphin_own_file(own + "/Config/WiimoteNew.ini", wii)) printf("Dolphin's Wii Remotes are as the player set them in Dolphin.\n");
+}
+static std::string wii_file(const std::string &set) { return home("dolphin") + "/games/" + set + ".txt"; }
+int wii_controller(const std::string &set)
+{
+    const std::string t = text_of(wii_file(set));
+    for (int k = 0; k < WII_KINDS; k++) if (t == std::string("controller=") + std::to_string(k)) return k;
+    return WII_NUNCHUK;
+}
+void set_wii_controller(const std::string &set, int kind) { write_new(wii_file(set), "controller=" + std::to_string(kind)); }
+
 std::vector<std::string> command(const std::string &engine, const std::string &set, const std::string &file, bool fullscreen, bool go_on)
 {
     if (!ready(engine)) return {};
+#ifdef _WIN32
+    if (played_behind(engine)) {   /* (ag_play.cpp: it starts the program, and gives it the players' controllers and keys) */
+        std::vector<std::string> a = { plat_exe_path(), "--ag-play", engine, set, file };
+        if (fullscreen) a.push_back("--fullscreen");
+        if (go_on) a.push_back("--continue");
+        return a;
+    }
+#endif
+    return program(engine, set, file, fullscreen, go_on);
+}
+std::vector<std::string> own_online(const std::string &engine, const std::string &set, const std::string &file, const std::string &nickname)
+{
+    if (engine != "dolphin" || !ready(engine) || !played_behind(engine)) return {};
+    return { plat_exe_path(), "--ag-play", engine, set, file, "--online", nickname };
+}
+std::vector<std::string> program(const std::string &engine, const std::string &set, const std::string &file, bool fullscreen, bool go_on, const Linked &link)
+{
+    if (!ready(engine) || engine == "psp") return {};   /* (a PSP is more than one program: ag_psp.cpp starts them) */
     if (const auto *m = find(engine) ? nullptr : machines::find(engine)) {
         std::vector<std::string> a = { plat_exe_path(), "--ag-core", core(*m), file, home(engine), set, "--machine", m->id, "--system", bios::folder() };
         std::error_code x;
@@ -798,6 +1164,7 @@ std::vector<std::string> command(const std::string &engine, const std::string &s
         } else {
             write_once(own + "/portable/melonDS.toml", nds_settings());
             nds_places(own + "/portable/melonDS.toml", own);
+            nds_buttons(own + "/portable/melonDS.toml", own + "/controller.txt");
         }
         if (fullscreen) a.push_back("--fullscreen");
         a.push_back(file);
@@ -808,8 +1175,11 @@ std::vector<std::string> command(const std::string &engine, const std::string &s
     std::vector<std::string> a = { base + "/" + e->program };
     if (engine == "mame") {
         write_once(own + "/ctrlr/arcadegames.cfg", mame_keys());
-        write_once(own + "/picture.lua", mame_picture);
-        write_once(own + "/ui.ini", "skip_warnings 1\n");   /* (its notices about a game that wait for a key) */
+        mame_look(own);
+        if (link.port) { write_new(own + "/ctrlr/arcadegames-link.cfg", link_keys(false)); write_new(own + "/link.lua", link_script); }
+        else write_new(own + "/picture.lua", mame_picture);
+        write_new(own + "/plugins/arcadegames/plugin.json", plugin_words);
+        write_new(own + "/plugins/arcadegames/init.lua", plugin_script);
         fs::create_directories(fs::u8path(own + "/pictures/last"), x);
         const std::string state = own + "/states/" + set + "/auto.sta";
         if (!go_on) { fs::remove(fs::u8path(state + ".before"), x); fs::rename(fs::u8path(state), fs::u8path(state + ".before"), x); }   /* (a new start; what was kept stays beside it) */
@@ -823,22 +1193,274 @@ std::vector<std::string> command(const std::string &engine, const std::string &s
             if (x) { x.clear(); fs::copy_file(fs::u8path(file), to, fs::copy_options::overwrite_existing, x); }
             roms = own + "/roms;" + roms;
         }
-        a.insert(a.end(), { set, "-rompath", roms, "-ctrlrpath", own + "/ctrlr", "-ctrlr", "arcadegames", "-inipath", own, "-homepath", own, "-cfg_directory", own + "/settings",
+        a.insert(a.end(), { set, "-rompath", roms, "-ctrlrpath", own + "/ctrlr", "-ctrlr", link.port ? "arcadegames-link" : "arcadegames", "-inipath", own, "-homepath", own, "-cfg_directory", own + "/settings",
                             "-nvram_directory", own + "/memory", "-state_directory", own + "/states", "-snapshot_directory", own + "/pictures", "-diff_directory", own + "/discs",
                             "-input_directory", own + "/inputs", "-comment_directory", own + "/comments", "-share_directory", own + "/share",
-                            "-artpath", base + "/artwork", "-languagepath", base + "/language", "-samplepath", base + "/samples", "-pluginspath", base + "/plugins",
-                            "-skip_gameinfo", fullscreen ? "-nowindow" : "-window", "-nomaximize", "-autosave", "-autoboot_script", own + "/picture.lua" });
+                            "-artpath", base + "/artwork", "-languagepath", base + "/language", "-samplepath", base + "/samples", "-pluginspath", own + "/plugins;" + base + "/plugins", "-plugin", "arcadegames",
+                            "-skip_gameinfo", fullscreen ? "-nowindow" : "-window", "-maximize", "-resolution", "1280x960", "-autosave", "-autoboot_script", own + (link.port ? "/link.lua" : "/picture.lua") });
+        /* (the window: up to 1280x960, as large as the screen lets it be; MAME's own way would be the board's few dots. Full screen has the screen's size) */
+        if (link.port) a.insert(a.end(), { "-autoboot_delay", "0" });
     } else if (engine == "dolphin") {
-        /* a controller in port 1, and the keys of this launcher for it; nothing is sent to anybody */
-        write_once(own + "/Config/GCPadNew.ini", "[GCPad1]\nDevice = DInput/0/Keyboard Mouse\nButtons/A = `A`\nButtons/B = `S`\nButtons/X = `D`\nButtons/Y = `Z`\nButtons/Z = `C`\n"
-            "Buttons/Start = `1` | `RETURN`\nMain Stick/Up = `UP`\nMain Stick/Down = `DOWN`\nMain Stick/Left = `LEFT`\nMain Stick/Right = `RIGHT`\nTriggers/L = `Q`\nTriggers/R = `W`\n"
-            "C-Stick/Up = `I`\nC-Stick/Down = `K`\nC-Stick/Left = `J`\nC-Stick/Right = `L`\nD-Pad/Up = `T`\nD-Pad/Down = `G`\nD-Pad/Left = `F`\nD-Pad/Right = `H`\n");
-        a.insert(a.end(), { "-u", own, "-b", "-e", file, "-C", "Dolphin.Analytics.PermissionAsked=True", "-C", "Dolphin.Analytics.Enabled=False", "-C", "Dolphin.Interface.ConfirmStop=False",
-                            "-C", "Dolphin.Core.SIDevice0=6", "-C", "Dolphin.AutoUpdate.UpdateTrack=", "-C", std::string("Dolphin.Display.Fullscreen=") + (fullscreen ? "True" : "False") });
+        if (link.port) dolphin_controls(own, set, link);
+        else dolphin_own_file(own + "/Config/GCPadNew.ini", dolphin_keys);
+        /* a controller in port 1, or in all four when this launcher has them (one that nobody holds is not plugged in);
+           nothing is sent to anybody, Discord does not show what is played */
+        a.insert(a.end(), { "-u", own });
+        if (!link.online) a.insert(a.end(), { "-b", "-e", file });
+        else a.insert(a.end(), { "-C", "Dolphin.General.ISOPaths=1", "-C", "Dolphin.General.ISOPath0=" + fs::u8path(file).parent_path().generic_u8string(), "-C", "Dolphin.General.RecursiveISOPaths=False",
+                                 "-C", "Dolphin.Interface.LanguageCode=en", "-C", "Dolphin.NetPlay.TraversalChoice=traversal", "-C", "Dolphin.NetPlay.Nickname=" + (link.nickname.empty() ? "Player" : link.nickname) });
+        a.insert(a.end(), { "-C", "Dolphin.Analytics.PermissionAsked=True", "-C", "Dolphin.Analytics.Enabled=False", "-C", "Dolphin.Interface.ConfirmStop=False", "-C", "Dolphin.General.UseDiscordPresence=False",
+                            "-C", "Dolphin.AutoUpdate.UpdateTrack=", "-C", std::string("Dolphin.Display.Fullscreen=") + (fullscreen && !link.online ? "True" : "False") });
+        if (link.port) {
+            a.insert(a.end(), { "-C", "DualShockUDPClient.Server.Enabled=True", "-C", "DualShockUDPClient.Server.Entries=Arcade Games:127.0.0.1:" + std::to_string(link.port) + ";" });
+            const int pad = link.wii ? wii_controller(set) : WII_GAMECUBE;
+            for (int p = 0; p < 4; p++) {
+                a.insert(a.end(), { "-C", "Dolphin.Core.SIDevice" + std::to_string(p) + (pad == WII_GAMECUBE ? "=6" : "=0") });
+                if (link.wii) a.insert(a.end(), { "-C", "Wiimote.Wiimote" + std::to_string(p + 1) + ".Source=" + (pad != WII_GAMECUBE && link.plays[p] ? "1" : "0") });
+            }
+        } else a.insert(a.end(), { "-C", "Dolphin.Core.SIDevice0=6" });
         if (lower(fs::u8path(file).extension().u8string()) == ".dol") a.insert(a.end(), { "-C", "Dolphin.Core.DSPHLE=False" });   /* (games players made themselves: their sound needs the exact way) */
+    }
+    if (const char *t = getenv(engine == "mame" ? "AG_TEST_MAME" : "AG_TEST_DOLPHIN")) {   /* test: more words, spaces between */
+        std::string w;
+        for (const char *c = t;; c++) { if (*c && *c != ' ') { w += *c; continue; } if (!w.empty()) a.push_back(w); w.clear(); if (!*c) break; }
     }
     return a;
 }
+/* ---- online matches (ag_online.cpp) ---- */
+/* a file by its size and some of what is in it: reading all of a disc or of MAME would take too long */
+static void sum_file(uint64_t &h, const std::string &file)
+{
+    std::ifstream f(fs::u8path(file), std::ios::binary);
+    std::error_code x;
+    const uint64_t size = fs::file_size(fs::u8path(file), x);
+    auto add = [&h](const void *p, size_t n) { for (const uint8_t *b = (const uint8_t *)p; n--; b++) h = (h ^ *b) * 0x100000001b3; };   /* (FNV-1a) */
+    if (!f || x) { h = 0; return; }
+    add(&size, sizeof size);
+    std::vector<char> b(65536);
+    for (uint64_t i = 0; i < 48; i++) {
+        f.clear();
+        f.seekg((std::streamoff)(size / 48 * i));
+        f.read(b.data(), (std::streamsize)b.size());
+        add(b.data(), (size_t)f.gcount());
+    }
+}
+static std::string sum_of(const std::vector<std::string> &files)
+{
+    uint64_t h = 0xcbf29ce484222325;
+    for (const auto &f : files) { sum_file(h, f); if (!h) return ""; }
+    char out[20];
+    snprintf(out, sizeof out, "%016llx", (unsigned long long)h);
+    return files.empty() ? "" : out;
+}
+static std::string engine_sum(const std::string &engine)   /* (the same program on both sides) */
+{
+    static std::mutex lock;
+    static std::map<std::string, std::string> known;
+    const auto *m = machines::find(engine);
+    const std::string file = m ? core(*m) : folder(*find("mame")) + "/" + find("mame")->program;
+    const std::lock_guard<std::mutex> l(lock);
+    auto &sum = known[file];
+    if (sum.empty()) sum = sum_of({ file });
+    return sum;
+}
+/* a cartridge: all of it, as its engine gets it */
+static std::string cartridge_sum(const std::string &file)
+{
+    machines::Cartridge c;
+    std::vector<uint8_t> data;
+    std::string ending;
+    if (!machines::cartridge(file, c) || !machines::read(file, c.entry, data, ending)) return "";
+    uint64_t h = 0xcbf29ce484222325;
+    for (const uint8_t b : data) h = (h ^ b) * 0x100000001b3;
+    char out[20];
+    snprintf(out, sizeof out, "%016llx", (unsigned long long)h);
+    return out;
+}
+/* a cartridge's machine that a library of ours plays, with controllers: a program of its own plays the MSX, and a computer has
+   its keyboard. Not one that starts with a BIOS of the player's own: the two may have different ones, and no such match was tried */
+static bool is_cartridge(const std::string &engine)
+{
+    const auto *m = find(engine) ? nullptr : machines::find(engine);
+    return m && *m->endings && !m->computer && std::none_of(bios::all.begin(), bios::all.end(), [&](const bios::File &f) { return f.needed && engine == f.machine; });
+}
+static std::string mark_of(const std::string &set) { return set.substr(set.rfind('_') + 1); }   /* (console(): the sum of its first 8 K and of its size) */
+static std::vector<std::string> disc_files(const std::string &file)   /* the tracks of a .cue, or the file itself */
+{
+    if (lower(fs::u8path(file).extension().u8string()) != ".cue") return { file };
+    std::vector<std::string> parts;
+    std::ifstream f(fs::u8path(file));
+    for (std::string line; std::getline(f, line);) {
+        const size_t a = line.find("FILE"), b = line.find('"'), c = line.rfind('"');
+        if (a != std::string::npos && b != std::string::npos && c > b) parts.push_back((fs::u8path(file).parent_path() / fs::u8path(line.substr(b + 1, c - b - 1))).u8string());
+    }
+    return parts;
+}
+/* the number its maker gave a PlayStation disc ("slus00402", from the name of its program), "" when it has none */
+static std::string disc_number(const std::string &file)
+{
+    std::ifstream f;
+    chd_file *chd = nullptr;
+    std::vector<uint8_t> hunk;
+    uint32_t have = ~0u;
+    long long step = 0, skip = 0;
+    uint8_t b[2048];
+    auto at = [&](long long sector, long long every, long long from, size_t n) {
+        const long long where = sector * every + from;
+        if (!chd) { f.clear(); return f.seekg(where) && f.read((char *)b, (std::streamsize)n); }
+        const uint32_t size = (uint32_t)hunk.size(), one = (uint32_t)(where / size);
+        if (one != have && chd_read(chd, one, hunk.data()) != CHDERR_NONE) return false;
+        have = one;
+        memcpy(b, hunk.data() + where % size, n);   /* (whole frames in a hunk, so a sector is never cut) */
+        return true;
+    };
+    if (lower(fs::u8path(file).extension().u8string()) == ".chd") {
+        if (chd_open(file.c_str(), CHD_OPEN_READ, nullptr, &chd) != CHDERR_NONE) return "";
+        const chd_header *h = chd_get_header(chd);
+        if (h && h->hunkbytes >= 2448 && h->hunkbytes % 2448 == 0) hunk.resize(h->hunkbytes);
+        for (const int from : { 24, 16, 0 }) if (!step && !hunk.empty() && at(16, 2448, from, 64) && is_playstation(b)) { step = 2448; skip = from; }
+    } else if (const auto parts = disc_files(file); !parts.empty()) {
+        f.open(fs::u8path(parts[0]), std::ios::binary);
+        static const int ways[][2] = { { 2352, 24 }, { 2048, 0 }, { 2352, 16 }, { 2448, 24 } };
+        for (const auto &w : ways) if (!step && at(16, w[0], w[1], 64) && is_playstation(b)) { step = w[0]; skip = w[1]; }
+    }
+    auto le = [](const uint8_t *p) { return (long long)((uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24); };
+    std::string boot;
+    if (step && at(16, step, skip, 2048)) {   /* the disc's first folder, its SYSTEM.CNF, and the BOOT line there */
+        const long long folder_at = le(b + 158), folder_size = std::min(le(b + 166), 16 * 2048LL);
+        long long text = 0;
+        for (long long s = 0; !text && s * 2048 < folder_size && at(folder_at + s, step, skip, 2048); s++)
+            for (int i = 0; i + 34 < 2048 && b[i] >= 34; i += b[i]) if (b[i + 32] >= 10 && i + 43 < 2048 && !memcmp(b + i + 33, "SYSTEM.CNF", 10)) { text = le(b + i + 2); break; }
+        if (text && at(text, step, skip, 2048)) {
+            const std::string t((const char *)b, strnlen((const char *)b, 1000));
+            const size_t p = t.find("BOOT"), q = t.find('=', p == std::string::npos ? 0 : p), e = t.find_first_of(";\r\n", q == std::string::npos ? 0 : q);
+            if (p != std::string::npos && q != std::string::npos) for (unsigned char c : t.substr(q + 1, e - q - 1)) { if (c == '\\' || c == ':') boot.clear(); else if (isalnum(c)) boot += (char)tolower(c); }
+        }
+    }
+    if (chd) chd_close(chd);
+    return boot.size() == 9 && isdigit((unsigned char)boot[8]) ? boot : "";
+}
+std::string match_id(const std::string &engine, const std::string &set, const std::string &file)
+{
+    if (!machines::find(engine)) return lower(engine + "-" + set);
+    static std::mutex lock;
+    static std::map<std::string, std::string> known;   /* (asked for every game of the library when a code comes in) */
+    const std::lock_guard<std::mutex> l(lock);
+    auto &id = known[file];
+    if (id.empty() && is_cartridge(engine)) id = mark_of(set) + "-" + cartridge_sum(file).substr(0, 8);
+    else if (id.empty()) { id = disc_number(file); if (id.empty()) id = sum_of(disc_files(file)); }
+    return engine + "-" + id;
+}
+bool is_match(const std::string &engine, const std::string &set, const std::string &file, const std::string &id)
+{
+    if (id.rfind(engine + "-", 0) || (is_cartridge(engine) && id.compare(engine.size() + 1, 8, mark_of(set)))) return false;
+    return match_id(engine, set, file) == id;
+}
+std::string match_title(const std::string &engine, const std::string &set, const std::string &file)
+{
+    if (engine == "mame") return arcade_title(set);
+    Match m;
+    if (engine == "psp") return psp::game(file, m) ? m.title : "PSP game";
+    const auto *machine = machines::find(engine);
+    if (!machine) return "";
+    /* named as the collections name their files, "Game (USA)": that is the game's name, and not only this player's */
+    const std::string stem = is_cartridge(engine) ? console(file, m, true) ? m.cover : "" : fs::u8path(file).stem().u8string();
+    return stem.find(" (") != std::string::npos && stem.back() == ')' ? machines::title(stem) : std::string(machine->name) + " game";
+}
+bool match_can(const std::string &engine) { return engine == "mame" || engine == "psp" || engine == "ps1" || is_cartridge(engine); }
+bool match_ready(const std::string &engine, const std::string &set, const std::string &file, std::string &same)
+{
+    Match m;
+    if (!ready(engine)) return false;
+    if (engine == "ps1") {
+        const std::string d = playstation_disc(file, m) && m.set == set ? sum_of(disc_files(file)) : "";
+        same = "tape1 ps1 " + engine_sum(engine) + " " + d;
+        return !d.empty();
+    }
+    if (is_cartridge(engine)) {
+        const std::string sum = console(file, m, true) && m.engine == engine && m.set == set && m.players > 1 ? cartridge_sum(file) : "";
+        same = "tape1 " + engine + " " + engine_sum(engine) + " " + sum;
+        return !sum.empty();
+    }
+    if (engine == "psp") {   /* (two PSPs play a game of their own each: only the game itself has to be the same) */
+        same = "adhoc1 psp " + set;
+        return psp::game(file, m) && m.set == set;
+    }
+    if (engine != "mame" || !arcade(file, m) || m.set != set || m.players < 2 || !m.need.empty()) return false;
+    /* (nothing is missing, so every file has the checksum of MAME's list: the set and the program say it all) */
+    same = "tape2 mame " + engine_sum(engine) + " " + set;
+    return true;
+}
+int match_most(const std::string &engine, const std::string &set, const std::string &file)
+{
+    // PSPs; and the two consoles that had an adapter for more controllers, for the games made for it
+    if (engine == "psp" || engine == "ps1" || engine == "snes") return 4;
+    Match m;
+    return engine == "mame" && arcade(file, m) && m.set == set ? std::clamp(m.players, 2, 4) : 2;
+}
+std::vector<std::string> match_command(const std::string &engine, const std::string &set, const std::string &file, bool fullscreen, int port, const std::string &room_name)
+{
+    if (machines::find(engine)) return {};
+    Linked link;
+    link.port = port;
+    std::vector<std::string> a = program(engine, set, file, fullscreen, true, link);   /* (true: what is kept of the player's own game stays) */
+    if (a.empty()) return a;
+    const std::string own = home(engine), room = own + "/" + room_name;
+    std::error_code x;
+    fs::remove_all(fs::u8path(room), x);                    /* (made by this function: the last match's) */
+    write_new(room + "/ctrlr/arcadegames-link.cfg", link_keys(true));
+    mame_look(room);
+    std::vector<std::string> b;
+    static const std::map<std::string, std::string> moved = { { "-ctrlrpath", "/ctrlr" }, { "-inipath", "" }, { "-cfg_directory", "/settings" }, { "-nvram_directory", "/memory" }, { "-state_directory", "/states" },
+        { "-diff_directory", "/discs" }, { "-snapshot_directory", "/pictures" } };
+    for (size_t i = 0; i < a.size(); i++) {
+        if (a[i] == "-autosave") { b.push_back("-noautosave"); continue; }
+        b.push_back(a[i]);
+        if (const auto it = moved.find(a[i]); it != moved.end() && i + 1 < a.size()) { b.push_back(room + it->second); i++; }
+    }
+    b.insert(b.end(), { "-noautoframeskip", "-frameskip", "0", "-throttle", "-nocheat", "-norewind" });
+    return b;
+}
+/* a game that was played twice at once and stayed the same: remembered, with the program it was tested with */
+static std::string tested_file(const std::string &engine) { return home(engine) + "/online.txt"; }
+static std::string tested_key(const std::string &engine, const std::string &set) { return set + "\t" + engine_sum(engine) + "\t"; }
+bool match_tested(const std::string &engine, const std::string &set, std::string &why)
+{
+    if (engine == "psp") { why.clear(); return true; }   /* (nothing has to stay the same on both sides) */
+    struct Kept { fs::file_time_type at{}; std::map<std::string, std::string> said; };   /* (asked for every game of a list: read again only when it changed) */
+    static std::mutex lock;
+    static std::map<std::string, Kept> kept;
+    const std::lock_guard<std::mutex> l(lock);
+    Kept &k = kept[engine];
+    std::error_code x;
+    const fs::path file = fs::u8path(tested_file(engine));
+    const auto at = fs::last_write_time(file, x);
+    if (x) return false;
+    if (at != k.at) {
+        k.at = at;
+        k.said.clear();
+        std::ifstream f(file);
+        for (std::string line; std::getline(f, line);) if (const size_t t = line.rfind('\t'); t != std::string::npos) k.said[line.substr(0, t + 1)] = line.substr(t + 1);
+    }
+    const auto it = k.said.find(tested_key(engine, set));
+    if (it == k.said.end()) return false;
+    why = it->second;
+    return true;
+}
+std::string arcade_title(const std::string &set)
+{
+    const std::lock_guard<std::mutex> l(g_list_lock);
+    if (!load_list()) return "";
+    const auto it = g_sets.find(set);
+    return it == g_sets.end() ? "" : it->second.title;
+}
+void match_note(const std::string &engine, const std::string &set, const std::string &why)
+{
+    std::error_code x;
+    fs::create_directories(fs::u8path(home(engine)), x);
+    std::ofstream(fs::u8path(tested_file(engine)), std::ios::app) << tested_key(engine, set) << why << "\n";
+}
+
 std::string why(const std::string &engine, const std::string &log)
 {
     std::ifstream f(fs::u8path(log));
@@ -861,6 +1483,7 @@ std::string why(const std::string &engine, const std::string &log)
 std::string picture(const std::string &engine, const std::string &set)
 {
     if (!find(engine) && machines::find(engine)) return home(engine) + "/" + set + "/picture.bmp";
+    if (engine == "psp") return psp::picture(set);
     if (engine == "dc") return dc_picture(home(engine) + "/states/" + set);
     if (engine == "ps2") return ps2_picture(set);
     if (engine == "msx") { const std::string p = home(engine) + "/savestates/" + msx_name(set) + ".resume.png"; return there(p) ? p : ""; }   /* (openMSX puts one beside what it saves) */

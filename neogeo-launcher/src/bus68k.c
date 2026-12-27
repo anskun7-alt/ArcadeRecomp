@@ -251,7 +251,10 @@ void bus_write8(uint32_t a, uint8_t v)
 #endif
     if (ng->sys == SYS_AES && a < 0x300000) {
         if (a >= 0x200000) { if (!cart_prot_write8(a, v)) cart_bank_write(a, v); }
-        else if (a >= 0x100000) { a = cart_ram_addr(a); WATCH("w8", a, v); ng->ram[a] = v; }
+        else if (a >= 0x100000) {
+            a = cart_ram_addr(a); WATCH("w8", a, v); ng->ram[a] = v;
+            if (ngl_hold_cell && (a & ~1u) == ngl_hold_cell) { ngl_hold_hit = true; ngl_seg_request_break(); }
+        }
         return;                                           /* P-ROM: writes have no effect */
     }
     if (a < 0x200000) { WATCH("w8", a, v); ng->ram[a] = v; return; }
@@ -325,7 +328,10 @@ void bus_write16(uint32_t a, uint16_t v)
 #endif
     if (ng->sys == SYS_AES && (a < 0x300000 || a >= 0xE00000)) {
         if (a >= 0x200000 && a < 0x300000) { if (!cart_prot_write16(a, v)) cart_bank_write(a, (uint8_t)v); }
-        else if (a >= 0x100000 && a < 0x200000) { a = cart_ram_addr(a); WATCH("w16", a, v); wr16(&ng->ram[a], v); }
+        else if (a >= 0x100000 && a < 0x200000) {
+            a = cart_ram_addr(a); WATCH("w16", a, v); wr16(&ng->ram[a], v);
+            if (ngl_hold_cell && a == ngl_hold_cell) { ngl_hold_hit = true; ngl_seg_request_break(); }
+        }
         return;
     }
     if (a < 0x200000) { WATCH("w16", a, v); wr16(&ng->ram[a], v); return; }

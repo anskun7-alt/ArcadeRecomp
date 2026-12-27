@@ -607,7 +607,7 @@ static bool mvs_backup_area(uint32_t *addr, uint32_t *size)
 static void mvs_save_backup(void)
 {
     uint32_t a, n;
-    if (!mvs_backup_area(&a, &n)) return;
+    if (ngl_quiet || !mvs_backup_area(&a, &n)) return;
     memcpy(mvs_slot, &ng->ram[a & 0x1FFFFF], n);
     mvs_slot_size = n;
     if (!ng->save_dir[0]) return;
@@ -674,6 +674,7 @@ bool hle_watchdog_line(void)
 {
     if (!ngl_mvs || ng->sys != SYS_AES || ++wd_lines < 8 * LINES_PER_FRAME) return false;
     wd_lines = 0;
+    if (ngl_quiet) return false;
     port_log("MVS: watchdog reset (frame %llu)\n", (unsigned long long)ng->frame);
     mvs_save_backup();
     mvs_warm = true;
@@ -1120,6 +1121,7 @@ static uint8_t card_command(void)
     uint32_t ptr = rd32(&ng->ram[BIOS_CRDPTR & 0x1FFFFF]);
     uint16_t size = rd16(&ng->ram[BIOS_CRDSIZE & 0x1FFFFF]);
     char path[600];
+    if (ngl_quiet && (cmd == 0 || cmd == 3 || cmd == 4 || cmd == 6)) return 0;   /* (what writes: not in a quiet run) */
     if (ng->trace) port_log("SYS_CARD cmd=%d ngh=%04x sub=%d ptr=%06x size=%d\n", cmd, ngh, sub, ptr, size);
     card_mkdir();
     switch (cmd) {

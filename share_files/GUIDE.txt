@@ -77,7 +77,7 @@ YOUR GAMES SHOW UP BY THEMSELVES
   a drive that are named after games (D:\Roms, D:\Neo ...).
   It also reads .7z and .rar files (Windows 11), a ZIP inside a ZIP, and
   folders of unpacked game files. Nothing is moved or sent anywhere.
-  To switch this off: Settings > FIND GAMES BY ITSELF.
+  To switch this off: AG Settings > FIND GAMES BY ITSELF.
 
   A game somewhere else: "+ Add games" (top right) for game files,
   "Add a folder" for a whole folder, or drop files or folders on the
@@ -104,9 +104,9 @@ GAME PICTURES
   No internet: the picture is the last screen you played.
   Your own picture: save it as <game>.png (for example kof97.png) in
   user\config\neogeo-launcher\covers
-  Settings > Game pictures: OFFICIAL COVERS or LAST SCREEN PLAYED.
+  AG Settings > Game pictures: OFFICIAL COVERS or LAST SCREEN PLAYED.
 
-SETTINGS (the Settings tab)
+SETTINGS (AG Settings)
   Colours (dark / light), Text size (small / medium / large), Game
   pictures, Start full screen, Sound volume, Online options, Keys and
   gamepads, your game folders, and how the game picture looks.
@@ -115,6 +115,9 @@ Mouse, keyboard or gamepad all work:
   Arrows         move            Enter  (pad: A)   OK / play
   F2 or Y        game options    Esc    (pad: B)   back / menu
   Tab            next filter     Right mouse button: back
+  Pad only: LB and RB the tabs, X search, Start the AG Menu. The buttons
+  on the screen are those of your pad (Xbox, PlayStation, Nintendo).
+  To leave a game: Start and Back together, then Quit.
 
 Keys in a game (player 1 / player 2 / gamepad):
   Move           Arrow keys   /  I K J L   /  D-pad
@@ -125,7 +128,7 @@ Keys in a game (player 1 / player 2 / gamepad):
   Menu           Esc or F1       Fullscreen  F11
 You can change keys: Game options > CONTROLS.
 
-HOW THE PICTURE LOOKS (Neo Geo games): Settings > PICTURE
+HOW THE PICTURE LOOKS (Neo Geo games): AG Settings > PICTURE
   SHAPE   16:9 MORE OF THE STAGE (the default) shows more of the stage at
           the left and right where the game allows it, nothing stretched.
           Other scenes and games are shown as 16:9 STRETCHED EDGES.
@@ -137,7 +140,8 @@ HOW THE PICTURE LOOKS (Neo Geo games): Settings > PICTURE
           (black, or a soft glow) at the sides.
   LOOK    SHARP PIXELS, SMOOTH, or CRT SCREEN (like an arcade monitor)
   SIZE    AS BIG AS FITS, or WHOLE STEPS ONLY (cleanest sharp pixels)
-More looks (many screen shaders): in a game press Esc > SHADER SETTINGS.
+More looks (many screen shaders), if this package has them: in a game press
+Esc > SHADER SETTINGS.
 
 A REAL WIDER VIEW (more of the stage, nothing stretched)
   CPS fighting games and The Punisher have it built in: in the game

@@ -35,18 +35,22 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <random>
 #include <thread>
 
 using namespace cps2recomp;
 
-// ArcadeRecomp change (with the fixed joining port below, the only ones in this file; the rest is cps2recomp's):
-// the host has a say in who plays. Both are answered by the program this file is built into (the Neo Geo launcher:
-// ngl_net.cpp; a CPS game: port/host_say.cpp).
+// ArcadeRecomp's changes to this file are each marked with that name (neogeo-launcher/src/net/README.md lists them), the
+// rest is cps2recomp's. The host has a say in who plays: these are answered by the program this file is built into (the
+// launcher: ngl_net.cpp; a CPS game: port/host_say.cpp).
 namespace arcaderecomp {
-// Hosting, a player who is not in the match yet (the name their hello gave, and where it came from, as a key).
-// 0: the host has not answered yet (nothing is sent back: they keep asking); 1: let in; -1: turned away by the host;
-// -2: turned away because the match is only for people the host knows.
-int Admit(const std::string &name, const std::string &from);
+// Hosting, a player who is not in the match yet (the name their hello gave, and where it came from, as a key; `who`: a
+// number of their machine, the same from each of its addresses, 0: not known; `room`: there is a place for them).
+// 0: not yet, the host has not answered or there is no place; 1: let in; -1: turned away by the host; -2: turned away
+// because the match is only for people the host knows; -3: removed by the host a moment ago.
+int Admit(const std::string &name, const std::string &from, uint64_t who, bool room);
+// ... who has given up before they were in it
+void AskerLeft(const std::string &from);
 // Hosting, the match on: whether the host asked for the other players to be removed (asked once: true once)
 bool KickAsked();
 }
@@ -93,6 +97,9 @@ namespace {
         kOver = 13,   // host -> joining: the match is over, another machine having gone (the host waits for all again)
         kRelay = 18,  // either: the packets between the two go through this side's relay (for the RELAY tag; a copy
                       // without it ignores it, as any kind it doesn't know)
+        kOwn = 65,    // either (ArcadeRecomp): Netplay::SendOwn
+        kAsked = 66,  // host -> joining, not in the lobby yet (ArcadeRecomp): 1 the host is being asked, 2 the lobby is full
+        kAgain = 67,  // host -> joining (ArcadeRecomp): the match is for another number of players now: come in again
     };
 
     // A name or a line of the chat as the screen's font has it (ASCII's letters, digits and marks), at most `most` of
@@ -699,6 +706,70 @@ int RelaySocket::Receive(uint8_t *data, size_t size, NetAddress &from) {
 
 // The session
 
+namespace {
+    // (ArcadeRecomp: where a packet came from, as the program is told it: Admit, Netplay::Guest)
+    std::string Key(const NetAddress &from) {
+        return std::string(reinterpret_cast<const char *>(from.storage.data()), static_cast<size_t>(from.length));
+    }
+    constexpr const char *kRemoved = "The host removed you from the lobby.";
+}
+
+// (ArcadeRecomp: the lobby)
+int Netplay::Told() const {
+    // (a match by its code only: the service lets in as many as it can, so that somebody who is still being asked about
+    // does not keep a friend out. One on the public list: as many as it can be for, so that the list hides a full one)
+    return !settings.lobby ? needed : settings.listed ? std::max(needed, settings.most) : static_cast<int>(Machine::kMaxPlayers);
+}
+
+void Netplay::Refuse(const NetAddress &to, const std::string &why, int times) {
+    Writer refuse(kRefuse);
+    refuse.Text(why);
+    for (int n = 0; n < times; n++) {
+        socket.Send(to, refuse.out.data(), refuse.out.size());
+    }
+}
+
+void Netplay::GiveBack(uint32_t ticket) {
+    if (ticket && tickets[ticket] != kWent) {
+        gone.push_back(ticket);
+        tickets[ticket] = kWent;
+        askedAt = 0; // (the service told at the next turn)
+    }
+}
+
+std::vector<Netplay::Guest> Netplay::Guests() const {
+    if (!settings.hosting) {
+        return said;
+    }
+    std::vector<Guest> guests;
+    for (const Link &link : links) {
+        guests.push_back({Key(link.address), link.name, link.chunksHad >= chunks, false, link.people});
+    }
+    return guests;
+}
+
+bool Netplay::Complete() const {
+    bool all = !links.empty() && Wanted() == 0;
+    for (const Link &link : links) {
+        all = all && link.chunksHad >= chunks;
+    }
+    return all;
+}
+
+void Netplay::TurnOut(const std::string &key) {
+    for (auto it = links.begin(); it != links.end(); ++it) {
+        if (Key(it->address) != key) {
+            continue;
+        }
+        Refuse(it->address, kRemoved, 3);
+        removed.push_back({it->address, NowMs(), 0});
+        GiveBack(it->ticket);
+        links.erase(it);
+        SayWaiting();
+        return;
+    }
+}
+
 void Netplay::SendTo(const NetAddress &to, const std::vector<uint8_t> &packet) {
     if (settings.fakeLoss && static_cast<int>((random = random * 6364136223846793005ull + 1442695040888963407ull) >> 33) % 100 < settings.fakeLoss) {
         return;
@@ -982,12 +1053,15 @@ void Netplay::Hello() {
         // (... and its flags: 1, Early frame on, and 4, One frame less on, for the others' network readout; 2,
         // widescreen on: the match is widescreen only when every machine has it on)
         hello.U8(static_cast<uint8_t>((settings.earlyFrame ? 1 : 0) | (settings.widescreen ? 2 : 0) | (settings.oneFrameLess ? 4 : 0)));
+        // (ArcadeRecomp: it knows the lobby, and its own number. A copy without it does not look at what comes after)
+        hello.U8(1);
+        hello.U32(who);
     }
     greeting = hello.out;
 }
 
 bool Netplay::Begin(Port &port, std::string &error) {
-    // ArcadeRecomp change (the only one in this file; the rest is cps2recomp's, commit 9b61346): a joining side's own
+    // ArcadeRecomp change (each is marked so; the rest is cps2recomp's, commit 9b61346): a joining side's own
     // UDP port can be fixed with ARCADERECOMP_NET_LOCAL_PORT. The launcher's connection codes tell the host where
     // this side will send from before the game is started, so the port must be the one the code was made for.
     const char *fixedPort = settings.hosting ? nullptr : std::getenv("ARCADERECOMP_NET_LOCAL_PORT");
@@ -995,6 +1069,7 @@ bool Netplay::Begin(Port &port, std::string &error) {
         return false;
     }
     local = settings.hosting ? 0 : 1; // (joining: which, the host says as the match begins)
+    who = std::random_device{}() | 1;
     build = BuildHash(port);
 #ifndef RECOMP_COMMIT
 #define RECOMP_COMMIT "unknown"
@@ -1210,8 +1285,11 @@ void Netplay::Punched(const NetAddress &from) {
 }
 
 void Netplay::Punch(uint64_t now) {
-    if (Wanted() == 0 || candidates.empty() || now - punchedAt <= 250) {
+    if ((Wanted() == 0 && !settings.lobby) || candidates.empty() || now - punchedAt <= 250) {
         return;
+    }
+    if (settings.lobby && now - candidatesAt > 45000) {
+        return; // (ArcadeRecomp: the lobby is open for as long as the host likes; a joining side tries for 30 seconds)
     }
     Writer punch(kPunch);
     for (const NetAddress &to : candidates) {
@@ -1219,7 +1297,7 @@ void Netplay::Punch(uint64_t now) {
             SendTo(to, punch.out);
             // (nobody yet: from the relay's address too, for two networks that let only the relay's packets through. The
             // joining side hears it through its own relay, and answers that way)
-            if (links.empty() && now - candidatesAt > kRelayAfter) {
+            if ((links.empty() || settings.lobby) && now - candidatesAt > kRelayAfter) {
                 socket.SendRelayed(to, punch.out.data(), punch.out.size());
             }
         }
@@ -1420,9 +1498,9 @@ bool Netplay::Introduce(uint64_t now, std::string &error) {
                 }
             }
             // (the players the match is for, and the host's: the service lets in as many more as there is room for)
-            toldPlayers = needed;
+            toldPlayers = Told();
             toldHere = people;
-            const std::string players = ",\"players\":" + std::to_string(needed) + ",\"here\":" + std::to_string(people);
+            const std::string players = ",\"players\":" + std::to_string(toldPlayers) + ",\"here\":" + std::to_string(people);
             ask("POST", "/v1/host", "{" + again + about + listed + players + (settings.spectators ? ",\"spectators\":true" : "") + ",\"addresses\":" + Addresses() + "}");
         } else {
             ask("POST", std::string(settings.watching ? "/v1/watch/" : "/v1/join/") + joinCode, "{" + about + ",\"people\":" + std::to_string(PeopleHere()) + ",\"addresses\":" + Addresses() + "}");
@@ -1564,7 +1642,7 @@ bool Netplay::Introduce(uint64_t now, std::string &error) {
         }
         // (the match's players or the host's changed while nobody had come (hosting while playing): the service told
         // again, with the same code)
-        if (links.empty() && (toldPlayers != needed || toldHere != people)) {
+        if (links.empty() && (toldPlayers != Told() || toldHere != people)) {
             settings.renewCode = code.substr(0, 3) + code.substr(4);
             settings.renewSecret = secret;
             tickets.clear();
@@ -1593,6 +1671,20 @@ int Netplay::Waiting(Port &port, std::string &error) {
     uint8_t packet[2048];
     NetAddress from;
     const uint64_t now = NowMs();
+    if (settings.hosting && settings.lobby && !links.empty() && MatchPlayers() != needed) {
+        // (ArcadeRecomp: the host changed for how many the match is. What everyone was sent was for as many as before: all
+        // come in again, which takes a moment and asks nobody)
+        for (const Link &link : links) {
+            if (!link.who) {
+                Refuse(link.address, "The host changed the number of players. Join again with the same code.", 3);
+                continue;
+            }
+            for (int n = 0; n < 2; n++) {
+                SendTo(link.address, Writer(kAgain).out);
+            }
+        }
+        links.clear();
+    }
     if (settings.hosting && links.empty()) {
         // (nobody here: the match as the features have it now, which may change while the host plays meanwhile)
         const int players = MatchPlayers(), here = players > 2 ? PeopleHere() : 1;
@@ -1624,6 +1716,8 @@ int Netplay::Waiting(Port &port, std::string &error) {
                 const int theirDelay = std::clamp<int>(in.U8(), 0, kMostAhead);
                 const int theirRunAhead = in.U8();
                 const int theirFlags = in.U8(); // (1: Early frame; 2: widescreen; 4: One frame less)
+                const bool theirLobby = in.ok && in.end - in.at >= 5 && in.U8(); // (ArcadeRecomp: Netplay::Hello)
+                const uint32_t theirWho = theirLobby ? in.U32() : 0;
                 // (in a match of two, one at each machine, whatever the other machine's People at this machine says)
                 const int bringing = needed > 2 ? theirPeople : 1;
                 std::string why;
@@ -1637,26 +1731,41 @@ int Netplay::Waiting(Port &port, std::string &error) {
                     why = "The two sides are not the same: both players need the same version of the launcher and the same copy of the game.";
                 } else if (!in.ok) {
                     continue;
-                } else if (!link && theirTicket &&
-                           std::any_of(links.begin(), links.end(), [&](const Link &l) { return l.ticket == theirTicket; })) {
+                } else if (!link && std::any_of(links.begin(), links.end(), [&](const Link &l) {
+                               return (theirTicket && l.ticket == theirTicket) || (theirWho && l.who == theirWho);
+                           })) {
                     continue; // (one who came already, by another of their addresses: their LAN's, the internet's, the relay's)
-                } else if (!link && Wanted() == 0) {
+                } else if (!link && settings.newer && needed > 2 && !theirLobby) { // (ArcadeRecomp)
+                    why = "This match is for more than two players. Get the newest version of the launcher to join it.";
+                } else if (!link && Wanted() == 0 && !settings.lobby) {
                     why = needed > 2 ? "That match is full." : "Someone has joined that match already.";
-                } else if (!link && bringing > Wanted()) {
+                } else if (!link && bringing > Wanted() && Wanted() > 0) {
                     why = "That match has room for one more player, and this machine has two (People at this machine, on the Online page).";
                 }
                 if (why.empty() && !link) { // (ArcadeRecomp: the host is asked first)
-                    const int answer = arcaderecomp::Admit(name, std::string(reinterpret_cast<const char *>(from.storage.data()), static_cast<size_t>(from.length)));
+                    const int answer = arcaderecomp::Admit(name, Key(from), theirWho ? theirWho : theirTicket ? theirTicket | 1ull << 32 : 0,
+                                                           Wanted() >= bringing);
+                    const auto caller = std::find_if(callers.begin(), callers.end(), [&](const Caller &c) { return c.address == from; });
                     if (answer == 0) {
+                        // (at the door: they are told so now and then, and wait on)
+                        Caller &c = caller == callers.end() ? callers.emplace_back(Caller{from}) : *caller;
+                        c.heard = now;
+                        if (now - c.told > 500) {
+                            Writer waits(kAsked);
+                            waits.U8(Wanted() >= bringing ? 1 : 2);
+                            SendTo(from, waits.out);
+                            c.told = now;
+                        }
                         continue;
                     }
+                    if (caller != callers.end()) {
+                        callers.erase(caller);
+                    }
                     if (answer < 0) {
-                        why = answer == -2 ? "This match is only for people the host has played with before." : "The host did not let you in.";
-                        if (theirTicket && tickets[theirTicket] != kWent) { // (their place at the service is free again)
-                            gone.push_back(theirTicket);
-                            tickets[theirTicket] = kWent;
-                            askedAt = 0; // (the service told at the next turn)
-                        }
+                        why = answer == -2   ? "This match is only for people the host has played with before."
+                              : answer == -3 ? "The host removed you. You can ask again in a minute."
+                                             : "The host did not let you in.";
+                        GiveBack(theirTicket);
                     }
                 }
                 if (!why.empty()) {
@@ -1692,6 +1801,8 @@ int Netplay::Waiting(Port &port, std::string &error) {
                     link->name = name;
                     link->people = bringing;
                     link->ticket = theirTicket;
+                    link->who = theirWho;
+                    std::erase_if(removed, [&](const Caller &c) { return c.address == from; });
                     if (theirTicket) {
                         tickets[theirTicket] = kCame;
                     }
@@ -1724,8 +1835,20 @@ int Netplay::Waiting(Port &port, std::string &error) {
                 }
                 links.erase(links.begin() + (link - links.data()));
                 SayWaiting();
+            } else if (!link && settings.lobby && packet[4] == kPieceAck) {
+                // (ArcadeRecomp: one who was in the lobby, and did not hear that they no longer are)
+                const auto out = std::find_if(removed.begin(), removed.end(), [&](const Caller &c) { return c.address == from; });
+                if (out != removed.end()) {
+                    Refuse(from, kRemoved);
+                } else {
+                    SendTo(from, Writer(kAgain).out);
+                }
+            } else if (!link && packet[4] == kBye) {
+                std::erase_if(callers, [&](const Caller &c) { return c.address == from; });
+                arcaderecomp::AskerLeft(Key(from));
             }
         }
+        std::erase_if(callers, [&](const Caller &c) { return now - c.heard > 5000; });
         // (those who went quiet before it began: waited for again, and the game, if it is played meanwhile, goes on
         // when nobody is left)
         for (auto it = links.begin(); it != links.end();) {
@@ -1751,11 +1874,14 @@ int Netplay::Waiting(Port &port, std::string &error) {
         }
         // Everyone here, with the whole of the state: the match begins, each joining machine told which it is and
         // who plays where
-        bool all = !links.empty() && Wanted() == 0;
-        for (const Link &link : links) {
-            all = all && link.chunksHad >= chunks;
-        }
-        if (all) {
+        const bool go = Complete() && (!settings.lobby || startAsked);
+        startAsked = false; // (ArcadeRecomp: a wish to start that came too early is forgotten)
+        if (go) {
+            begun = true;
+            for (const Caller &c : callers) {
+                Refuse(c.address, "The host started the match without you.", 3);
+            }
+            callers.clear();
             Assign();
             for (const Link &link : links) {
                 delays[link.machine] = link.delay;
@@ -1795,12 +1921,24 @@ int Netplay::Waiting(Port &port, std::string &error) {
         }
         // (those who have it all: how many more the match waits for, now and then, which tells them the host is there)
         if (now - sent > 250) {
-            Writer status(kWaiting);
-            status.U8(static_cast<uint8_t>(Wanted()));
             for (const Link &link : links) {
-                if (link.chunksHad >= chunks) {
-                    SendTo(link.address, status.out);
+                if (link.chunksHad < chunks) {
+                    continue;
                 }
+                Writer status(kWaiting);
+                status.U8(static_cast<uint8_t>(Wanted()));
+                // (ArcadeRecomp: and who is here, the host first. A copy without the lobby does not look at it)
+                status.U8(1);
+                status.U8(settings.lobby ? 1 : 0);
+                status.U8(static_cast<uint8_t>(needed));
+                status.U8(static_cast<uint8_t>(links.size() + 1));
+                status.U8(people > 1 ? 5 : 1);
+                status.Text(Printable(settings.name, kNameMost));
+                for (const Link &one : links) {
+                    status.U8(static_cast<uint8_t>((one.chunksHad >= chunks ? 1 : 0) | (&one == &link ? 2 : 0) | (one.people > 1 ? 4 : 0)));
+                    status.Text(Printable(one.name, kNameMost));
+                }
+                SendTo(link.address, status.out);
             }
             sent = now;
         }
@@ -1863,6 +2001,31 @@ int Netplay::Waiting(Port &port, std::string &error) {
             error = in.Text();
             return -1;
         }
+        if (packet[4] == kAsked && !welcomed) { // (ArcadeRecomp: the host is there; they are waited for as long as it says so)
+            const int now2 = in.U8();
+            if (now2 != asked) {
+                fprintf(stderr, "online: %s\n", now2 == 2 ? "the lobby is full: waiting for a place" : "the host is being asked");
+            }
+            asked = now2;
+            began = now;
+            waiting = asked == 2 ? "The lobby is full. The host can see that you are waiting" : "The host has been asked to let you in";
+            continue;
+        }
+        if (packet[4] == kAgain && welcomed && from == links[0].address) { // (ArcadeRecomp: Waiting, hosting)
+            fprintf(stderr, "online: the lobby changed: coming in again\n");
+            welcomed = stateHad = false;
+            chunksHad = 0;
+            links.clear();
+            commanded.clear();
+            said.clear();
+            began = now;
+            sent = 0;
+            return 0;
+        }
+        if (welcomed && from == links[0].address && packet[4] == kBye) { // (ArcadeRecomp: they do not wait for nothing)
+            error = "The host closed the lobby.";
+            return -1;
+        }
         if (welcomed && from == links[0].address) {
             links[0].lastHeard = now;
             if (packet[4] == kPiece && !stateHad) {
@@ -1920,6 +2083,22 @@ int Netplay::Waiting(Port &port, std::string &error) {
                     waiting = wanted == 1 ? "Waiting for 1 more player" : "Waiting for " + std::to_string(wanted) + " more players";
                     code = Spaced(joinCode);
                 }
+                if (in.end - in.at >= 4 && in.U8() == 1) { // (ArcadeRecomp: who is here)
+                    const bool starts = in.U8() != 0;
+                    const int places = in.U8(), count = in.U8();
+                    std::vector<Guest> here;
+                    for (int n = 0; in.ok && n < count && n < kMostMachines; n++) {
+                        const int flags = in.U8();
+                        here.push_back({"", Printable(in.Text(), kNameMost), (flags & 1) != 0, (flags & 2) != 0, flags & 4 ? 2 : 1});
+                    }
+                    if (in.ok && places >= 2 && places <= static_cast<int>(Machine::kMaxPlayers)) {
+                        said = here;
+                        placesSaid = places;
+                        if (starts && wanted == 0) {
+                            waiting = "Waiting for the host to start the match";
+                        }
+                    }
+                }
             } else if (packet[4] == kStart && stateHad) {
                 // The match begins: the machines, each one's players and name, and which this is
                 const int count = in.U8(), which = in.U8();
@@ -1965,6 +2144,7 @@ int Netplay::Waiting(Port &port, std::string &error) {
                 lesses = theirLesses;
                 Delays();
                 code.clear();
+                begun = true;
                 links[0].lastHeard = now;
                 fprintf(stderr, "online: the match is on: you are %s (%d frame%s of delay; the others' %s)\n", MachinePlayers(*this, local).c_str(),
                         delay, delay == 1 ? "" : "s", OthersDelays(*this).c_str());
@@ -2222,6 +2402,28 @@ bool Netplay::Connect(Port &port, std::string &error) {
     return state > 0;
 }
 
+bool Netplay::Arrived(uint64_t at, uint16_t *players) { // (ArcadeRecomp: see netplay.h)
+    if (!ended.empty() || settings.watching) return false;
+    SendInputs(NowMs());
+    if (at >= std::min(Slowest(), upTo[local])) return false;
+    const Layout &seats = SeatsAt(at);
+    for (int machine = 0; machine < machines; machine++) {
+        for (int person = 0; person < roster[machine].people; person++) {
+            players[seats[machine][person]] = inputs[machine][at % kInputs][person];
+        }
+    }
+    return true;
+}
+
+void Netplay::SendOwn(const uint8_t *data, size_t size, int machine) { // (ArcadeRecomp: see netplay.h)
+    if (!ended.empty() || settings.watching) return;
+    Writer packet(kOwn);
+    packet.out.insert(packet.out.end(), data, data + size);
+    for (const Link &link : links) {
+        if (machine < 0 || link.machine == machine) SendTo(link.address, packet.out);
+    }
+}
+
 uint64_t Netplay::Slowest() const {
     uint64_t least = UINT64_MAX;
     for (int machine = 0; machine < machines; machine++) {
@@ -2430,6 +2632,11 @@ void Netplay::Take(Link &link, const uint8_t *data, size_t size) {
         return;
     }
     case kRelay: link.relayHeard = NowMs(); return;
+    case kOwn: // (ArcadeRecomp)
+        if (own.size() < 4096) own.push_back({link.machine, std::vector<uint8_t>(data + 5, data + size)});
+        link.started = true;
+        link.lastHeard = now;
+        return;
     case kControls: break;
     default: return;
     }
@@ -2466,7 +2673,8 @@ void Netplay::Take(Link &link, const uint8_t *data, size_t size) {
             const std::string text = in.Text();
             if (at < block.first || at >= block.first + block.count || text.size() > 512) return;
             // (a match of more than two has no events but the host's seat changes)
-            if (needed != 2 && (block.machine != 0 || text.rfind("seats=", 0) != 0)) return;
+            // (ArcadeRecomp: and the sums of the games' memories, which each machine says)
+            if (needed != 2 && (block.machine != 0 || text.rfind("seats=", 0) != 0) && text.rfind("sum=", 0) != 0) return;
             block.events.push_back({at, text});
         }
     }
@@ -2581,7 +2789,7 @@ bool Netplay::Ready(uint64_t frame) {
             if (settings.hosting && packet[4] == kHello) {
                 // (someone else, now the match is on)
                 Writer refuse(kRefuse);
-                refuse.Text(machines > 2 ? "That match is full." : "Someone has joined that match already.");
+                refuse.Text(settings.lobby ? "The match has started without you." : machines > 2 ? "That match is full." : "Someone has joined that match already.");
                 socket.Send(from, refuse.out.data(), refuse.out.size());
             }
             continue;
@@ -2809,7 +3017,7 @@ void Netplay::Frame(Port &port, const uint16_t *controls, bool hold) {
     if (needed != 2) {
         // (a match of more than two sends only the host's seat changes: a joining machine's "hello" was queued in the
         // handshake, before the match knew its players, and the others would refuse the packet that carried it)
-        std::erase_if(commanded, [](const std::string &text) { return text.rfind("seats=", 0) != 0; });
+        std::erase_if(commanded, [](const std::string &text) { return text.rfind("seats=", 0) != 0 && text.rfind("sum=", 0) != 0; });
     }
     if (!commanded.empty()) {
         std::string &line = events[local][frame + delay];
@@ -2960,7 +3168,7 @@ void Netplay::Command(const std::string &text) {
     // (a match of two: the modes, the picks, the pauses, the host's options and Swap sides; a match of more: the host's seat
     // changes only)
     const bool seats = text.rfind("seats=", 0) == 0;
-    if (!text.empty() && length <= 512 && !settings.watching && (seats ? CanSeat() : needed == 2)) {
+    if (!text.empty() && length <= 512 && !settings.watching && (seats ? CanSeat() : needed == 2 || text.rfind("sum=", 0) == 0)) {
         commanded.push_back(text);
     }
 }
@@ -3353,7 +3561,7 @@ void Netplay::Report(uint64_t now) {
     }
     body += "]}";
     fprintf(stderr, "online: connection report %s\n", body.c_str());
-    if (settings.service == kService) {
+    if (settings.service == kService && !strncmp(RECOMP_VERSION, "arcaderecomp", 12)) {
         return; // (ArcadeRecomp: cps2recomp's own service is only borrowed, its author's numbers stay about their games)
     }
     reportAsking = std::async(std::launch::async, [url = settings.service + "/v1/report", body] {
@@ -3413,6 +3621,18 @@ void Netplay::Leave(bool reopening) {
     while (!late.empty()) { // (... and before the goodbye)
         socket.Send(late.front().to, late.front().data.data(), late.front().data.size());
         late.pop_front();
+    }
+    if (!begun && settings.hosting && (settings.lobby || settings.solo)) { // (ArcadeRecomp: the lobby closed before the match)
+        for (const Link &link : links) Refuse(link.address, "The host closed the lobby.", 3);
+        for (const Caller &c : callers) Refuse(c.address, "The host closed the lobby.", 3);
+        callers.clear();
+        return;
+    }
+    if (!begun && !settings.hosting && !welcomed) { // (ArcadeRecomp: not in it yet, the host need not be asked any longer)
+        for (const NetAddress &to : candidates) {
+            for (int n = 0; n < 2; n++) socket.Send(to, Writer(kBye).out.data(), 5);
+        }
+        return;
     }
     // A host reopening the match must repeat End's reconnect message, not contradict it with a terminal goodbye.
     // UDP may deliver this before End's packets, or lose those packets altogether.

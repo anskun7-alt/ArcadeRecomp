@@ -94,6 +94,11 @@ and checksums they were fetched with are in source\packaging\get_engines.sh.
       left out: the angrylion picture part (its licence allows no commercial use) and the voice control data
   nds\      melonDS 1.1, by the melonDS team                   GPL-3.0-or-later  engines\nds\COPYING-GPL-3.0.txt
       source: https://github.com/melonDS-emu/melonDS/archive/refs/tags/1.1.tar.gz
+  psp\      PPSSPP 2.0.2, by Henrik Rydgard and contributors   GPL-2.0-or-later  engines\psp\COPYING-GPL-3.0.txt
+      source: https://github.com/hrydgard/ppsspp/releases/download/v2.0.2/ppsspp-2.0.2.tar.xz
+      left out: its pages for developers
+      cores\psp_pads.dll is ours (GPL-3.0, neogeo-launcher/src/pad_link.c in the source below). The launcher puts a copy
+      beside PPSSPP as XInput1_4.dll: through it PPSSPP gets the player's controller. PPSSPP itself is not changed.
   dc\       Flycast 2.7, by flyinghead and the Flycast team    GPL-2.0-or-later  engines\dc\COPYING-GPL-2.0.txt
       source: https://github.com/flyinghead/flycast/tree/v2.7
       its makers publish the one program without the licence's text: the text beside it is the GPL of version 2

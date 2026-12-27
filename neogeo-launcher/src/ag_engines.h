@@ -6,6 +6,7 @@
 //   Dolphin   Wii and GameCube discs
 //   RMG       Nintendo 64
 //   melonDS   Nintendo DS
+//   PPSSPP    PSP (ag_psp.h)
 //   Flycast   Dreamcast
 //   PCSX2     PlayStation 2
 //   ScummVM   adventure games, each a folder of files (ag_adventures.h)
@@ -24,6 +25,9 @@ const Engine *find(const std::string &id);
 std::string folder(const Engine &e);
 bool installed(const Engine &e);
 bool ready(const std::string &id);            // also of a machine: "ps1", "nes"
+bool in_our_player(const std::string &id);    // a library of ours plays it, in this program, so it has the AG Menu; false: a program of its own
+bool reads_controllers(const std::string &id);   // a program of its own that nobody stands beside (ag_play.cpp, ag_psp.cpp): the library closes it
+std::string saves(const std::string &id);     // the folder of what it saves
 std::string name(const std::string &id);
 
 struct Match {
@@ -42,7 +46,7 @@ bool nintendo_disc(const std::string &file, Match &m);
 bool playstation_disc(const std::string &file, Match &m);
 // a Nintendo 64 (.z64 .n64 .v64) or Nintendo DS (.nds) game by its header, also when it is the only one in a ZIP
 bool cartridge(const std::string &file, Match &m);
-bool disc(const std::string &file, Match &m);   // one of these three, for a file with such a name
+bool disc(const std::string &file, Match &m);   // one of these three or a PSP game, for a file with such a name
 // a cartridge of a console of ag_machines.h, alone or in a ZIP. added: the player chose this file, so a good guess is enough
 bool console(const std::string &file, Match &m, bool added);
 
@@ -51,10 +55,46 @@ std::vector<std::string> command(const std::string &engine, const std::string &s
 // "NAME=value" words for the program's own environment; {}: the launcher's. For a program that would write into the
 // player's profile otherwise (plat_spawn_env)
 std::vector<std::string> environment(const std::string &engine);
+// Wii and GameCube games are played online only by Dolphin itself, in its own window: these words open it with the player's
+// name, the game's folder and joining by code filled in
+std::vector<std::string> own_online(const std::string &engine, const std::string &set, const std::string &file, const std::string &nickname);
+// The program itself. command() starts this launcher once more, which starts the program and gives it the players'
+// controllers and keys (ag_play.cpp). Linked: how the program reaches them; port 0: it reads keys and controllers itself
+struct Linked {
+    int port = 0;                                  // of this PC
+    bool wii = false, mouse = false;               // Dolphin: a Wii game; player 1 points with the mouse
+    bool plays[4] = { true, false, false, false }; // who has something to play with
+    int rumble[4] = { -1, -1, -1, -1 };            // the player's controller as Windows numbers Xbox controllers
+    bool online = false;                           // Dolphin: its own window opens instead of the game, ready for its own online play
+    std::string nickname;                          // the player's name there
+};
+std::vector<std::string> program(const std::string &engine, const std::string &set, const std::string &file, bool fullscreen, bool go_on, const Linked &link = {});
+// what a Wii game is played with, for each game
+enum { WII_NUNCHUK, WII_SIDEWAYS, WII_CLASSIC, WII_GAMECUBE, WII_KINDS };
+int wii_controller(const std::string &set);
+void set_wii_controller(const std::string &set, int kind);
+
+// An online match (ag_online.cpp): whether the game has one, and what both players must have the same of; then the words
+// that start it, on a clean board of its own (its settings, saves and scores are not the player's own)
+bool match_can(const std::string &engine);   // whether this machine's games can have one at all
+bool match_ready(const std::string &engine, const std::string &set, const std::string &file, std::string &same);
+int match_most(const std::string &engine, const std::string &set, const std::string &file);   // the most players it can be for: 2 to 4
+// the game's name for a match code, the same on both sides: "mame-<set>", "ps1-<the number of its disc>", "psp-<the same>",
+// "snes-<the sum of its start>-<the sum of all>" (at most 32 letters: the match service keeps no more)
+std::string match_id(const std::string &engine, const std::string &set, const std::string &file);
+bool is_match(const std::string &engine, const std::string &set, const std::string &file, const std::string &id);   // (reads the file only when the rest fits)
+// the title that the friend and the list of public matches see. A file name that is the player's own is not shown to others
+std::string match_title(const std::string &engine, const std::string &set, const std::string &file);
+std::vector<std::string> match_command(const std::string &engine, const std::string &set, const std::string &file, bool fullscreen, int port, const std::string &room = "match");
+// was the game played twice at once to see that it stays the same? why: "" it does, else what is in the way
+bool match_tested(const std::string &engine, const std::string &set, std::string &why);
+void match_note(const std::string &engine, const std::string &set, const std::string &why);
 bool kept(const std::string &engine, const std::string &set);   // it can go on where it was closed
 bool can_save(const std::string &engine, const std::string &set);   // F5 and F9 work in it
 std::string save_keys(const std::string &engine, const std::string &set);   // for the game's page
 std::string log(const std::string &engine);
+std::string start_log(const std::string &engine);   // of the program between the launcher and the engine, where there is one
+std::string arcade_title(const std::string &set);   // "" when MAME has no such game
 // what a game that ended by itself said, in plain words ("" = nothing useful)
 std::string why(const std::string &engine, const std::string &log);
 // the newest picture the engine took of the game, "" = none

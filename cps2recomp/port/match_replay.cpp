@@ -998,7 +998,7 @@ void Port::MatchControls() {
     if (any & kPunch3) {
         if (r.loopFrom < 0) {
             r.loopFrom = r.at;
-            r.note = "LOOP FROM HERE: HP AGAIN ENDS IT";
+            r.note = menu.Font() ? "LOOP FROM HERE: THE SAME BUTTON ENDS IT" : "LOOP FROM HERE: HP AGAIN ENDS IT";
         } else if (r.loopTo < 0 && r.at > static_cast<uint32_t>(r.loopFrom) + 10) {
             r.loopTo = r.at;
             r.note = "LOOPING " + MatchReplay::Length(static_cast<uint32_t>(r.loopFrom)) + " TO " + MatchReplay::Length(r.at);
@@ -1112,19 +1112,14 @@ int Port::MatchTick() {
 // The bar at the bottom: where it is in the match, and the controls; and the mouse on it
 
 namespace {
-    using recomp::text::Canvas;
+    using arcaderecomp::Ink;
     using recomp::text::Color;
 
     // The transport's little pictures, 7 dots tall, drawn from (x, y), a dot `s` pixels
     enum class Icon { Start, Back, Rewind, Play, Pause, Forward, Step, Next };
-    void DrawIcon(const Canvas &c, float x, float y, float s, Icon icon, Color ink) {
+    void DrawIcon(const Ink &c, float x, float y, float s, Icon icon, Color ink) {
         const auto fill = [&](float dx, float dy, float w, float h) { c.Fill(x + dx * s, y + dy * s, w * s, h * s, ink); };
-        const auto tri = [&](float dx, bool right) { // (pointing right or left)
-            for (int row = 0; row < 7; row++) {
-                const float len = static_cast<float>((row <= 3 ? row : 6 - row) + 1);
-                fill(right ? dx : dx + 4 - len, static_cast<float>(row), len, 1);
-            }
-        };
+        const auto tri = [&](float dx, bool right) { c.Triangle(x + dx * s, y, s, right, ink); }; // (pointing right or left)
         switch (icon) {
         case Icon::Start: fill(0, 0, 1, 7); tri(1, false); tri(4, false); break;
         case Icon::Back: fill(5, 0, 1, 7); tri(0, false); break;
@@ -1146,16 +1141,16 @@ namespace {
     }
     // The bar's letters: small, or the larger ones (a CRT's)
     struct Letters {
-        const Canvas &c;
+        const Ink &c;
         bool big;
         float Width(const std::string &s) const {
-            return big ? recomp::text::TextWidth(s.c_str(), 1) : recomp::text::SmallTextWidth(s.c_str(), 1);
+            return big ? c.TextWidth(s) : c.SmallTextWidth(s);
         }
         void Draw(float x, float y, Color ink, const std::string &s) const {
             if (big) {
-                c.Text(x, y, 1, 0, ink, s.c_str());
+                c.Text(x, y, ink, s);
             } else {
-                c.SmallText(x, y, 1, ink, s.c_str());
+                c.SmallText(x, y, ink, s);
             }
         }
     };
@@ -1170,22 +1165,23 @@ namespace {
 } // namespace
 
 // A place on the picture a click does something at, lit up while the mouse is over it
-void Port::MatchZone(uint32_t *px, int W, int H, float x, float y, float w, float h, MatchReplay::Click click) const {
+void Port::MatchZone(const Ink &ink, float x, float y, float w, float h, MatchReplay::Click click) const {
     const MatchReplay &r = matches;
     r.zones.push_back({x, y, w, h, click});
     if (tick < r.mouseUntil && click != MatchReplay::Click::Timeline && r.mouseX >= x && r.mouseX < x + w && r.mouseY >= y && r.mouseY < y + h) {
-        Canvas{px, W, H}.Fill(x, y, w, h, kUnder);
+        ink.Fill(x, y, w, h, kUnder);
     }
 }
 
-void Port::MatchBar(uint32_t *px, int W, int H) const {
+void Port::MatchBar(const Ink &c) const {
     using Click = MatchReplay::Click;
     const MatchReplay &r = matches;
     r.zones.clear();
+    r.reach = 0;
     if (!r.playing) {
         return;
     }
-    const Canvas c{px, W, H};
+    const int W = c.width, H = c.height;
     // On a CRT the menu's compact look, and here: the larger letters, fewer words, and nothing in the picture's edges,
     // which a television hides
     const bool big = menu.Compact() || CompactMenuChosen();
@@ -1196,12 +1192,25 @@ void Port::MatchBar(uint32_t *px, int W, int H) const {
     const bool high = FeatureValue("frame_meter") || FeatureValue("frame_data");
     const float noteY = high ? (big ? 96.0f : 86.0f) : 28;
     if (tick < r.noteUntil && !r.note.empty()) {
-        const float wn = recomp::text::TextWidth(r.note.c_str(), 1);
-        c.Fill((width - wn) / 2 - 3, noteY, wn + 6, 12, kPanel);
-        c.Text((width - wn) / 2, noteY + 2, 1, 0, kLit, r.note.c_str());
+        const std::string note = c.Said(r.note);
+        const float wn = c.TextWidth(note);
+        c.over ? c.Note((width - wn) / 2 - 3, noteY, wn + 6, 12, kPanel.a) : c.Fill((width - wn) / 2 - 3, noteY, wn + 6, 12, kPanel);
+        c.Text((width - wn) / 2, noteY + 2, kLit, note);
     }
+    // (ArcadeRecomp: in the launcher's look, the keys or the controller's buttons the player has in hand, by the names on them)
+    const auto named = [&](uint32_t what, const char *arcade) {
+        const std::string own = c.over && !big && called ? called(what) : "";
+        return own.empty() ? c.Said(arcade) : own;
+    };
+    const auto arrow = [&](uint32_t way, const char *dots, const char *sign) {
+        const std::string own = c.over && !byPad && called ? called(way) : "";
+        return std::string(!c.over ? dots : own.size() == 1 ? own.c_str() : sign); // (a key that is a letter; else the arrow)
+    };
     // (a row of them, centred, each to click)
-    const auto hints = [&](float y, const std::vector<Hint> &row, float gap) {
+    const auto hints = [&](float y, std::vector<Hint> row, float gap) {
+        for (Hint &hint : row) {
+            hint.what = c.Said(hint.what);
+        }
         const auto widthOf = [&](const Hint &hint) { return letters.Width(hint.key + ": " + hint.what); };
         float total = -gap;
         for (const Hint &hint : row) {
@@ -1210,9 +1219,9 @@ void Port::MatchBar(uint32_t *px, int W, int H) const {
         float x = std::max(2.0f, std::round((width - total) / 2));
         for (const Hint &hint : row) {
             const float w = widthOf(hint);
-            MatchZone(px, W, H, x - gap / 2 + 1, y - 2, w + gap - 2, big ? 12.0f : 9.0f, hint.click);
+            MatchZone(c, x - gap / 2 + 1, y - 2, w + gap - 2, big ? 12.0f : 9.0f, hint.click);
             letters.Draw(x, y, kKeyInk, hint.key);
-            letters.Draw(x + letters.Width(hint.key), y, hint.lit ? kLit : big ? kWhite : kDim, ": " + hint.what);
+            letters.Draw(x + letters.Width(hint.key) - (c.over ? 1 : 0), y, hint.lit ? kLit : big ? kWhite : kDim, ": " + hint.what);
             x += w + gap;
         }
     };
@@ -1223,15 +1232,18 @@ void Port::MatchBar(uint32_t *px, int W, int H) const {
         if (r.retries) {
             line += "   RESETS " + std::to_string(r.retries);
         }
+        line = c.Said(line);
         // (the button that stops it: Start for the pad's own side, Coin for the other)
         const int side = r.Taken(0) ? 0 : 1;
-        const float w1 = recomp::text::TextWidth(line.c_str(), 1);
+        const float w1 = c.TextWidth(line);
         const float y = high ? 45.0f : static_cast<float>(H) - 24 - lowEdge;
         c.Fill(0, y - 3, width, big ? 27.0f : 24.0f, kPanel);
+        r.reach = c.over && !high ? H - static_cast<int>(y) + 3 : 0;
         c.Fill((width - w1) / 2 - 10, y, 7, 7, kRed);
-        c.Text((width - w1) / 2, y, 1, 0, kWhite, line.c_str());
-        hints(y + 12, {{r.takenBy[side] == side ? "START" : "COIN", big ? "STOP" : "STOP PLAYING", Click::StopPlaying},
-                       {"BACKSPACE / L1", "RESET", Click::Reset}, {"ESC", "MENU", Click::Menu}}, big ? 12.0f : 18.0f);
+        c.Text((width - w1) / 2, y, kWhite, line);
+        const bool start = r.takenBy[side] == side;
+        hints(y + 12, {{named(start ? kStart : kCoin, start ? "START" : "COIN"), big ? "STOP" : "STOP PLAYING", Click::StopPlaying},
+                       {named(kGoesBack, "BACKSPACE / L1"), "RESET", Click::Reset}, {named(kOpensMenu, "ESC"), "MENU", Click::Menu}}, big ? 12.0f : 18.0f);
         return;
     }
     const auto xIn = [&r](float left, float across, int64_t at) {
@@ -1246,8 +1258,10 @@ void Port::MatchBar(uint32_t *px, int W, int H) const {
         }
         return;
     }
-    const float tall = big ? 48.0f : 38.0f, top = high ? 42.0f : static_cast<float>(H) - tall - lowEdge;
-    c.Fill(0, top, width, tall, kPanel);
+    // (above the timeline, room for the rounds' names in the launcher's font)
+    const float above = c.over && !big ? 4.0f : 0.0f, tall = (big ? 48.0f : 38.0f) + above, top = (high ? 42.0f : static_cast<float>(H) - tall - lowEdge) + above;
+    c.Fill(0, top - above, width, tall, kPanel);
+    r.reach = c.over && !high ? static_cast<int>(static_cast<float>(H) - top + above) : 0;
     const bool stopped = paused || r.over;
     std::string state = r.skip > 0 ? "SEEKING" : r.over ? "END" : paused ? "STOPPED" : r.rewindHeld ? "REWIND" : r.fastHeld ? "FAST x4" : "PLAYING";
     if (r.slow > 1 && !stopped) {
@@ -1256,12 +1270,13 @@ void Port::MatchBar(uint32_t *px, int W, int H) const {
     if (r.outOfStep) {
         state = big ? "OUT OF STEP" : state + "  OUT OF STEP";
     }
+    state = c.Said(state);
     const std::string where = MatchReplay::Length(r.at) + (big ? "/" : " / ") + MatchReplay::Length(r.play.frames);
-    const float stateW = recomp::text::TextWidth(state.c_str(), 1), whereW = recomp::text::TextWidth(where.c_str(), 1);
+    const float stateW = c.TextWidth(state), whereW = c.TextWidth(where);
     // The timeline: the rounds' beginnings marked, the loop shaded, where it is now (dragged: where it is taken to)
     const float rowY = top + (big ? 22.0f : 12.0f);
     const float left = big ? sideEdge + whereW + 8 : sideEdge;
-    const float right = big ? width - sideEdge - 11 * static_cast<float>(recomp::text::kCharWidth) - 8 : width - sideEdge;
+    const float right = big ? width - sideEdge - c.TextWidth(c.Said("OUT OF STEP")) - 8 : width - sideEdge;
     const float across = right - left, lineY = top + (big ? 9.0f : 5.0f), thick = big ? 4.0f : 3.0f;
     const int64_t now = r.dragging && r.dragAt >= 0 ? r.dragAt : r.at;
     c.Fill(left, lineY, across, thick, Color{70, 74, 88, 255});
@@ -1271,57 +1286,66 @@ void Port::MatchBar(uint32_t *px, int W, int H) const {
     }
     c.Fill(left, lineY, xIn(left, across, now) - left, thick, kRed);
     int number = 0;
-    for (const uint32_t round : r.play.rounds) {
-        const float x = xIn(left, across, round);
+    for (auto round = r.play.rounds.begin(); round != r.play.rounds.end(); ++round) {
+        const float x = xIn(left, across, *round);
         c.Fill(x, lineY - 2, 1, thick + 4, kWhite);
-        number++;
-        if (!big) {
-            c.SmallText(x + 2, lineY - 7, 1, kDim, ("R" + std::to_string(number)).c_str());
+        const std::string count = std::to_string(++number), name = "Round " + count;
+        if (c.over && !big) {
+            const auto next = std::next(round);
+            const float room = (next == r.play.rounds.end() ? right : xIn(left, across, *next)) - x;
+            c.SmallText(x + 2, lineY - 8, kDim, c.SmallTextWidth(name) + 3 < room ? name : count);
+        } else if (!big) {
+            c.SmallText(x + 2, lineY - 7, kDim, "R" + count);
         }
     }
     c.Fill(xIn(left, across, now) - 1, lineY - 3, 3, thick + 6, kWhite);
     r.timelineLeft = left;
     r.timelineAcross = across;
-    MatchZone(px, W, H, left - 4, top - 3, across + 8, big ? 21.0f : 14.0f, Click::Timeline);
+    MatchZone(c, left - 4, top - 3, across + 8, big ? 21.0f : 14.0f, Click::Timeline);
     if (tick < r.mouseUntil && (r.dragging || MatchUnder(r.mouseX, r.mouseY) == Click::Timeline)) {
         // (the time the mouse is at, over it)
         const std::string at = MatchReplay::Length(static_cast<uint32_t>(MatchTimeAt(r.mouseX)));
-        const float w = recomp::text::TextWidth(at.c_str(), 1);
-        const float x = std::clamp(r.mouseX - w / 2, left, std::max(left, right - w));
-        c.Fill(x - 2, top - 12, w + 3, 11, kPanel);
-        c.Text(x, top - 10, 1, 0, kWhite, at.c_str());
+        const float w = c.TextWidth(at);
+        const float x = std::clamp(r.mouseX - w / 2, left, std::max(left, right - w)), y = top - above;
+        if (c.over) {
+            c.Box(x - 3, y - 13, w + 6, 12, kPanel.a);
+        } else {
+            c.Fill(x - 2, y - 12, w + 3, 11, kPanel);
+        }
+        c.Text(x, y - (c.over ? 11.0f : 10.0f), kWhite, at);
     }
     // Where it is, and how it plays: beside the timeline, or under it at the ends
     const float wordsY = big ? top + 7 : rowY;
-    c.Text(sideEdge, wordsY, 1, 0, kWhite, where.c_str());
-    c.Text(width - sideEdge - stateW, wordsY, 1, 0, r.over || r.outOfStep ? kLit : kWhite, state.c_str());
+    c.Text(sideEdge, wordsY, kWhite, where);
+    c.Text(width - sideEdge - stateW, wordsY, r.over || r.outOfStep ? kLit : kWhite, state);
     if (!big) {
-        c.SmallText(sideEdge, rowY + 10, 1, kDim, ("FRAME " + std::to_string(r.at)).c_str());
-        const std::string label = Upper(r.play.label);
-        c.SmallText(width - sideEdge - recomp::text::SmallTextWidth(label.c_str(), 1), rowY + 10, 1, kDim, label.c_str());
+        c.SmallText(sideEdge, rowY + 10, kDim, c.Said("FRAME " + std::to_string(r.at)));
+        const std::string label = c.over ? r.play.label : Upper(r.play.label);
+        c.SmallText(width - sideEdge - c.SmallTextWidth(label), rowY + 10, kDim, label);
     }
     // The transport, in the middle: each picture, or a word where no picture says it, and its control under it (large:
     // beside it); lit, what is going on
     struct Button {
         Icon icon;
-        const char *word; // (nullptr: the picture)
+        std::string word; // (none: the picture)
         std::string key;
         bool lit;
         Click click;
     };
     const Button buttons[] = {
-        {Icon::Start, nullptr, fight::ButtonName(0), false, Click::RoundStart},
-        {stopped ? Icon::Back : Icon::Rewind, nullptr, "<", r.rewindHeld, Click::Back},
-        {stopped ? Icon::Play : Icon::Pause, nullptr, "v", stopped, Click::Play},
-        {stopped ? Icon::Step : Icon::Forward, nullptr, ">", r.fastHeld, Click::On},
-        {Icon::Next, nullptr, fight::ButtonName(1), r.toRound, Click::NextRound},
-        {Icon::Play, r.slow == 2 ? "1/2" : r.slow == 4 ? "1/4" : "SLOW", "^", r.slow > 1, Click::Slow},
-        {Icon::Play, "LOOP", fight::ButtonName(2), r.loopFrom >= 0, Click::Loop},
+        {Icon::Start, "", named(kPunch1, fight::ButtonName(0)), false, Click::RoundStart},
+        {stopped ? Icon::Back : Icon::Rewind, "", arrow(kLeft, "<", "\xE2\x86\x90"), r.rewindHeld, Click::Back},
+        {stopped ? Icon::Play : Icon::Pause, "", arrow(kDown, "v", "\xE2\x86\x93"), stopped, Click::Play},
+        {stopped ? Icon::Step : Icon::Forward, "", arrow(kRight, ">", "\xE2\x86\x92"), r.fastHeld, Click::On},
+        {Icon::Next, "", named(kPunch2, fight::ButtonName(1)), r.toRound, Click::NextRound},
+        {Icon::Play, r.slow == 2 ? "1/2" : r.slow == 4 ? "1/4" : c.Said("SLOW"), arrow(kUp, "^", "\xE2\x86\x91"), r.slow > 1, Click::Slow},
+        {Icon::Play, c.Said("LOOP"), named(kPunch3, fight::ButtonName(2)), r.loopFrom >= 0, Click::Loop},
     };
     const float scale = big ? 2.0f : 1.0f;
-    const auto faceOf = [&](const Button &b) { return b.word ? letters.Width(b.word) : IconWidth(b.icon) * scale; };
+    const auto faceOf = [&](const Button &b) { return !b.word.empty() ? letters.Width(b.word) : IconWidth(b.icon) * scale; };
     const auto cellOf = [&](const Button &b) {
-        return big ? std::max(40.0f, letters.Width(b.key) + 4 + faceOf(b) + 8) : b.word ? std::max(24.0f, faceOf(b) + 10) : 24.0f;
+        return big ? std::max(40.0f, letters.Width(b.key) + 4 + faceOf(b) + 8)
+                   : std::max({24.0f, b.word.empty() ? 0.0f : faceOf(b) + 10, c.over ? letters.Width(b.key) + 6 : 0.0f});
     };
     float cells = 0;
     for (const Button &b : buttons) {
@@ -1330,10 +1354,10 @@ void Port::MatchBar(uint32_t *px, int W, int H) const {
     float x = std::round((width - cells) / 2);
     for (const Button &b : buttons) {
         const float cell = cellOf(b), face = faceOf(b), key = letters.Width(b.key);
-        MatchZone(px, W, H, x, rowY - 2, cell, 18, b.click);
+        MatchZone(c, x, rowY - 2, cell, 18, b.click);
         const Color ink = b.lit ? kLit : kWhite, keyInk = b.lit ? kLit : kKeyInk;
         const float faceX = std::round(big ? x + (cell - key - 4 - face) / 2 + key + 4 : x + (cell - face) / 2);
-        if (b.word) {
+        if (!b.word.empty()) {
             letters.Draw(faceX, rowY + (big ? 3.0f : 1.0f), ink, b.word);
         } else {
             DrawIcon(c, faceX, rowY, scale, b.icon, ink);
@@ -1344,11 +1368,11 @@ void Port::MatchBar(uint32_t *px, int W, int H) const {
     // The readouts' switches and taking over, along the bottom
     const auto on = [](const char *name) { return FeatureSetting((std::string("replay_") + name).c_str()) != 0; };
     hints(top + (big ? 39.0f : 31.0f),
-          {{fight::ButtonName(3), big ? "BOXES" : "HIT BOXES", Click::Boxes, on("hit_boxes")},
-           {fight::ButtonName(4), "INPUTS", Click::Inputs, on("input_display")},
-           {fight::ButtonName(5), big ? "DATA" : "FRAME DATA", Click::Data, on("frame_meter") || on("frame_data")},
-           {"START", big ? "PLAY P1" : "PLAY AS P1", Click::TakeP1},
-           {"COIN", big ? "PLAY P2" : "PLAY AS P2", Click::TakeP2}}, big ? 6.0f : 12.0f);
+          {{named(kKick1, fight::ButtonName(3)), big ? "BOXES" : "HIT BOXES", Click::Boxes, on("hit_boxes")},
+           {named(kKick2, fight::ButtonName(4)), "INPUTS", Click::Inputs, on("input_display")},
+           {named(kKick3, fight::ButtonName(5)), big ? "DATA" : "FRAME DATA", Click::Data, on("frame_meter") || on("frame_data")},
+           {named(kStart, "START"), big ? "PLAY P1" : "PLAY AS P1", Click::TakeP1},
+           {named(kCoin, "COIN"), big ? "PLAY P2" : "PLAY AS P2", Click::TakeP2}}, big ? 6.0f : 12.0f);
 }
 
 MatchReplay::Click Port::MatchUnder(float x, float y) const {

@@ -41,6 +41,7 @@ static PFNGLBLITFRAMEBUFFERPROC p_glBlitFramebuffer;
 #include "ngcd.h"
 #include "neoui.h"
 #include "arcade_look.h"
+#include "lobby_ui.h"
 #include "controls_ui.h"
 
 #define LIBRA_RUNTIME_OPENGL
@@ -70,9 +71,9 @@ void present_state_done(int action, bool ok, const char *msg);
 void present_auto_load_state(void);
 void present_continue(void);
 void present_notify(const char *msg);
-void present_wait(const char *line, const char *code);
-void present_ask(const char *name);
-int present_ask_click(int x, int y);
+void present_wait(const char *line);
+bool present_wait_event(const SDL_Event *e);
+bool present_wait_left(void);
 bool ngl_net_hosting(void);      /* ngl_net.h */
 bool ngl_net_active(void);
 void ngl_net_kick(void);
@@ -136,7 +137,7 @@ bool libra_open()
     cands.push_back("librashader.so");
     void *h = nullptr;
     for (auto &c : cands) if ((h = plat_dlopen(c.c_str()))) break;
-    if (!h) { libra.error = "librashader not found (build it with tools/build_librashader.sh)"; return false; }
+    if (!h) { libra.error = "librashader.dll, which draws them, is not in this package"; return false; }
 #define SYM(field, name) libra.field = reinterpret_cast<decltype(libra.field)>(plat_dlsym(h, name))
     SYM(abi_version, "libra_instance_abi_version");
     SYM(preset_create, "libra_preset_create");
@@ -338,6 +339,7 @@ void save_all()
     disk.shader_on = cfg.shader_on; disk.shader = cfg.shader; disk.shader_params = cfg.shader_params;
     disk.shader_dir = cfg.shader_dir;
     disk.input = cfg.input;
+    disk.devices = cfg.devices;
     disk.text_size = cfg.text_size;
     disk.frame_rate = cfg.frame_rate;
     ngl::save_settings(disk);
@@ -640,7 +642,9 @@ using neoui::Row;
 using neoui::upper;
 using neoui::trim;
 neoui::Menu menu;
-std::vector<SDL_GameController *> pads;
+/* a controller is used, and not the keyboard or the mouse: its buttons are named, as they are called on it */
+bool pad_shown() { return menu.pad_used && !ngl::open_pads().empty(); }
+std::string pad_key(int button) { return controls::pad_key(ngl::open_pads(), menu.used_pad, button); }
 
 void close_menu();
 
@@ -1037,6 +1041,7 @@ void shader_settings_page()
 std::vector<Row> display_rows()
 {
         std::vector<Row> rows;
+        if (libra_open()) {   /* (a package without librashader draws no shader: no choices that do nothing) */
         rows.push_back(neoui::header("SHADER"));
         rows.push_back(neoui::choice("SHADER", { "OFF", "ON" }, []() { return chain ? 1 : 0; }, [](int v) {
             if (v) {
@@ -1062,6 +1067,7 @@ std::vector<Row> display_rows()
         rows.push_back(neoui::choice("SAVE FOR", { "ALL GAMES", "THIS GAME" }, []() { return shader_scope; },
                                      [](int v) { shader_scope = v; menu_dirty = true; }, "where the shader choice is stored"));
         if (!shader_error.empty()) rows.push_back(neoui::header("ERROR: " + upper(shader_error)));
+        }
         rows.push_back(neoui::header("PICTURE"));
         rows.push_back(neoui::choice("DEFAULT PICTURE WIDTH", { "AUTO", "304 PIXELS", "320 PIXELS" },
                                      []() { return cfg.picture_width; },
@@ -1198,7 +1204,12 @@ std::string game_pad_name(int player)
     return name ? name : "";
 }
 
-std::string wait_line, wait_code;   /* the wait for the other player (draw_wait) */
+void devices_changed() { ngl::set_player_devices(cfg.devices); menu_dirty = true; }
+
+/* the wait for an online match: the lobby (draw_wait) */
+ag::lobby::Wait lobby;
+std::string lobby_line;
+bool lobby_on = false, lobby_left = false;
 /* the menu over a game, laid out as the CPS games' is (neoui.h, draw_game): the commands at the top, a category for each
    kind of setting, each system's own in them */
 void main_page()
@@ -1222,7 +1233,7 @@ void main_page()
         { "Game", []() {
             std::vector<Row> rows;
             /* ArcadeRecomp: the host of a match can put the other player out */
-            if (ngl_net_hosting() && wait_line.empty())
+            if (ngl_net_hosting() && !lobby_on)
                 rows.push_back(neoui::page_row("REMOVE THE OTHER PLAYER", []() {
                     menu.push("REMOVE THE OTHER PLAYER?", []() {
                         return std::vector<Row>{
@@ -1251,15 +1262,15 @@ void main_page()
                 neoui::page_row("THIS GAME", []() {
                     controls::open_game(menu, cfg.input, gcfg.input, []() {
                         ngl::save_game_controls(game_name, game_title, gcfg.input);
-                    }, game_pad_name);
+                    }, game_pad_name, &cfg.devices, devices_changed);
                 }, "keyboard and gamepad buttons for this game only"),
                 neoui::page_row("ALL GAMES", []() {
-                    controls::open(menu, cfg.input, []() { menu_dirty = true; }, game_pad_name);
+                    controls::open(menu, cfg.input, []() { menu_dirty = true; }, game_pad_name, &cfg.devices, devices_changed);
                 }, "the buttons of every game that has none of its own")
             };
         } },
     };
-    menu.show_tab(0);
+    menu.open_tabs();
 }
 
 void close_menu()
@@ -1289,116 +1300,21 @@ void draw_menu()
     neoui::Style ms;
     ms.heading = game_title;
     ms.text_size = cfg.text_size;
-    ms.help = "Enter or A: select     Backspace or B: back";
+    ms.help = "Enter: select     Backspace: back";
+    if (pad_shown()) ms.pad = pad_key;
     menu.draw_game(ImGui::GetForegroundDrawList(), vp->Pos, vp->Size, ms);
 }
 
-/* ArcadeRecomp, online play: the wait for the other player, in Arcade Launcher's own look (arcade_look.h): the
-   game dimmed, a card in the middle with what is waited for, the match's code one letter to a tile, and how to
-   give up. */
-/* ArcadeRecomp, the host's say: a player at the door. The card asks; Y / Enter or N / Delete answer (main.c), or a click */
-bool ask_on = false;
-std::string ask_name;
-ImVec2 ask_yes[2], ask_no[2];
-bool draw_ask()
-{
-    using namespace arcade;
-    ImGuiViewport *vp = ImGui::GetMainViewport();
-    ImDrawList *dl = ImGui::GetForegroundDrawList();
-    ImFont *fr = regular(), *fb = semibold();
-    const float s = scale(vp->Size, cfg.text_size);
-    dl->AddRectFilled(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), IM_COL32(4, 8, 6, 175));
-    const float cw = std::min(vp->Size.x - 32 * s, 540 * s), ch = 268 * s;
-    const float cx = vp->Pos.x + vp->Size.x / 2;
-    ImVec2 a(cx - cw / 2, vp->Pos.y + (vp->Size.y - ch) / 2), b(a.x + cw, a.y + ch);
-    dl->AddRectFilled(a, b, BG, 8 * s);
-    dl->AddRect(a, b, LINE, 8 * s, 0, 1.0f);
-    dl->AddRectFilled(ImVec2(a.x, a.y + 14 * s), ImVec2(a.x + 3 * s, b.y - 14 * s), ACCENT);
-    auto centred = [&](ImFont *f, float size, float y, ImU32 col, const std::string &t) {
-        std::string u = fit_end(f, size, t, cw - 40 * s);
-        text(dl, f, size, cx - text_w(f, size, u) / 2, y, col, u);
-    };
-    float y = a.y + 30 * s;
-    centred(fr, 13 * s, y, THIRD, "SOMEONE IS AT THE DOOR");
-    y += 30 * s;
-    centred(fb, 23 * s, y, TEXT, (ask_name.empty() ? std::string("A player") : ask_name) + " wants to join");
-    y += 42 * s;
-    centred(fr, 14.5f * s, y, SECOND, "Let them into your match?");
-    y += 40 * s;
-    const float bw = (cw - 40 * s * 2 - 14 * s) / 2, bh = 50 * s;
-    ask_yes[0] = ImVec2(a.x + 40 * s, y); ask_yes[1] = ImVec2(ask_yes[0].x + bw, y + bh);
-    ask_no[0] = ImVec2(ask_yes[1].x + 14 * s, y); ask_no[1] = ImVec2(ask_no[0].x + bw, y + bh);
-    button(dl, ask_yes[0], ask_yes[1], "Let in   (Y)", PRIMARY, s);
-    button(dl, ask_no[0], ask_no[1], "Turn away   (N)", SECONDARY, s);
-    centred(fr, 13 * s, b.y - 36 * s, THIRD, "Y or Enter: let in     N or Delete: turn away     Esc: stop hosting");
-    return true;
-}
-
+/* ArcadeRecomp, online play: the lobby that every game has (lobby_ui.h), over the game dimmed */
 bool draw_wait()
 {
-    if (wait_line.empty()) return false;
-    if (ask_on) return draw_ask();
-    using namespace arcade;
+    if (!lobby_on) return false;
     ImGuiViewport *vp = ImGui::GetMainViewport();
     ImDrawList *dl = ImGui::GetForegroundDrawList();
-    ImFont *fr = regular(), *fb = semibold();
-    const float s = scale(vp->Size, cfg.text_size);
-    std::string first = nice(upper(wait_line));
-    while (!first.empty() && first.back() == '.') first.pop_back();
-    const bool code = !wait_code.empty();
     dl->AddRectFilled(vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y), IM_COL32(4, 8, 6, 175));
-    const float cw = std::min(vp->Size.x - 32 * s, 540 * s), ch = (code ? 300 : 176) * s;
-    const float cx = vp->Pos.x + vp->Size.x / 2;
-    ImVec2 a(cx - cw / 2, vp->Pos.y + (vp->Size.y - ch) / 2), b(a.x + cw, a.y + ch);
-    dl->AddRectFilled(a, b, BG, 8 * s);
-    dl->AddRect(a, b, LINE, 8 * s, 0, 1.0f);
-    dl->AddRectFilled(ImVec2(a.x, a.y + 14 * s), ImVec2(a.x + 3 * s, b.y - 14 * s), ACCENT);
-    auto centred = [&](ImFont *f, float size, float y, ImU32 col, const std::string &t) {
-        std::string u = fit_end(f, size, t, cw - 40 * s);
-        text(dl, f, size, cx - text_w(f, size, u) / 2, y, col, u);
-    };
-    float y = a.y + 30 * s;
-    centred(fb, 21 * s, y, TEXT, first);
-    y += 44 * s;
-    {   /* three lights, one lit in turn */
-        const int lit = (int)((SDL_GetTicks() / 350) % 3);
-        for (int i = 0; i < 3; i++) {
-            ImVec2 c(cx + (i - 1) * 20 * s, y);
-            if (i == lit) { dl->AddCircleFilled(c, 9 * s, ACCENT_SOFT, 20); dl->AddCircleFilled(c, 5.5f * s, HOT2, 20); }
-            else dl->AddCircleFilled(c, 4.5f * s, CONTROL_ACTIVE, 20);
-        }
-    }
-    y += 26 * s;
-    if (code) {
-        centred(fb, 12.5f * s, y, THIRD, "MATCH CODE");
-        y += 26 * s;
-        if (wait_code.size() <= 9) {   /* one letter to a tile */
-            float tw = 52 * s, th = 66 * s, gap = 8 * s, dash = 22 * s, total = 0;
-            auto width = [&]() { total = 0; for (char c : wait_code) total += (c == '-' ? dash : tw) + gap; total -= gap; };
-            width();
-            if (total > cw - 40 * s) { float k = (cw - 40 * s) / total; tw *= k; th *= k; gap *= k; dash *= k; width(); }
-            float x = cx - total / 2;
-            const float size = th * 0.56f;
-            for (char c : wait_code) {
-                if (c == '-') {
-                    dl->AddRectFilled(ImVec2(x + 4 * s, y + th / 2 - 2 * s), ImVec2(x + dash - 4 * s, y + th / 2 + 2 * s), THIRD, 2 * s);
-                    x += dash + gap;
-                    continue;
-                }
-                dl->AddRectFilled(ImVec2(x, y), ImVec2(x + tw, y + th), FIELD, 4 * s);
-                dl->AddRect(ImVec2(x, y), ImVec2(x + tw, y + th), LINE, 4 * s, 0, 1.2f * s);
-                const std::string one(1, c);
-                text(dl, fb, size, x + (tw - text_w(fb, size, one)) / 2, y + (th - text_h(fb, size)) / 2, ACCENT, one);
-                x += tw + gap;
-            }
-            y += th + 20 * s;
-        } else {
-            centred(fb, 26 * s, y, ACCENT, wait_code);
-            y += 52 * s;
-        }
-        centred(fr, 14.5f * s, y, SUCCESS, "Copied. Paste it to your friend in a chat, or read it out.");
-    }
-    centred(fr, 13 * s, b.y - 36 * s, THIRD, "Esc: give up");
+    lobby.title = game_title;
+    if (!lobby.draw(dl, vp->Pos, vp->Size, arcade::scale(vp->Size, cfg.text_size), lobby_line, pad_shown() ? pad_key : std::function<std::string(int)>())) lobby_left = true;
+    if (lobby.news()) SDL_FlashWindow(win, SDL_FLASH_UNTIL_FOCUSED);   /* the host may be in another window */
     return true;
 }
 
@@ -1407,13 +1323,7 @@ void draw_toast()
 {
     if (toast.empty() || SDL_GetTicks() >= toast_until) return;
     ImGuiViewport *vp = ImGui::GetMainViewport();
-    ImDrawList *dl = ImGui::GetForegroundDrawList();
-    float k = std::max(1.0f, std::floor(vp->Size.y / 360.0f)), sz = 8 * k;
-    std::string t = upper(toast);
-    float w = t.size() * sz + 8 * k;
-    dl->AddRectFilled(ImVec2(vp->Pos.x + 6 * k, vp->Pos.y + 6 * k), ImVec2(vp->Pos.x + 6 * k + w, vp->Pos.y + 6 * k + sz + 8 * k),
-                      IM_COL32(0, 0, 0, 191));
-    neoui::text(dl, vp->Pos.x + 10 * k, vp->Pos.y + 10 * k, sz, neoui::COL_WHITE, t, k);
+    arcade::note(ImGui::GetForegroundDrawList(), vp->Pos, vp->Size, std::max(0.75f, arcade::scale(vp->Size, 1)), arcade::message(toast));
 }
 
 /* test: NGL_PRESENT_SHOT=file.bmp@frame saves the window content */
@@ -1472,6 +1382,8 @@ int present_open(const char *game_path, int scale, bool fullscreen)
         if (const char *t = cart_title(game_name.c_str(), nullptr, nullptr); t && !(!set && cart_borrowed_name(game_path, game_name.c_str()))) game_title = t;
     }
     cfg = ngl::load_settings();
+    ngl::set_player_devices(cfg.devices);
+    menu.pad_used = neoui::began_by_pad();
     gcfg = ngl::load_game_settings(game_name);
     auto_crop = ng->sys == SYS_AES && cartridge_uses_304_pixels(cart_set_name());
     play_stats = ngl::load_play_stats(game_name);
@@ -1531,10 +1443,7 @@ int present_open(const char *game_path, int scale, bool fullscreen)
 
 void present_event(const SDL_Event *e)
 {
-    if (e->type == SDL_CONTROLLERDEVICEADDED) {
-        if (SDL_GameController *c = SDL_GameControllerOpen(e->cdevice.which)) pads.push_back(c);
-        return;
-    }
+    neoui::in_use(*e, menu.pad_used, menu.used_pad);
     /* ArcadeRecomp: the menu in the launcher's look takes the mouse too (click a row, the wheel scrolls, the right
        button goes back) */
     if (menu_open && (e->type == SDL_MOUSEMOTION || e->type == SDL_MOUSEBUTTONDOWN || e->type == SDL_MOUSEBUTTONUP || e->type == SDL_MOUSEWHEEL)) {
@@ -1553,7 +1462,7 @@ bool present_menu_active(void) { return menu_open; }
 void present_cursor_sync(void)
 {
     static int shown = -1;
-    int want = win && game_is_fullscreen() && !menu_open ? SDL_DISABLE : SDL_ENABLE;   /* (shown for the menu: it can be clicked) */
+    int want = win && game_is_fullscreen() && !menu_open && !lobby_on ? SDL_DISABLE : SDL_ENABLE;   /* (shown for the menu and the lobby: they can be clicked) */
     if (want != shown) { SDL_ShowCursor(want); shown = want; }
 }
 
@@ -1594,25 +1503,14 @@ void present_state_done(int action, bool ok, const char *msg)
 }
 
 void present_notify(const char *msg) { say(msg); }
-void present_ask(const char *name)
+void present_wait(const char *line)
 {
-    if (name && !ask_on && win) SDL_FlashWindow(win, SDL_FLASH_UNTIL_FOCUSED);   /* the host may be in another window */
-    ask_on = name != nullptr;
-    ask_name = name ? name : "";
+    lobby_on = line != nullptr;
+    lobby_line = line ? line : "";
+    if (!line) lobby_left = false;
 }
-
-int present_ask_click(int x, int y)
-{
-    if (!ask_on) return 0;
-    auto in = [&](const ImVec2 *r) { return x >= r[0].x && x < r[1].x && y >= r[0].y && y < r[1].y; };
-    return in(ask_yes) ? 1 : in(ask_no) ? -1 : 0;
-}
-
-void present_wait(const char *line, const char *code)
-{
-    wait_line = line ? line : "";
-    wait_code = code ? code : "";
-}
+bool present_wait_event(const SDL_Event *e) { return lobby_on && lobby.event(*e); }
+bool present_wait_left(void) { return lobby_left; }
 
 void present_auto_load_state(void)
 {
@@ -1705,7 +1603,7 @@ int present_frame(const uint32_t *fb, int w, int h)
                 for (const char *c = keys; *c; c++) if (*c >= '1' && *c <= '9') menu.input(*c - '0');
         }
     }
-    if (menu_open) menu.poll(pads);
+    if (menu_open) menu.poll(ngl::open_pads());
     load_pending_preset();
     static const char *put_away = getenv("NGL_TEST_MINIMIZE");      /* test: the window put away at frame N */
     if (put_away && frame_count == (size_t)atol(put_away)) SDL_MinimizeWindow(win);

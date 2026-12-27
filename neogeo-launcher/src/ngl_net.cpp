@@ -27,6 +27,7 @@ extern int ngl_cyc_line;
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -42,52 +43,17 @@ std::unique_ptr<port::Netplay> g_net;
 std::string g_ended, g_broken;
 uint64_t g_confirmed = 0;   // (frames whose controls --net-pads has)
 bool g_hosting = false;
+// (ngl_net_tape: the frames' controls instead of a machine)
+bool g_tape = false;
+std::string g_tapeId, g_tapeSame, g_tapeTitle;
+uint64_t g_tapeState[2] = {};                                // (the frame, and a sum of every control so far)
+uint64_t g_tapeAt = 0;                                       // (the next frame to hand out)
+std::map<unsigned, uint32_t> g_sumsOwn, g_sumsTheirs[Machine::kMaxPlayers];   // (theirs: by the machine)
+unsigned g_sumsSame = 0;
 
-// ---- the host's say (netplay.cpp's arcaderecomp::Admit / KickAsked) ------------------------------------------
-struct Asker {
-    std::string key, name;    // (where their hello came from; the name it gave)
-    int answer = 0;           // 0 not answered yet, 1 let in, -1 turned away
-    uint64_t heard = 0, answered = 0, since = 0;
-};
-std::vector<Asker> g_askers;
-bool g_ask = false, g_kick = false, g_kicked = false;
-int g_door = 0;                   // (NglNetSettings::door)
-std::string g_knownFile;          // the people played with, a name a line
-std::string Lower(std::string s) {
-    for (char &c : s) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-    return s;
-}
-bool Known(const std::string &name) {
-    if (name.empty() || g_knownFile.empty()) return false;
-    FILE *f = fopen(g_knownFile.c_str(), "r");
-    if (!f) return false;
-    char line[128];
-    bool found = false;
-    while (!found && fgets(line, sizeof line, f)) {
-        std::string one(line);
-        while (!one.empty() && (one.back() == '\n' || one.back() == '\r' || one.back() == ' ')) one.pop_back();
-        found = !one.empty() && Lower(one) == Lower(name);
-    }
-    fclose(f);
-    return found;
-}
-void Remember(const std::string &name) {   // (only a name with its tag, "Ali#7K2Q": a bare name anyone could type)
-    if (g_knownFile.empty() || name.find('#') == std::string::npos || Known(name)) return;
-    if (FILE *f = fopen(g_knownFile.c_str(), "a")) {
-        fprintf(f, "%s\n", name.c_str());
-        fclose(f);
-        fprintf(stderr, "online: %s is now among the people you have played with\n", name.c_str());
-    }
-}
-std::string ShownName(const std::string &name) {   // (the other player's own text: letters, digits and a few signs only, and not long)
-    std::string shown;
-    for (char c : name) {
-        if (shown.size() < 16 && (isalnum(static_cast<unsigned char>(c)) || c == ' ' || c == '-' || c == '_' || c == '.' || c == '#')) shown += c;
-    }
-    return shown;
-}
-constexpr uint64_t kAskerGone = 4000;      // (no hello for this long: they gave up)
-constexpr uint64_t kTurnedAwayFor = 60000; // (turned away: not asked about again for a minute)
+// ---- the lobby and the host's say (ag_lobby.h; netplay.cpp's arcaderecomp::Admit, AskerLeft and KickAsked) --------
+ag::lobby::Lobby<port::Netplay> g_lobby;
+bool g_kick = false, g_kicked = false;
 
 // ---- the launcher's connection codes (online_code.h) -------------------------------------------------------------
 // The two players passed each other their addresses before the game was started. netplay.cpp knows one way to send
@@ -250,6 +216,13 @@ uint64_t g_replayFrame = 0;
 namespace port {
 
 void Port::Step(const uint16_t *players) {
+    if (g_tape) {
+        g_tapeState[0]++;
+        g_tapeState[1] = (g_tapeState[1] ^ players[0] ^ static_cast<uint64_t>(players[1]) << 16 ^ static_cast<uint64_t>(players[2]) << 32 ^
+                          static_cast<uint64_t>(players[3]) << 48) * 0x9E3779B97F4A7C15ull;
+        g_tapeState[1] ^= g_tapeState[1] >> 29;
+        return;
+    }
     memcpy(machine->players, players, sizeof machine->players);
     ngl_net_step(players, machine->drawing);
     // (the frame's sound: a rollback's frames' is taken off again by netplay.cpp, Netplay::Frame)
@@ -261,6 +234,10 @@ void Port::Step(const uint16_t *players) {
 }
 
 void Port::KeepState(std::vector<uint8_t> &data) {
+    if (g_tape) {
+        data.assign(reinterpret_cast<const uint8_t *>(g_tapeState), reinterpret_cast<const uint8_t *>(g_tapeState) + sizeof g_tapeState);
+        return;
+    }
     static uint8_t *buffer = nullptr;
     static size_t size = 0, room = 0;
     if (!state_mem_save(&buffer, &size, &room)) {
@@ -272,6 +249,11 @@ void Port::KeepState(std::vector<uint8_t> &data) {
 }
 
 void Port::PutBackState(const std::vector<uint8_t> &data) {
+    if (g_tape) {
+        if (data.size() == sizeof g_tapeState) memcpy(g_tapeState, data.data(), sizeof g_tapeState);
+        else g_broken = "The other player's game is of another version.";
+        return;
+    }
     // (the host's state, as the match begins: nothing this machine worked out for its own states holds for it)
     const bool ok = foreign ? state_mem_load_other(data.data(), data.size()) : state_mem_load(data.data(), data.size());
     if (!ok && g_broken.empty()) {
@@ -281,6 +263,7 @@ void Port::PutBackState(const std::vector<uint8_t> &data) {
 }
 
 uint32_t Port::StateHash() const {
+    if (g_tape) return static_cast<uint32_t>(g_tapeState[1] ^ g_tapeState[1] >> 32);
     return MachineHash();
 }
 
@@ -298,14 +281,19 @@ extern "C" {
 
 const char *ngl_net_game_id(void) {
     static std::string id;
+    if (g_tape) return g_tapeId.c_str();
     id = std::string("neogeo-") + (ngl_game_name[0] ? ngl_game_name : "game");
     return id.c_str();
 }
+
+// What the friend's launcher and the list of public matches show
+const char *ngl_net_title(void) { return g_tape && !g_tapeTitle.empty() ? g_tapeTitle.c_str() : ngl_net_game_id(); }
 
 // What both sides must have the same of, as text (netplay.cpp makes the "game signature" from it): the program, the
 // sound program, the BIOS, and how the board is set up
 const char *ngl_net_signature(void) {
     static std::string text;
+    if (g_tape) return g_tapeSame.c_str();
     if (text.empty()) {
         char line[256];
         snprintf(line, sizeof line, "neogeo launcher %s state2 sys%d prom%08x m1-%08x bios%08x mvs%d free%d four%d cycles%d", NGL_VERSION, ng->sys,
@@ -318,7 +306,7 @@ const char *ngl_net_signature(void) {
 }
 
 bool ngl_net_begin(const NglNetSettings *s, char *error, size_t error_size) {
-    if (ng->sys != SYS_AES) {
+    if (!g_tape && ng->sys != SYS_AES) {
         Copy(error, error_size, "Online play is for cartridge games only, for now.");
         return false;
     }
@@ -372,12 +360,18 @@ bool ngl_net_begin(const NglNetSettings *s, char *error, size_t error_size) {
             }
         }
     }
+    // (more than two: only a tape, the Neo Geo games are for two. The guests take the number from the host's welcome)
+    const int most = g_tape && g_peers.empty() ? std::clamp(s->most, 2, static_cast<int>(Machine::kMaxPlayers)) : 2;
+    cps2recomp::PlayersValue() = s->hosting ? std::clamp(s->players, 2, most) - 2 : 0;
+    settings.lobby = s->hosting && s->lobby;
+    settings.most = most;
+    settings.newer = true;
     g_settings = settings;
     g_tryUntil = ClockMs() + kTryFor;
 
     g_port = std::make_unique<port::Port>();
-    g_port->roms.set = ngl_game_name[0] ? ngl_game_name : "game";
-    SettingsOut(*g_port->machine);
+    g_port->roms.set = g_tape ? g_tapeId.c_str() : ngl_game_name[0] ? ngl_game_name : "game";
+    if (!g_tape) SettingsOut(*g_port->machine);
     if (s->hash_log && !(g_port->hashFile = fopen(s->hash_log, "w"))) {
         Copy(error, error_size, std::string("Could not write ") + s->hash_log);
         g_port.reset();
@@ -388,11 +382,20 @@ bool ngl_net_begin(const NglNetSettings *s, char *error, size_t error_size) {
     g_broken.clear();
     g_confirmed = 0;
     g_hosting = s->hosting;
-    g_askers.clear();
     g_kick = g_kicked = false;
-    g_ask = s->hosting && s->ask && g_peers.empty();
-    g_door = s->door;
-    g_knownFile = s->known ? s->known : "";
+    // (not with the launcher's direct codes: the two players passed each other those themselves)
+    using ag::lobby::Door;
+    g_lobby.door = Door();
+    g_lobby.door.rule = !s->ask || !g_peers.empty() ? Door::OPEN : s->door == 2 ? Door::KNOWN : s->door == 3 ? Door::ONLY : Door::ASK;
+    g_lobby.door.friends = s->known ? s->known : "";
+    // (tests, nobody at the keyboard: NGL_NET_TEST_ANSWERS=n,y answers the players who ask, in turn, each after they have
+    // waited NGL_NET_TEST_ANSWER_MS, and the match is started once it can be; AG_LOBBY_TEST: ag_lobby.h, Script)
+    if (const char *t = getenv("NGL_NET_TEST_ANSWERS")) g_lobby.door.answers = t;
+    if (const char *t = getenv("NGL_NET_TEST_ANSWER_MS")) g_lobby.door.answer_ms = static_cast<uint64_t>(atol(t));
+    g_lobby.set_places = [](int n) { cps2recomp::PlayersValue() = n - 2; };
+    g_lobby.begin(s->hosting, settings.lobby, most);
+    for (auto &sums : g_sumsTheirs) sums.clear();
+    g_sumsOwn.clear();
     g_net = std::make_unique<port::Netplay>(settings);
     std::string why;
     if (!g_net->Begin(*g_port, why)) {
@@ -412,6 +415,11 @@ const char *ngl_net_code(void) {
 int ngl_net_waiting(char *text, size_t text_size) {
     if (!g_net) return -1;
     std::string why;
+    g_lobby.step(*g_net);
+    if (g_lobby.closed) {
+        Copy(text, text_size, "The lobby was closed.");
+        return -1;
+    }
     g_port->foreign = true; // (a state put back while waiting is the host's)
     int state = g_net->Waiting(*g_port, why);
     g_port->foreign = false;
@@ -443,8 +451,10 @@ int ngl_net_waiting(char *text, size_t text_size) {
         }
         return 0;
     }
-    if (!g_hosting) SettingsIn(*g_port->machine);
-    Remember(ShownName(g_net->MachineName(g_net->Local() == 0 ? 1 : 0)));   // (the other player: played with from now on)
+    if (!g_hosting && !g_tape) SettingsIn(*g_port->machine);
+    for (int machine = 0; machine < g_net->Machines(); machine++) {   // (played with from now on)
+        if (machine != g_net->Local()) g_lobby.door.remember(g_net->MachineName(machine));
+    }
     g_port->frame = 0;
     g_port->machine->audio.clear();
     g_net->BeginSet();
@@ -453,6 +463,9 @@ int ngl_net_waiting(char *text, size_t text_size) {
     return 1;
 }
 
+static const char *machines_apart() {
+    return g_net->Machines() > 2 ? "The games came apart. Start the match again." : "The two games came apart. Start the match again.";
+}
 bool ngl_net_ready(void) {
     if (!g_net) return false;
     if (static const char *at = getenv("NGL_NET_TEST_KICK_AT"); at && g_hosting && g_port->frame == static_cast<uint64_t>(atol(at))) {
@@ -462,7 +475,27 @@ bool ngl_net_ready(void) {
     for (const auto &[machine, line] : g_net->TakeHeard()) {
         fprintf(stderr, "online: %s says: %s\n", g_net->MachineName(machine).c_str(), line.c_str());
     }
-    g_net->TakeEvents();
+    for (const auto &[machine, line] : g_net->TakeEvents()) {
+        unsigned at = 0, sum = 0;
+        if (g_tape && machine >= 0 && machine < Machine::kMaxPlayers && machine != g_net->Local() && sscanf(line.c_str(), "sum=%u:%x", &at, &sum) == 2)
+            g_sumsTheirs[machine][at] = sum;
+    }
+    for (auto &theirs : g_sumsTheirs) {   // (one that only one side has is left out)
+        while (!theirs.empty() && !g_sumsOwn.empty()) {
+            const auto b = theirs.begin(), a = g_sumsOwn.find(b->first);
+            if (a == g_sumsOwn.end()) {
+                if (b->first > g_sumsOwn.rbegin()->first) break;   // (not there yet)
+            } else if (a->second == b->second) {
+                g_sumsSame++;
+            } else if (g_net->ended.empty()) {
+                fprintf(stderr, "online: the games are not the same at frame %u (%08x, theirs %08x)\n", a->first, a->second, b->second);
+                g_net->ended = machines_apart();
+                g_net->failed = true;
+            }
+            theirs.erase(b);
+        }
+    }
+    while (g_sumsOwn.size() > 64) g_sumsOwn.erase(g_sumsOwn.begin());
     if (!g_broken.empty() && g_net->ended.empty()) {
         g_net->ended = g_broken;
         g_net->failed = true;
@@ -490,7 +523,7 @@ int ngl_net_take_sound(int16_t *out, int max_frames) {
 
 const char *ngl_net_ended(void) {
     if (!g_net || g_net->ended.empty()) return nullptr;
-    g_ended = g_kicked ? "You removed the other player. The match is over." : g_net->ended;
+    g_ended = !g_kicked ? g_net->ended : g_net->Machines() > 2 ? "You ended the match for everyone." : "You removed the other player. The match is over.";
     return g_ended.c_str();
 }
 
@@ -518,36 +551,56 @@ void ngl_net_status(char *text, size_t text_size) {
              g_net->Delay(), count, most);
 }
 
-const char *ngl_net_asking(void) {
-    static std::string name;
-    if (!g_net || !g_ask) return nullptr;
-    const uint64_t now = ClockMs();
-    g_askers.erase(std::remove_if(g_askers.begin(), g_askers.end(), [&](const Asker &a) { return a.answer == 0 && now - a.heard > kAskerGone; }),
-                   g_askers.end());
-    for (const Asker &a : g_askers) {
-        if (a.answer == 0) {
-            name = a.name;
-            return name.c_str();
-        }
+void ngl_net_tape(const char *id, const char *same, const char *title) {
+    g_tape = true;
+    g_tapeId = id;
+    g_tapeSame = same;
+    g_tapeTitle.clear();
+    for (const char *c = title; *c; c++) if (static_cast<unsigned char>(*c) >= ' ' && *c != '"' && *c != '\\') g_tapeTitle += *c;   // (it goes into a JSON text as it is)
+    while (g_tapeTitle.size() > 60) {   // (the service keeps 64)
+        while ((static_cast<unsigned char>(g_tapeTitle.back()) & 0xc0) == 0x80) g_tapeTitle.pop_back();
+        g_tapeTitle.pop_back();
     }
-    return nullptr;
 }
-
-void ngl_net_answer(bool let_in) {
-    for (Asker &a : g_askers) {
-        if (a.answer == 0) {
-            a.answer = let_in ? 1 : -1;
-            a.answered = ClockMs();
-            fprintf(stderr, "online: the host %s %s\n", let_in ? "let in" : "turned away", a.name.empty() ? "a player" : a.name.c_str());
-            return;
-        }
-    }
+bool ngl_net_tape_next(uint16_t players[4]) {
+    uint16_t all[Machine::kMaxPlayers] = {};
+    if (!g_net || !g_net->Arrived(g_tapeAt, all)) return false;
+    memcpy(players, all, sizeof all);
+    g_tapeAt++;
+    return true;
+}
+void ngl_net_say_sum(unsigned frame, uint32_t sum) {
+    if (!g_net) return;
+    char line[48];
+    snprintf(line, sizeof line, "sum=%u:%x", frame, sum);
+    g_sumsOwn[frame] = sum;
+    g_net->Command(line);
+}
+unsigned ngl_net_sums(void) { return g_sumsSame; }
+int ngl_net_players(void) { return g_net ? g_net->Players() : 0; }
+const char *ngl_net_name(int player) {
+    static std::string name;
+    name = g_net ? ag::lobby::shown_name(g_net->Name(player)) : std::string();
+    return name.c_str();
+}
+int ngl_net_ping(void) { return g_net ? std::max(0, g_net->Ping()) : 0; }
+void ngl_net_own_send(int to, const void *data, size_t size) {   // (one player at each machine: the numbers are the same)
+    if (g_net) g_net->SendOwn(static_cast<const uint8_t *>(data), size, g_hosting ? to : 0);
+}
+size_t ngl_net_own_take(int *from, void *data, size_t most) {
+    if (!g_net || g_net->own.empty()) return 0;
+    const auto &packet = g_net->own.front();
+    const size_t n = std::min(most, packet.data.size());
+    if (from) *from = packet.machine;
+    memcpy(data, packet.data.data(), n);
+    g_net->own.pop_front();
+    return n;
 }
 
 void ngl_net_kick(void) {
     if (g_net && g_hosting && g_net->ended.empty()) {
         g_kick = g_kicked = true;
-        fprintf(stderr, "online: the host removed the other player\n");
+        fprintf(stderr, "online: the host removed the other player%s\n", g_net->Machines() > 2 ? "s" : "");
     }
 }
 
@@ -598,59 +651,17 @@ void ngl_net_replay_close(void) {
 
 } // extern "C"
 
-// Tests (nobody at the keyboard): NGL_NET_TEST_ANSWERS=n,y answers the players who ask, in turn, each after they have
-// waited NGL_NET_TEST_ANSWER_MS (1500 unless said)
-namespace {
-void TestAnswer(Asker &a, uint64_t now) {
-    static const char *answers = getenv("NGL_NET_TEST_ANSWERS");
-    static const char *wait = getenv("NGL_NET_TEST_ANSWER_MS");
-    static size_t at = 0;
-    if (!answers || at >= strlen(answers) || now - a.since < static_cast<uint64_t>(wait ? atol(wait) : 1500)) return;
-    a.answer = answers[at] == 'y' ? 1 : -1;
-    a.answered = now;
-    fprintf(stderr, "online: the host %s %s (test)\n", a.answer > 0 ? "let in" : "turned away", a.name.empty() ? "a player" : a.name.c_str());
-    at += answers[at + 1] == ',' ? 2 : 1;
+ag::lobby::View ngl_net_lobby() {
+    return g_net ? g_lobby.view(*g_net, g_peers.empty() ? g_net->code : std::string()) : ag::lobby::View();
 }
+void ngl_net_lobby_do(const ag::lobby::Choice &c) {
+    if (g_net && g_hosting) g_lobby.act(*g_net, c);
 }
 
 // What netplay.cpp asks of the program it is built into (its ArcadeRecomp change): the host's say
 namespace arcaderecomp {
-int Admit(const std::string &name, const std::string &from) {
-    if (!g_ask) return 1;
-    const uint64_t now = ClockMs();
-    const std::string shown = ShownName(name);
-    if (g_door >= 2) {
-        static std::string said;
-        const bool known = Known(shown);
-        if (said != from + (known ? "+" : "-")) {
-            said = from + (known ? "+" : "-");
-            if (known) fprintf(stderr, "online: %s has played with you before: let in\n", shown.c_str());
-            else if (g_door == 3) fprintf(stderr, "online: %s has not played with you before: turned away\n", shown.empty() ? "a player" : shown.c_str());
-        }
-        if (known) return 1;
-        if (g_door == 3) return -2;
-    }
-    for (auto it = g_askers.begin(); it != g_askers.end(); ++it) {
-        if (it->key != from) continue;
-        it->heard = now;
-        if (it->answer == 0) TestAnswer(*it, now);
-        if (it->answer < 0 && now - it->answered > kTurnedAwayFor) {   // (they may ask again now)
-            it->answer = 0;
-            it->since = now;
-            it->name = shown;
-            fprintf(stderr, "online: %s asks to join again\n", shown.empty() ? "a player" : shown.c_str());
-        }
-        return it->answer;
-    }
-    if (g_askers.size() >= 16) return -1;
-    Asker a;
-    a.key = from;
-    a.name = shown;
-    a.heard = a.since = now;
-    g_askers.push_back(a);
-    fprintf(stderr, "online: %s asks to join\n", shown.empty() ? "a player" : shown.c_str());
-    return 0;
-}
+int Admit(const std::string &name, const std::string &from, uint64_t who, bool room) { return g_lobby.door.admit(name, from, who, room); }
+void AskerLeft(const std::string &from) { g_lobby.door.left(from); }
 bool KickAsked() {
     const bool asked = g_kick;
     g_kick = false;
