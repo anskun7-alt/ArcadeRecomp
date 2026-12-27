@@ -676,13 +676,14 @@ static const char dc_keys[] =
     "bind15 = 43:btn_menu\nbind16 = 62:btn_quick_save_ram\nbind17 = 66:btn_jump_state_ram\n\n"
     "[emulator]\ndead_zone = 10\nmapping_name = Keyboard\nrumble_power = 100\nsaturation = 100\nversion = 4\n";
 /* The same for an arcade board: A S D and Z X C are its buttons 1 to 6, 5 is a coin and 1 is Start, as in the other arcade
-   games, 9 is the service button and F2 the board's test menu; Q and W are the pedals of a driving game. */
+   games, 9 is the service button and F2 the board's test menu; Q and W are the pedals of a driving game. (Flycast's own
+   names for them: A B C X Y Z, D for a coin, and up and down of a second cross for service and test.) */
 static const char naomi_keys[] =
     "[analog]\n\n[combo]\n\n[digital]\n"
-    "bind0 = 4:btn_a\nbind1 = 22:btn_b\nbind2 = 7:btn_x\nbind3 = 29:btn_y\nbind4 = 27:btn_dpad2_up\nbind5 = 6:btn_dpad2_down\n"
+    "bind0 = 4:btn_a\nbind1 = 22:btn_b\nbind2 = 7:btn_c\nbind3 = 29:btn_x\nbind4 = 27:btn_y\nbind5 = 6:btn_z\n"
     "bind6 = 30:btn_start\nbind7 = 82:btn_dpad1_up\nbind8 = 81:btn_dpad1_down\nbind9 = 80:btn_dpad1_left\nbind10 = 79:btn_dpad1_right\n"
     "bind11 = 12:btn_analog_up\nbind12 = 14:btn_analog_down\nbind13 = 13:btn_analog_left\nbind14 = 15:btn_analog_right\n"
-    "bind15 = 43:btn_menu\nbind16 = 62:btn_quick_save_ram\nbind17 = 66:btn_jump_state_ram\nbind18 = 34:btn_d\nbind19 = 38:btn_c\nbind20 = 59:btn_z\n"
+    "bind15 = 43:btn_menu\nbind16 = 62:btn_quick_save_ram\nbind17 = 66:btn_jump_state_ram\nbind18 = 34:btn_d\nbind19 = 38:btn_dpad2_up\nbind20 = 59:btn_dpad2_down\n"
     "bind21 = 20:btn_trigger_left\nbind22 = 26:btn_trigger_right\n\n"
     "[emulator]\ndead_zone = 10\nmapping_name = Keyboard\nrumble_power = 100\nsaturation = 100\nversion = 4\n";
 /* the player's file under another name: a link to it, or a copy where the drive has no links */

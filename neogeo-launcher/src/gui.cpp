@@ -2162,14 +2162,35 @@ bool matches(const Game &g)
     }
 }
 
+/* What the search compares: capitals and numbers, without what a player leaves out ("fighters 97" finds "Fighters '97",
+   "pokemon" finds "Pokémon") */
+static std::string search_text(const std::string &s)
+{
+    static const char plain[] = "AAAAAAACEEEEIIIIDNOOOOO OUUUUYTSAAAAAAACEEEEIIIIDNOOOOO OUUUUYTY";   /* U+00C0 to U+00FF */
+    std::string out;
+    for (size_t i = 0; i < s.size(); i++) {
+        const unsigned char c = (unsigned char)s[i];
+        if (c == 0xc3 && i + 1 < s.size()) out += plain[(unsigned char)s[++i] & 63];
+        else if (c >= 0x80) out += (char)c;
+        else if (isalnum(c)) out += (char)toupper(c);
+        else if (c != '\'') out += ' ';
+    }
+    return out;
+}
 std::vector<int> visible_games()
 {
     std::vector<int> v;
     std::lock_guard<std::mutex> lk(g_mx);
-    const auto query=neoui::upper(lib_query);
+    std::vector<std::string> words;   /* each one must be in the title or the set's name, in any order */
+    std::istringstream typed(search_text(lib_query));
+    for (std::string w; typed >> w;) words.push_back(w);
+    auto found = [&](const Game &g) {
+        const std::string in = words.empty() ? "" : search_text(g.title + " " + g.set);
+        return std::all_of(words.begin(), words.end(), [&](const std::string &w) { return in.find(w) != in.npos; });
+    };
     for(int i=0;i<(int)g_games.size();++i){
         const auto &g=g_games[i];
-        if(matches(g)&&(query.empty()||neoui::upper(g.title+" "+g.set).find(query)!=std::string::npos)) v.push_back(i);
+        if(matches(g)&&found(g)) v.push_back(i);
     }
     if(g_filter!=F_RECENT)std::stable_sort(v.begin(),v.end(),[](int a,int b){
         auto left=neoui::upper(g_games[a].title), right=neoui::upper(g_games[b].title);
