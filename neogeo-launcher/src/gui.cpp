@@ -153,7 +153,7 @@ struct Game {
     std::string path, title, set, year, maker;
     Sys sys = Sys::CD;
     bool standalone = false;  // ZIP-only pilot: no external game program
-    std::string engine;       /* Other: "mame", "dolphin", "n64", "nds", "psp", or its machine: "ps1", "nes" (ag_machines.h) */
+    std::string engine;       /* Other: "mame", "naomi", "dolphin", "n64", "nds", "psp", or its machine: "ps1", "nes" (ag_machines.h) */
     int players = 0;          /* Other: at once, as the engine says */
     std::string cover;        /* a machine's game: its name in the collection of covers */
     std::string program;      /* CPS: the game's own program (cps/<set>.exe); path is then the ROM set */
@@ -2125,12 +2125,12 @@ static int cps_family(const Game &g)
 static const char *library_system(const Game &g)
 {
     if(const auto *m=ag::machines::find(g.engine);m&&g.sys==Sys::Other)return m->name;
-    if(g.sys==Sys::Other)return g.engine=="mame"?"Arcade":g.engine=="n64"?"Nintendo 64":g.engine=="nds"?"Nintendo DS":g.engine=="psp"?"PSP":g.maker=="GameCube"?"GameCube":g.maker=="Wii"?"Wii":"Wii & GameCube";
+    if(g.sys==Sys::Other)return ag::engines::arcade_board(g.engine)?"Arcade":g.engine=="n64"?"Nintendo 64":g.engine=="nds"?"Nintendo DS":g.engine=="psp"?"PSP":g.maker=="GameCube"?"GameCube":g.maker=="Wii"?"Wii":"Wii & GameCube";
     return g.sys==Sys::CPS?(cps_family(g)==1?"CPS1":"CPS2"):g.sys==Sys::CD?"Neo Geo CD":"Neo Geo";
 }
 static int other_system(const Game &g)
 {
-    return g.sys!=Sys::Other?-1:g.engine=="mame"?F_ARCADE:g.engine=="ps1"?F_PS1:g.engine=="n64"?F_N64:g.engine=="nds"?F_NDS:g.engine=="psp"?F_PSP:g.engine=="dolphin"?F_NINTENDO:machine_filter(g.engine);
+    return g.sys!=Sys::Other?-1:ag::engines::arcade_board(g.engine)?F_ARCADE:g.engine=="ps1"?F_PS1:g.engine=="n64"?F_N64:g.engine=="nds"?F_NDS:g.engine=="psp"?F_PSP:g.engine=="dolphin"?F_NINTENDO:machine_filter(g.engine);
 }
 /* the filters of the other machines there are games of, and how many */
 static std::map<int,int> other_systems()
@@ -4180,7 +4180,7 @@ std::string pic_key(const Game &g);
 std::string cover_name_for(const Game &g)
 {
     if (g.sys == Sys::Other) {   /* the collection names its pictures as MAME names the game, and a console's as collections name its file: "Game (USA)". Any other file name is the player's own and is not sent */
-        std::string n = g.engine == "mame" ? g.title : g.cover.find(" (") != std::string::npos && g.cover.back() == ')' ? g.cover : "";
+        std::string n = g.engine == "mame" ? g.title : g.engine == "naomi" ? g.cover : g.cover.find(" (") != std::string::npos && g.cover.back() == ')' ? g.cover : "";
         for (auto &c : n) if (strchr("&*/:`<>?\\|\"", c)) c = '_';
         return n;
     }
@@ -4191,7 +4191,7 @@ std::string cover_name_for(const Game &g)
 std::string cover_collection(const Game &g)
 {
     const auto *m = g.sys == Sys::Other ? ag::machines::find(g.engine) : nullptr;
-    std::string n = m ? m->covers : "MAME";
+    std::string n = m ? m->covers : g.sys == Sys::Other ? ag::engines::arcade_covers(g.engine, g.set) : "MAME";
     std::replace(n.begin(), n.end(), ' ', '_');
     return n;
 }
@@ -4214,7 +4214,7 @@ void start_cover_worker()
                 if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') enc += (char)c;
                 else { char b[4]; snprintf(b, sizeof b, "%%%02X", c); enc += b; }
             }
-            jobs.push_back({ "https://raw.githubusercontent.com/libretro-thumbnails/" + cover_collection(gm) + "/master/Named_Boxarts/" + enc + ".png", file });
+            jobs.push_back({ "https://raw.githubusercontent.com/libretro-thumbnails/" + cover_collection(gm) + "/HEAD/Named_Boxarts/" + enc + ".png", file });
         }
     }
     if (jobs.empty()) { g_cover_busy = false; return; }

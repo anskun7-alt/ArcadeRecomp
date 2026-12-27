@@ -104,6 +104,7 @@ pilot | source-deps/switchres-2.2.2.tar.gz | source/switchres-2.2.2.tar.gz
 repo | scripts/pilot_04a1.sh | source/packaging/pilot_04a1.sh
 repo | scripts/get_engines.sh | source/packaging/get_engines.sh
 repo | scripts/mame_list.py | source/packaging/mame_list.py
+repo | scripts/flycast_list.py | source/packaging/flycast_list.py
 repo | scripts/scummvm_list.py | source/packaging/scummvm_list.py
 repo | scripts/build_cores.sh | source/packaging/build_cores.sh
 repo | scripts/stage_pilot.sh | source/packaging/stage_pilot.sh

@@ -88,7 +88,7 @@ if [[ -n ${AG_ONLINE_SERVICE:-} ]]; then
     cp "$AG_ONLINE_SERVICE" "$root/online_service.txt"
 fi
 
-for f in python/python.exe tcc/tcc.exe tcc/libtcc.dll src/recomp_rt.h engines/mame/arcade-games.tsv engines/scummvm/adventure-files.tsv; do [[ -s "$root/$f" ]] || die "Missing file: $f"; done
+for f in python/python.exe tcc/tcc.exe tcc/libtcc.dll src/recomp_rt.h engines/mame/arcade-games.tsv engines/dc/arcade-sets.tsv engines/scummvm/adventure-files.tsv; do [[ -s "$root/$f" ]] || die "Missing file: $f"; done
 
 # Every library in the pilot must be on the list too: pilot_04a1.sh followed the imports.
 while IFS= read -r dll; do
@@ -98,9 +98,9 @@ git archive --format=zip --prefix=ArcadeRecomp/ -o "$root/source/ArcadeRecomp-so
 
 # Nothing of the builder in the programs: no home folder, no checkout path.
 home=$(cygpath -am "$HOME"); here=$(cygpath -am "$project")
-for private in "$home" "${home//\//\\}" "$HOME/" "$here" "${here//\//\\}" "$project"; do
-    if hit=$(cd "$root" && grep -rlaF -- "$private" .); then die "A private path is in: $hit"; fi
-done
+private=()
+for path in "$home" "${home//\//\\}" "$HOME/" "$here" "${here//\//\\}" "$project"; do private+=(-e "$path"); done
+if hit=$(cd "$root" && grep -rlaF "${private[@]}" .); then die "A private path is in: $hit"; fi
 # Nothing of a game or a player in the source archive.
 if hit=$(git ls-tree -r --name-only "$commit" | grep -iE '\.(zip|7z|rar|neo|chd|rom|bin|sav|state|exe|dll)$|(^|/)(roms?|user)/'); then
     die "Not for a package, but in the source: $hit"
@@ -149,7 +149,7 @@ for f in Dolphin.exe Qt6Core.dll QtPlugins/platforms/qwindows.dll Sys msvcp140.d
     [[ -e engines/dolphin/$f ]] || die "The packed Dolphin has no $f."
 done
 for f in n64/{RMG.exe,portable.txt,Core/mupen64plus.dll,Plugin/GFX/mupen64plus-video-GLideN64.dll,Plugin/Input/RMG-Input.dll,platforms/qwindows.dll} nds/melonDS.exe \
-         dc/{flycast.exe,COPYING-GPL-2.0.txt} ps2/{pcsx2-qt.exe,Qt6Core.dll,QtPlugins/platforms/qwindows.dll,resources,docs/GPL.html,msvcp140.dll,vcruntime140.dll,vcruntime140_1.dll} \
+         dc/{flycast.exe,arcade-sets.tsv,COPYING-GPL-2.0.txt} ps2/{pcsx2-qt.exe,Qt6Core.dll,QtPlugins/platforms/qwindows.dll,resources,docs/GPL.html,msvcp140.dll,vcruntime140.dll,vcruntime140_1.dll} \
          scummvm/{scummvm.exe,adventure-files.tsv,COPYING.txt} msx/{openmsx.exe,share/machines,doc/GPL.txt}; do
     [[ -e engines/$f ]] || die "No engines/$f in the package."
 done
@@ -162,9 +162,16 @@ echo "PASS: the packed MAME starts; the packed Dolphin, RMG, melonDS, PPSSPP, Fl
 said=$(PATH="$windows/System32:$windows" ./arcade-launcher.exe --ag-core engines < /dev/null 2>&1) && grep -q '^OK ' <<< "$said" || die "An engine in cores does not load from the package: $said"
 echo "PASS: $(grep -c '^OK ' <<< "$said") packed engines in cores load."
 run() { PATH="$windows/System32:$windows" ./arcade-launcher.exe --ag-cps "$@"; }
+# (six at a time: each check starts the launcher once)
+while read -r id version; do
+    while (($(jobs -rp | wc -l) >= 6)); do sleep 0.05; done
+    { code=0; run check "$id" < /dev/null > "$out/check-$id.log" 2>&1 || code=$?; echo "$code" > "$out/check-$id.code"; } &
+done <<< "$titles"
+wait
 while read -r id version; do
     log="$out/check-$id.log"
-    run check "$id" < /dev/null > "$log" 2>&1 || die "The packed module does not load. See $log"
+    [[ $(cat "$out/check-$id.code") == 0 ]] || die "The packed module does not load. See $log"
+    rm "$out/check-$id.code"
     grep -Fq "Arcade Games: interpreter module loaded ($id v$version)" "$log" || die "No module startup confirmation. See $log"
     echo "PASS: the packed $id module loads."
 done <<< "$titles"

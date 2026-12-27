@@ -216,10 +216,10 @@ bool cartridge(const std::string &file, Cartridge &c)
         }
         bool guess = false;
         const Machine *m = which(in, b.data(), n, (size_t)s.m_uncomp_size, guess);
-        if (!m) continue;
+        if (!m || (guess && files > 4)) continue;   /* (a guess among many files: they are parts of something) */
         if (named) { const std::string t = title(stem_of(in)); if (!is.empty() && t != is) return false; is = t; }
         /* of several, one with an ending that says it; of versions of a game the one most players know */
-        const int good = 1 + (named ? 8 : 0) + version(in) - (guess ? 1 : 0);
+        const int good = 2 + (named ? 8 : 0) + version(in) - (guess ? 1 : 0);
         if (good <= best) continue;
         best = good;
         c.machine = m; c.entry = s.m_filename; c.stem = stem_of(in); c.guess = guess; c.named = named != nullptr;

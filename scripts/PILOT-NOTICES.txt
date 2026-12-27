@@ -102,6 +102,7 @@ and checksums they were fetched with are in source\packaging\get_engines.sh.
   dc\       Flycast 2.7, by flyinghead and the Flycast team    GPL-2.0-or-later  engines\dc\COPYING-GPL-2.0.txt
       source: https://github.com/flyinghead/flycast/tree/v2.7
       its makers publish the one program without the licence's text: the text beside it is the GPL of version 2
+      arcade-sets.tsv is made from its own list of arcade games (source\packaging\flycast_list.py).
   ps2\      PCSX2 2.8.2, by the PCSX2 team                     GPL-3.0-or-later  engines\ps2\docs\GPL.html, ThirdPartyLicenses.html
       source: https://github.com/PCSX2/pcsx2/tree/v2.8.2
       left out: its updater

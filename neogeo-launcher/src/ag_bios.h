@@ -8,6 +8,7 @@
 // changed. A game of a machine that lacks such a file says which one, and plays as soon as it is there.
 // Most are known by a checksum. A machine with very many versions of its BIOS (the PlayStation 2) has no list of them:
 // such a file is known by what it says about itself, as its engine knows it, and of two the later version is kept.
+// The BIOS of an arcade board is a ZIP of many files ("awbios.zip"), and Flycast opens it as that: it is kept whole.
 #include <cstdint>
 #include <string>
 #include <vector>

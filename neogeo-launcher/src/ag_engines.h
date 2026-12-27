@@ -7,7 +7,7 @@
 //   RMG       Nintendo 64
 //   melonDS   Nintendo DS
 //   PPSSPP    PSP (ag_psp.h)
-//   Flycast   Dreamcast
+//   Flycast   Dreamcast, and the arcade boards that are its relatives: Sega NAOMI, NAOMI 2, System SP, Sammy Atomiswave
 //   PCSX2     PlayStation 2
 //   ScummVM   adventure games, each a folder of files (ag_adventures.h)
 //   and the engines of ag_machines.h, each a library in "cores": PlayStation, and the consoles with cartridges
@@ -19,10 +19,14 @@
 #include <vector>
 
 namespace ag::engines {
-struct Engine { const char *id, *name, *program; };   // program: inside its folder
+struct Engine {
+    const char *id, *name, *program;   // program: inside its folder
+    const char *with = nullptr;        // the engine whose folder and saves it shares: the same program for other machines
+};
 extern const std::vector<Engine> all;
 const Engine *find(const std::string &id);
 std::string folder(const Engine &e);
+bool arcade_board(const std::string &id);     // its games are arcade games
 bool installed(const Engine &e);
 bool ready(const std::string &id);            // also of a machine: "ps1", "nes"
 bool in_our_player(const std::string &id);    // a library of ours plays it, in this program, so it has the AG Menu; false: a program of its own
@@ -38,8 +42,12 @@ struct Match {
     bool weak = false;     // the engine itself says it does not play well yet
     bool named = false;    // a cartridge: the ending of its file says so (a ZIP that holds a .nes is no arcade set)
 };
-// a ZIP by the checksums in it. Needs MAME's own list, made short, which is beside it. false: not a game it knows
+// a ZIP by the checksums in it. Needs MAME's own list, made short, which is beside it. false: not a game it knows.
+// A game of a board that Flycast is made for is Flycast's: it has such a list too
 bool arcade(const std::string &zip, Match &m);
+// a ZIP that is the BIOS of such a board and no game: "awbios" ("": it is none)
+std::string board_bios(const std::string &zip);
+std::string arcade_covers(const std::string &engine, const std::string &set);   // the collection that has its cover: "MAME", "Atomiswave"
 // a disc image by its header (.iso .gcm .rvz .wia .wbfs .ciso), or a .dol program: Wii or GameCube
 bool nintendo_disc(const std::string &file, Match &m);
 // a PlayStation disc (.cue .bin .iso .chd .pbp)

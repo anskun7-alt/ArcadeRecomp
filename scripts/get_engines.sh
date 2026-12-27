@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The programs that play games of other machines, unchanged from their makers, into neogeo-launcher/engines/ of this
 # checkout: MAME (other arcade games), Dolphin (Wii and GameCube), RMG (Nintendo 64), melonDS (Nintendo DS), PPSSPP (PSP),
-# Flycast (Dreamcast), PCSX2 (PlayStation 2), ScummVM (adventure games) and openMSX (MSX). They go into the package, so that
+# Flycast (Dreamcast, and the arcade boards NAOMI and Atomiswave), PCSX2 (PlayStation 2), ScummVM (adventure games) and openMSX (MSX). They go into the package, so that
 # a player fetches nothing; they are never in Git. Only the builder runs this, once, and again when one was added here:
 # those that are there already stay as they are. MSYS2 UCRT64.
 # What is fetched is kept in deps/ beside Source, and used only when its SHA-256 is the one written here.
@@ -27,7 +27,8 @@ if need dolphin; then fetch dolphin-2612-x64.7z https://dl.dolphin-emu.org/relea
 if need n64; then fetch RMG-Portable-Windows64-v0.9.1.zip https://github.com/Rosalie241/RMG/releases/download/v0.9.1/RMG-Portable-Windows64-v0.9.1.zip 5c81292e5c17ed40381cbe1aea1b6fd61d7ef6be4307857f6135cbd3bacd297d; fi
 if need nds; then fetch melonDS-1.1-windows-x86_64.zip https://github.com/melonDS-emu/melonDS/releases/download/1.1/melonDS-1.1-windows-x86_64.zip 9f3f8a244103be20b5b657af5b0ed1b2a66bb20a7181476a6d294c9a53d4f8c8; fi
 if need psp; then fetch PPSSPP-v2.0.2-Windows-x64.zip https://github.com/hrydgard/ppsspp/releases/download/v2.0.2/PPSSPP-v2.0.2-Windows-x64.zip 2daea2ef643667d199978168d4a45d15dea50a37d0136a6f5283a68855250b0c; fi
-if need dc; then fetch flycast-win64-2.7.zip https://github.com/flyinghead/flycast/releases/download/v2.7/flycast-win64-2.7.zip 7edf489ba6b3053703a18ce8233767eb71a2d89e4bda0421b312c2167a739161; fi
+if need dc; then fetch flycast-win64-2.7.zip https://github.com/flyinghead/flycast/releases/download/v2.7/flycast-win64-2.7.zip 7edf489ba6b3053703a18ce8233767eb71a2d89e4bda0421b312c2167a739161
+             fetch flycast-2.7-naomi_roms.cpp https://raw.githubusercontent.com/flyinghead/flycast/v2.7/core/hw/naomi/naomi_roms.cpp 0cc46b087ac50cadb028cc48db6b5c6338a2d437906f34f245a7881a614ac177; fi
 if need ps2; then fetch pcsx2-v2.8.2-windows-x64-Qt.7z https://github.com/PCSX2/pcsx2/releases/download/v2.8.2/pcsx2-v2.8.2-windows-x64-Qt.7z 7dfc829ca1994cc1045ac49f05e39b6cf968b72e6a374c40e05c2a2b4ac200b4; fi
 if need scummvm; then fetch scummvm-2026.4.0-win32-x86_64.zip https://downloads.scummvm.org/frs/scummvm/2026.4.0/scummvm-2026.4.0-win32-x86_64.zip fb60cfc0828ed86ef24a60c04b9390676493ab85892d81c56d1de90367d56736; fi
 if need msx; then fetch openmsx-22.0-windows-vc-x64-bin.zip https://github.com/openMSX/openMSX/releases/download/RELEASE_22_0/openmsx-22.0-windows-vc-x64-bin.zip 7168fe87d868915e49cca006a9e6132198cedf393be973b58d53fe0df286f7c9; fi
@@ -78,6 +79,8 @@ if need dc; then   # Flycast is one program, and its makers publish it without t
 gpl="$work/msx/doc/GPL.txt"; [[ -s $gpl ]] || gpl="$to/msx/doc/GPL.txt"
 grep -q 'Version 2, June 1991' "$gpl" || die "openMSX's doc/GPL.txt is not the GPL of version 2."
 cp "$gpl" "$work/dc/COPYING-GPL-2.0.txt"
+# which arcade games it knows, what their boards start with and which files they have: made short from its own source
+python3 -I scripts/flycast_list.py "$(cygpath -m "$deps/flycast-2.7-naomi_roms.cpp")" "$(cygpath -m "$work/dc/arcade-sets.tsv")"
 fi
 
 if need ps2; then   # without its updater (the launcher's package brings a new one)

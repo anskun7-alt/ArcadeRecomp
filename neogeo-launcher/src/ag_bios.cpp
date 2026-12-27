@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ag_bios.h"
+#include "ag_engines.h"
 #include "ag_machines.h"
 #include "ag_paths.h"
 #include "miniz.h"
@@ -177,7 +178,22 @@ bool take(const std::string &file, uint64_t size, std::string *what)
         if (size > 64u << 20) return false;      /* (the biggest of them is 8 MB) */
         int others = 0;
         const int kept = from_zip(file, 64, others, what);
-        return kept && !others;                  /* (with other files in it, it may be a game as well: the list goes on with it) */
+        if (kept) return !others;                /* (with other files in it, it may be a game as well: the list goes on with it) */
+        const std::string board = engines::board_bios(file);
+        if (board.empty()) return false;
+        std::error_code e;
+        const fs::path to = fs::u8path(folder() + "/" + board + ".zip"), part = fs::u8path(folder() + "/" + board + ".zip.part");
+        fs::create_directories(to.parent_path(), e);
+        if (e.clear(); fs::file_size(to, e) != size) {   /* (one that was kept before is taken again only when it is another) */
+            e.clear();
+            fs::copy_file(fs::u8path(file), part, fs::copy_options::overwrite_existing, e);
+            if (!e) fs::remove(to, e);
+            e.clear();
+            fs::rename(part, to, e);
+            if (e) { fs::remove(part, e); return false; }
+        }
+        if (what) *what = "BIOS of an arcade board";
+        return true;
     }
     bool may = false;
     for (const auto &f : all) may = may || (!f.most && f.size == size);

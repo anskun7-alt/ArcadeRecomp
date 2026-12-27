@@ -31,6 +31,7 @@ const std::vector<Engine> all = {
     { "psp", "PPSSPP", "PPSSPPWindows64.exe" },
     /* (these are machines of ag_machines.h as well: their names, their covers and their places in the library are there) */
     { "dc", "Flycast", "flycast.exe" },
+    { "naomi", "Flycast", "flycast.exe", "dc" },   /* (arcade games: they stand beside MAME's in the library) */
     { "ps2", "PCSX2", "pcsx2-qt.exe" },
     { "scummvm", "ScummVM", "scummvm.exe" },
     { "msx", "openMSX", "openmsx.exe" },
@@ -41,16 +42,18 @@ const Engine *find(const std::string &id)
     return nullptr;
 }
 static std::string root() { return paths::data() + "/engines"; }   /* what they save */
-std::string folder(const Engine &e) { return paths::package() + "/engines/" + e.id; }
+static std::string where(const Engine &e) { return e.with ? e.with : e.id; }
+std::string folder(const Engine &e) { return paths::package() + "/engines/" + where(e); }
+bool arcade_board(const std::string &id) { return id == "mame" || id == "naomi"; }
 static bool there(const std::string &p) { std::error_code x; return fs::exists(fs::u8path(p), x); }
-static std::string list_file(const Engine &e) { return folder(e) + "/arcade-games.tsv"; }
-bool installed(const Engine &e) { return there(folder(e) + "/" + e.program) && (strcmp(e.id, "mame") || there(list_file(e))); }
+static std::string list_file(const Engine &e) { return folder(e) + (e.with ? "/arcade-sets.tsv" : "/arcade-games.tsv"); }
+bool installed(const Engine &e) { return there(folder(e) + "/" + e.program) && (!arcade_board(e.id) || there(list_file(e))); }
 
 static std::string core(const machines::Machine &m) { return paths::package() + "/cores/" + m.file; }
 bool ready(const std::string &id) { const auto *e = find(id); const auto *m = machines::find(id); return e ? installed(*e) : m && there(core(*m)); }
 std::string name(const std::string &id) { const auto *e = find(id); const auto *m = machines::find(id); return e ? e->name : m ? m->engine : id; }
 bool in_our_player(const std::string &id) { return !find(id) && machines::find(id); }
-static std::string home(const std::string &id) { return root() + "/" + id + "-saves"; }
+static std::string home(const std::string &id) { const auto *e = find(id); return root() + "/" + (e ? where(*e) : id) + "-saves"; }
 std::string saves(const std::string &id) { return home(id); }
 std::string log(const std::string &id) { std::error_code x; fs::create_directories(fs::u8path(home(id)), x); return home(id) + "/last game.log"; }
 /* the newest file of a folder whose name ends so; "": none */
@@ -77,25 +80,30 @@ bool kept(const std::string &id, const std::string &set)
 {
     if (id == "psp") return psp::kept(set);
     if (id == "msx") return there(home(id) + "/savestates/" + msx_name(set) + ".resume.oms");   /* (what openMSX saves when the game is closed) */
-    if (id == "dc") return !newest(home(id) + "/states/" + set, ".state").empty();   /* (what Flycast saves when the game is closed) */
+    if (id == "dc" || id == "naomi") return !newest(home(id) + "/states/" + set, ".state").empty();   /* (what Flycast saves when the game is closed) */
     if (id == "ps2") return !ps2_state(set).empty();                                 /* (and PCSX2) */
     if (id == "scummvm") return adventures::kept(set);                               /* (ScummVM saves by itself once a minute) */
     return id == "mame" ? there(home(id) + "/states/" + set + "/auto.sta") : !find(id) && machines::find(id) && there(home(id) + "/" + set + "/auto.state");
 }
 
-/* ---- MAME's own list, made short by scripts/mame_list.py when the package is made: one line for each arcade game ----
-   set, title, year, maker, players, state, the set whose files it also uses, the checksums of its own files and of those,
-   and 1 when MAME can save the game where it is */
-struct Set { std::string title, year, maker, also; int players = 0; bool weak = false, keeps = false; std::vector<uint32_t> own, others; };
+/* ---- the arcade games. MAME's own list, made short by scripts/mame_list.py when the package is made: one line for each
+   game: set, title, year, maker, players, state, the set whose files it also uses, the checksums of its own files and of
+   those, and 1 when MAME can save the game where it is.
+   Flycast's, by scripts/flycast_list.py, for the boards it is made for: set, title, the set whose files it also uses, the
+   BIOS its board starts with, the disc that belongs to it, and the checksums. MAME knows most of these too, but says
+   itself that it does not play them well yet: so they are Flycast's, and only their names are MAME's */
+struct Set { std::string title, year, maker, also, bios, disc; int players = 0; bool weak = false, keeps = false; std::vector<uint32_t> own, others; };
+struct List {
+    std::unordered_map<std::string, Set> sets;
+    std::unordered_multimap<uint32_t, const std::pair<const std::string, Set> *> by_crc;
+    std::unordered_map<uint32_t, std::string> bios;   /* a file of a board's BIOS -> its ZIP: "awbios" */
+};
 static std::mutex g_list_lock;
-static std::unordered_map<std::string, Set> g_sets;
-static std::unordered_multimap<uint32_t, const std::pair<const std::string, Set> *> g_by_crc;
-static bool load_list()   /* (g_list_lock held) */
+static List g_mame, g_flycast;
+static void load(const Engine &e, List &to)
 {
-    if (!g_sets.empty()) return true;
-    const auto *e = find("mame");
-    if (!installed(*e)) return false;
-    std::ifstream in(fs::u8path(list_file(*e)));
+    if (!to.sets.empty() || !installed(e)) return;
+    std::ifstream in(fs::u8path(list_file(e)));
     std::string line;
     auto crcs = [](const std::string &s, std::vector<uint32_t> &to) {
         for (const char *c = s.c_str(); *c;) { char *end; to.push_back((uint32_t)strtoul(c, &end, 16)); if (end == c) { to.pop_back(); break; } c = *end ? end + 1 : end; }
@@ -103,14 +111,28 @@ static bool load_list()   /* (g_list_lock held) */
     while (std::getline(in, line)) {
         std::vector<std::string> f(1);
         for (char c : line) { if (c == '\t') f.emplace_back(); else if (c != '\r') f.back() += c; }
-        if (f.size() != 10) continue;
         Set s;
-        s.title = f[1]; s.year = f[2]; s.maker = f[3]; s.players = atoi(f[4].c_str()); s.weak = f[5] == "preliminary"; s.also = f[6];
-        crcs(f[7], s.own); crcs(f[8], s.others); s.keeps = f[9] == "1";
-        g_sets.emplace(f[0], std::move(s));
+        s.title = f.size() > 1 ? f[1] : "";
+        if (e.with && f.size() == 3 && f[0] == ":bios") {
+            std::vector<uint32_t> files;
+            crcs(f[2], files);
+            for (const uint32_t c : files) to.bios.emplace(c, f[1]);
+            continue;
+        }
+        if (e.with && f.size() == 7) { s.also = f[2]; s.bios = f[3]; s.disc = f[4]; crcs(f[5], s.own); crcs(f[6], s.others); s.players = 2; }
+        else if (!e.with && f.size() == 10) {
+            s.year = f[2]; s.maker = f[3]; s.players = atoi(f[4].c_str()); s.weak = f[5] == "preliminary"; s.also = f[6];
+            crcs(f[7], s.own); crcs(f[8], s.others); s.keeps = f[9] == "1";
+        } else continue;
+        to.sets.emplace(f[0], std::move(s));
     }
-    for (const auto &s : g_sets) for (const uint32_t c : s.second.own) g_by_crc.emplace(c, &s);
-    return !g_sets.empty();
+    for (const auto &s : to.sets) for (const uint32_t c : s.second.own) to.by_crc.emplace(c, &s);
+}
+static bool load_list()   /* (g_list_lock held) */
+{
+    load(*find("mame"), g_mame);
+    load(*find("naomi"), g_flycast);
+    return !g_mame.sets.empty();
 }
 static std::set<uint32_t> checksums(const std::string &zip)
 {
@@ -126,18 +148,13 @@ static std::set<uint32_t> checksums(const std::string &zip)
     return r;
 }
 static std::string lower(std::string s) { for (auto &c : s) c = (char)tolower((unsigned char)c); return s; }
-bool arcade(const std::string &zip, Match &m)
+/* how much of each set is in the ZIP: all of its own files first, then the ZIP's name, then the most files.
+   (The name alone does not say it: a ZIP called as the main set is may hold the whole of another version, its two
+   own files and the main set's. It is that version then, not a main set with parts missing.) */
+static const std::pair<const std::string, Set> *best_of(const List &list, const std::set<uint32_t> &has, const std::string &called)
 {
-    const std::lock_guard<std::mutex> lock(g_list_lock);
-    if (!load_list()) return false;
-    const auto has = checksums(zip);
-    if (has.empty()) return false;
-    /* how much of each set is in the ZIP: all of its own files first, then the ZIP's name, then the most files.
-       (The name alone does not say it: a ZIP called as the main set is may hold the whole of another version, its two
-       own files and the main set's. It is that version then, not a main set with parts missing.) */
     std::map<const std::pair<const std::string, Set> *, int> found;
-    for (const uint32_t c : has) for (auto [a, b] = g_by_crc.equal_range(c); a != b; ++a) found[a->second]++;
-    const std::string called = lower(fs::u8path(zip).stem().u8string());
+    for (const uint32_t c : has) for (auto [a, b] = list.by_crc.equal_range(c); a != b; ++a) found[a->second]++;
     const std::pair<const std::string, Set> *best = nullptr;
     double most = 0;
     for (const auto &[s, n] : found) {
@@ -148,23 +165,86 @@ bool arcade(const std::string &zip, Match &m)
         const double score = (part >= 1 ? 5000 : part * 100) + n + (s->first == called ? 2000 : 0) + (s->second.also.empty() ? 0.5 : 0);
         if (score > most) { most = score; best = s; }
     }
+    return best;
+}
+static bool lacks(const std::vector<uint32_t> &want, const std::set<uint32_t> &in) { for (uint32_t c : want) if (!in.count(c)) return true; return false; }
+/* the game's ZIP, or one beside it that it also uses, is not whole: which. all: what they have together */
+static std::string lacks_files(const List &list, const std::pair<const std::string, Set> &set, const std::string &zip, std::set<uint32_t> &all)
+{
+    const Set &s = set.second;
+    if (lacks(s.own, all)) return "whole " + set.first + ".zip (parts are missing in this one)";
+    if (!lacks(s.others, all)) return "";
+    for (std::string up = s.also; !up.empty();) {   /* the rest is in the main set's ZIP, beside this one */
+        const auto part = checksums((fs::u8path(zip).parent_path() / fs::u8path(up + ".zip")).u8string());
+        all.insert(part.begin(), part.end());
+        const auto it = list.sets.find(up);
+        up = it == list.sets.end() ? "" : it->second.also;
+    }
+    return lacks(s.others, all) ? s.also + ".zip" : "";
+}
+/* a game of a board that Flycast plays. It opens the set by the name of its ZIP, and looks for the board's BIOS in that
+   ZIP, beside it, and in its own folder, where the launcher puts the one it keeps (program()) */
+static std::string bios_file(const std::string &bios) { return bios::folder() + "/" + bios + ".zip"; }
+static bool flycast_set(const std::string &zip, const std::set<uint32_t> &has, const std::string &called, Match &m)
+{
+    const auto *best = best_of(g_flycast, has, called);
+    if (!best) return false;
+    const Set &s = best->second;
+    m = {};
+    m.engine = "naomi"; m.set = best->first; m.title = m.cover = s.title; m.players = s.players;
+    if (const auto it = g_mame.sets.find(best->first); it != g_mame.sets.end()) {
+        const Set &same = it->second;
+        m.title = m.cover = same.title; m.year = same.year; m.maker = same.maker; m.players = same.players;
+        if (const size_t at = m.title.rfind(" (GD"); at != std::string::npos && at) m.title.resize(at);   /* "Border Down (Rev A) (GDL-0023A)": the number of its disc */
+    }
+    const fs::path at = fs::u8path(zip).parent_path();
+    auto all = has;
+    m.need = lacks_files(g_flycast, *best, zip, all);
+    if (m.need.empty() && !s.disc.empty()) {
+        if (fs::u8path(zip).stem().u8string() != best->first) m.need = "name " + best->first + ".zip, with its disc beside it in " + best->first + "/" + s.disc + ".chd";
+        else if (!there((at / fs::u8path(best->first) / fs::u8path(s.disc + ".chd")).u8string()) && (s.also.empty() || !there((at / fs::u8path(s.also) / fs::u8path(s.disc + ".chd")).u8string())))
+            m.need = "disc of this game, " + best->first + "/" + s.disc + ".chd beside its ZIP";
+    }
+    bool starts = there(bios_file(s.bios)) || there((at / fs::u8path(s.bios + ".zip")).u8string()) || there((at / fs::u8path(s.bios + ".7z")).u8string());
+    for (const uint32_t c : all) if (const auto it = g_flycast.bios.find(c); it != g_flycast.bios.end()) starts = true;   /* (it came with the game) */
+    if (m.need.empty() && !starts) m.need = s.bios + ".zip (the BIOS of its arcade board)";
+    return true;
+}
+bool arcade(const std::string &zip, Match &m)
+{
+    const std::lock_guard<std::mutex> lock(g_list_lock);
+    if (!load_list()) return false;
+    const auto has = checksums(zip);
+    if (has.empty()) return false;
+    const std::string called = lower(fs::u8path(zip).stem().u8string());
+    if (flycast_set(zip, has, called, m)) return true;
+    const auto *best = best_of(g_mame, has, called);
     if (!best) return false;
     const Set &s = best->second;
     m = {};
     m.engine = "mame"; m.set = best->first; m.title = s.title; m.year = s.year; m.maker = s.maker; m.players = s.players; m.weak = s.weak;
-    auto lacks = [](const std::vector<uint32_t> &want, const std::set<uint32_t> &in) { for (uint32_t c : want) if (!in.count(c)) return true; return false; };
-    if (lacks(s.own, has)) m.need = "whole " + best->first + ".zip (parts are missing in this one)";
-    else if (lacks(s.others, has)) {   /* the rest is in the main set's ZIP, beside this one */
-        auto more = has;
-        for (std::string up = s.also; !up.empty();) {
-            const auto part = checksums((fs::u8path(zip).parent_path() / fs::u8path(up + ".zip")).u8string());
-            more.insert(part.begin(), part.end());
-            const auto it = g_sets.find(up);
-            up = it == g_sets.end() ? "" : it->second.also;
-        }
-        if (lacks(s.others, more)) m.need = s.also + ".zip";
-    }
+    auto all = has;
+    m.need = lacks_files(g_mame, *best, zip, all);
     return true;
+}
+std::string board_bios(const std::string &zip)
+{
+    const std::lock_guard<std::mutex> lock(g_list_lock);
+    if (!load_list() || g_flycast.bios.empty()) return "";
+    const auto has = checksums(zip);
+    std::string is;
+    for (const uint32_t c : has) if (const auto it = g_flycast.bios.find(c); it != g_flycast.bios.end() && is.empty()) is = it->second;
+    if (is.empty() || best_of(g_flycast, has, "") || best_of(g_mame, has, "")) return "";   /* (a game with its board's BIOS in its ZIP) */
+    return is;
+}
+
+std::string arcade_covers(const std::string &engine, const std::string &set)
+{
+    if (engine != "naomi") return "MAME";
+    const std::lock_guard<std::mutex> lock(g_list_lock);
+    const auto it = load_list() ? g_flycast.sets.find(set) : g_flycast.sets.end();
+    const std::string bios = it == g_flycast.sets.end() ? "" : it->second.bios;
+    return bios == "awbios" ? "Atomiswave" : bios == "naomi2" ? "Sega - Naomi 2" : "Sega - Naomi";
 }
 
 std::string save_keys(const std::string &id, const std::string &set)
@@ -185,8 +265,8 @@ bool can_save(const std::string &id, const std::string &set)
 {
     if (id != "mame") return true;
     const std::lock_guard<std::mutex> lock(g_list_lock);
-    const auto s = load_list() ? g_sets.find(set) : g_sets.end();
-    return s != g_sets.end() && s->second.keeps;
+    const auto s = load_list() ? g_mame.sets.find(set) : g_mame.sets.end();
+    return s != g_mame.sets.end() && s->second.keeps;
 }
 bool nintendo_disc(const std::string &file, Match &m)
 {
@@ -595,6 +675,46 @@ static const char dc_keys[] =
     "bind11 = 12:btn_analog_up\nbind12 = 14:btn_analog_down\nbind13 = 13:btn_analog_left\nbind14 = 15:btn_analog_right\n"
     "bind15 = 43:btn_menu\nbind16 = 62:btn_quick_save_ram\nbind17 = 66:btn_jump_state_ram\n\n"
     "[emulator]\ndead_zone = 10\nmapping_name = Keyboard\nrumble_power = 100\nsaturation = 100\nversion = 4\n";
+/* The same for an arcade board: A S D and Z X C are its buttons 1 to 6, 5 is a coin and 1 is Start, as in the other arcade
+   games, 9 is the service button and F2 the board's test menu; Q and W are the pedals of a driving game. */
+static const char naomi_keys[] =
+    "[analog]\n\n[combo]\n\n[digital]\n"
+    "bind0 = 4:btn_a\nbind1 = 22:btn_b\nbind2 = 7:btn_x\nbind3 = 29:btn_y\nbind4 = 27:btn_dpad2_up\nbind5 = 6:btn_dpad2_down\n"
+    "bind6 = 30:btn_start\nbind7 = 82:btn_dpad1_up\nbind8 = 81:btn_dpad1_down\nbind9 = 80:btn_dpad1_left\nbind10 = 79:btn_dpad1_right\n"
+    "bind11 = 12:btn_analog_up\nbind12 = 14:btn_analog_down\nbind13 = 13:btn_analog_left\nbind14 = 15:btn_analog_right\n"
+    "bind15 = 43:btn_menu\nbind16 = 62:btn_quick_save_ram\nbind17 = 66:btn_jump_state_ram\nbind18 = 34:btn_d\nbind19 = 38:btn_c\nbind20 = 59:btn_z\n"
+    "bind21 = 20:btn_trigger_left\nbind22 = 26:btn_trigger_right\n\n"
+    "[emulator]\ndead_zone = 10\nmapping_name = Keyboard\nrumble_power = 100\nsaturation = 100\nversion = 4\n";
+/* the player's file under another name: a link to it, or a copy where the drive has no links */
+static void link_file(const std::string &from, const std::string &to)
+{
+    std::error_code x;
+    const fs::path t = fs::u8path(to);
+    fs::create_directories(t.parent_path(), x);
+    fs::remove(t, x);
+    x.clear();
+    fs::create_hard_link(fs::u8path(from), t, x);
+    if (x) { x.clear(); fs::copy_file(fs::u8path(from), t, fs::copy_options::overwrite_existing, x); }
+}
+/* Flycast knows an arcade game by the name of its ZIP, and looks for the ZIP it shares files with beside it: one that is
+   called otherwise gets a link with the right name. The BIOS that the launcher keeps goes where Flycast looks for one */
+static std::string flycast_file(const std::string &own, const std::string &set, const std::string &file)
+{
+    std::string also, bios;
+    {
+        const std::lock_guard<std::mutex> lock(g_list_lock);
+        const auto it = load_list() ? g_flycast.sets.find(set) : g_flycast.sets.end();
+        if (it != g_flycast.sets.end()) { also = it->second.also; bios = it->second.bios; }
+    }
+    std::error_code x, y;
+    if (const std::string kept = bios_file(bios), to = own + "/data/" + bios + ".zip"; !bios.empty() && there(kept) && fs::file_size(fs::u8path(to), x) != fs::file_size(fs::u8path(kept), y)) link_file(kept, to);
+    const fs::path p = fs::u8path(file);
+    if (p.stem().u8string() == set) return file;
+    const std::string more = (p.parent_path() / fs::u8path(also + ".zip")).u8string();
+    if (!also.empty() && there(more)) link_file(more, own + "/roms/" + also + ".zip");
+    link_file(file, own + "/roms/" + set + ".zip");
+    return own + "/roms/" + set + ".zip";
+}
 /* It puts a picture of the screen into what it saves: "FLYSAVE1", a date, a version, the picture's size, the picture (PNG) */
 static std::string dc_picture(const std::string &dir)
 {
@@ -1128,10 +1248,12 @@ std::vector<std::string> program(const std::string &engine, const std::string &s
     }
     const auto *e = find(engine);
     const std::string own = home(engine), base = folder(*e);
-    if (engine == "dc") {
+    if (engine == "dc" || engine == "naomi") {
         if (!lay_out(base, own)) return {};
         write_once(own + "/emu.cfg", dc_settings);
         write_once(own + "/mappings/SDL_Keyboard.cfg", dc_keys);
+        write_once(own + "/mappings/SDL_Keyboard_arcade.cfg", naomi_keys);
+        const std::string game = engine == "naomi" ? flycast_file(own, set, file) : file;
         /* What it saves is called as the game's file is, and two games may be called the same ("disc.gdi"): each game has
            its folder. When the game is closed it saves where it is, and Continue starts there. These are told for this
            start only: its own settings file stays the player's. */
@@ -1140,7 +1262,7 @@ std::vector<std::string> program(const std::string &engine, const std::string &s
         fs::create_directories(fs::u8path(states), x);
         std::replace(states.begin(), states.end(), '\\', '/');
         return { own + "/" + e->program, "-config", "config:Dreamcast.SavestatePath=\"" + states + "\",config:Dreamcast.AutoSaveState=yes,config:Dreamcast.AutoLoadState="
-                 + std::string(go_on ? "yes" : "no") + ",window:fullscreen=" + (fullscreen ? "yes" : "no"), file };
+                 + std::string(go_on ? "yes" : "no") + ",window:fullscreen=" + (fullscreen ? "yes" : "no"), game };
     }
     if (engine == "scummvm") return adventures::command(base + "/" + e->program, set, file, fullscreen, go_on);
     if (engine == "msx") return msx_command(base + "/" + e->program, own, set, file, fullscreen, go_on);
@@ -1184,13 +1306,8 @@ std::vector<std::string> program(const std::string &engine, const std::string &s
         const std::string state = own + "/states/" + set + "/auto.sta";
         if (!go_on) { fs::remove(fs::u8path(state + ".before"), x); fs::rename(fs::u8path(state), fs::u8path(state + ".before"), x); }   /* (a new start; what was kept stays beside it) */
         std::string roms = fs::u8path(file).parent_path().u8string();
-        if (lower(fs::u8path(file).stem().u8string()) != set) {   /* MAME looks for the set's own name: a link to the player's file, or a copy */
-            const fs::path to = fs::u8path(own + "/roms/" + set + ".zip");
-            fs::create_directories(to.parent_path(), x);
-            fs::remove(to, x);
-            x.clear();
-            fs::create_hard_link(fs::u8path(file), to, x);
-            if (x) { x.clear(); fs::copy_file(fs::u8path(file), to, fs::copy_options::overwrite_existing, x); }
+        if (lower(fs::u8path(file).stem().u8string()) != set) {   /* MAME looks for the set's own name */
+            link_file(file, own + "/roms/" + set + ".zip");
             roms = own + "/roms;" + roms;
         }
         a.insert(a.end(), { set, "-rompath", roms, "-ctrlrpath", own + "/ctrlr", "-ctrlr", link.port ? "arcadegames-link" : "arcadegames", "-inipath", own, "-homepath", own, "-cfg_directory", own + "/settings",
@@ -1451,8 +1568,8 @@ std::string arcade_title(const std::string &set)
 {
     const std::lock_guard<std::mutex> l(g_list_lock);
     if (!load_list()) return "";
-    const auto it = g_sets.find(set);
-    return it == g_sets.end() ? "" : it->second.title;
+    const auto it = g_mame.sets.find(set);
+    return it == g_mame.sets.end() ? "" : it->second.title;
 }
 void match_note(const std::string &engine, const std::string &set, const std::string &why)
 {
@@ -1484,7 +1601,7 @@ std::string picture(const std::string &engine, const std::string &set)
 {
     if (!find(engine) && machines::find(engine)) return home(engine) + "/" + set + "/picture.bmp";
     if (engine == "psp") return psp::picture(set);
-    if (engine == "dc") return dc_picture(home(engine) + "/states/" + set);
+    if (engine == "dc" || engine == "naomi") return dc_picture(home(engine) + "/states/" + set);
     if (engine == "ps2") return ps2_picture(set);
     if (engine == "msx") { const std::string p = home(engine) + "/savestates/" + msx_name(set) + ".resume.png"; return there(p) ? p : ""; }   /* (openMSX puts one beside what it saves) */
     std::error_code x;

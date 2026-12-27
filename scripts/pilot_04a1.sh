@@ -31,7 +31,7 @@ done
 [[ -d $cores/licenses && -d $cores/source ]] || die "The engines of the older consoles have no licences or source: run bash scripts/build_cores.sh."
 engines=$neo/engines
 [[ -s $engines/mame/mame.exe && -s $engines/mame/arcade-games.tsv && -s $engines/dolphin/Dolphin.exe && -s $engines/n64/RMG.exe && -s $engines/nds/melonDS.exe && -s $engines/psp/PPSSPPWindows64.exe &&
-   -s $engines/dc/flycast.exe && -s $engines/ps2/pcsx2-qt.exe && -s $engines/scummvm/scummvm.exe && -s $engines/scummvm/adventure-files.tsv && -s $engines/msx/openmsx.exe ]] ||
+   -s $engines/dc/flycast.exe && -s $engines/dc/arcade-sets.tsv && -s $engines/ps2/pcsx2-qt.exe && -s $engines/scummvm/scummvm.exe && -s $engines/scummvm/adventure-files.tsv && -s $engines/msx/openmsx.exe ]] ||
     die "The engines are not all there: run bash scripts/get_engines.sh once (it adds those that are missing)."
 python=
 for lib in "${bin%/bin}"/lib/python3.*; do [[ -s $bin/lib${lib##*/}.dll && -s $bin/python.exe ]] && python=$lib; done
@@ -221,7 +221,7 @@ engines_start() {
         [[ -e engines/dolphin/$f ]] || die "Dolphin has no $f in $PWD"
     done
     for f in n64/{RMG.exe,portable.txt,Core/mupen64plus.dll,Plugin/GFX/mupen64plus-video-GLideN64.dll,Plugin/Input/RMG-Input.dll,platforms/qwindows.dll} nds/melonDS.exe \
-             dc/{flycast.exe,COPYING-GPL-2.0.txt} ps2/{pcsx2-qt.exe,Qt6Core.dll,QtPlugins/platforms/qwindows.dll,resources,docs/GPL.html,msvcp140.dll,vcruntime140.dll,vcruntime140_1.dll} \
+             dc/{flycast.exe,arcade-sets.tsv,COPYING-GPL-2.0.txt} ps2/{pcsx2-qt.exe,Qt6Core.dll,QtPlugins/platforms/qwindows.dll,resources,docs/GPL.html,msvcp140.dll,vcruntime140.dll,vcruntime140_1.dll} \
              scummvm/{scummvm.exe,adventure-files.tsv,COPYING.txt} msx/{openmsx.exe,share/machines,doc/GPL.txt}; do
         [[ -e engines/$f ]] || die "No engines/$f in $PWD"
     done
