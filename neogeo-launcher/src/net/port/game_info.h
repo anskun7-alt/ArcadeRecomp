@@ -5,11 +5,12 @@
 #include <string>
 
 extern "C" const char *ngl_net_game_id(void);    // "neogeo-kof97"
+extern "C" const char *ngl_net_title(void);      // what the friend and the public list see
 extern "C" const char *ngl_net_signature(void);  // the set's and the BIOS's checksums and the mode, as text
 
 namespace port {
 inline std::string PlayedId() { return ngl_net_game_id(); }
-inline std::string PlayedName() { return ngl_net_game_id(); }
+inline std::string PlayedName() { return ngl_net_title(); }
 } // namespace port
 
 #define GAME_ID "neogeo"

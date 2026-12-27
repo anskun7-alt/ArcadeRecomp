@@ -44,6 +44,16 @@ public:
     // and `shape` times as wide as it is tall (it is fitted in the video's size, black round it if its shape is not
     // the video's)
     void Picture(const uint32_t *pixels, int columns, int rows, float shape, int frames);
+    // (ArcadeRecomp: what is written over the pictures from the next one on (over_game.h), at the size one of that shape is
+    // fitted in, Fit: a part of it, at x, y, red in the low byte, the colours times their alpha)
+    struct Written {
+        int x = 0, y = 0, width = 0, height = 0;
+        std::vector<uint32_t> pixels;
+    };
+    void Write(std::shared_ptr<const Written> written) {
+        m_written = std::move(written);
+    }
+    void Fit(float shape, int &width, int &height) const;
     // The sound made since the last picture: the game's, two channels of 16 bits at `rate`; and the custom
     // soundtrack's, two channels of floats at its own rate (both mixed, as they are heard)
     void Sound(const int16_t *samples, size_t frames, int rate);
@@ -83,6 +93,7 @@ private:
         float shape = 1;
         int frames = 0;
         std::vector<int16_t> sound; // (at kRate, two channels)
+        std::shared_ptr<const Written> written;
     };
     static constexpr int kRate = 48000;
     void Run();
@@ -90,6 +101,7 @@ private:
     void Mix(std::vector<int16_t> &out, size_t frames);
     bool Finish();
 
+    std::shared_ptr<const Written> m_written;
     std::string m_path;
     int m_width = 0, m_height = 0;
     double m_fps = 0;

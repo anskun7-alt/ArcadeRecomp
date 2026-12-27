@@ -102,12 +102,15 @@ inline unsigned MenuHeld(const bool *keys, SDL_Gamepad *const *pads, int count) 
         held |= SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN) || y > kTilt ? kMenuDown : 0;
         held |= SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT) || x < -kTilt ? kMenuLeft : 0;
         held |= SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || x > kTilt ? kMenuRight : 0;
-        held |= SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_SOUTH) ? kMenuConfirm : 0;
-        held |= SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_EAST) ? kMenuBack : 0;
+        // (ArcadeRecomp: by what is printed on them, as in the launcher: on Nintendo's controllers A is at the right and X at
+        // the top)
+        const bool nintendo = SDL_GetGamepadButtonLabel(pad, SDL_GAMEPAD_BUTTON_EAST) == SDL_GAMEPAD_BUTTON_LABEL_A;
+        held |= SDL_GetGamepadButton(pad, nintendo ? SDL_GAMEPAD_BUTTON_EAST : SDL_GAMEPAD_BUTTON_SOUTH) ? kMenuConfirm : 0;
+        held |= SDL_GetGamepadButton(pad, nintendo ? SDL_GAMEPAD_BUTTON_SOUTH : SDL_GAMEPAD_BUTTON_EAST) ? kMenuBack : 0;
         held |= shoulderTabs && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) ? kMenuTabPrev : 0;
         held |= shoulderTabs && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) ? kMenuTabNext : 0;
-        held |= SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_WEST) ? kMenuDefault : 0;
-        held |= SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_NORTH) ? kMenuHotkey : 0;
+        held |= SDL_GetGamepadButton(pad, nintendo ? SDL_GAMEPAD_BUTTON_NORTH : SDL_GAMEPAD_BUTTON_WEST) ? kMenuDefault : 0;
+        held |= SDL_GetGamepadButton(pad, nintendo ? SDL_GAMEPAD_BUTTON_WEST : SDL_GAMEPAD_BUTTON_NORTH) ? kMenuHotkey : 0;
     }
     return held;
 }

@@ -1,111 +1,86 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// ArcadeRecomp addition (not cps2recomp's): the host's say in who plays an online match. See host_say.h.
+// ArcadeRecomp addition (not cps2recomp's): the host's say in who plays an online match, and the lobby. See host_say.h.
 #include "host_say.h"
+#include "netplay.h"
 
-#include <algorithm>
-#include <chrono>
-#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <vector>
+#include <utility>
 
 namespace arcaderecomp {
 namespace {
-struct Asker {
-    std::string key, name; // (where their hello came from; the name it gave)
-    int answer = 0;        // 0 not answered yet, 1 let in, -1 turned away
-    uint64_t heard = 0, answered = 0, since = 0;
-};
-std::vector<Asker> g_askers;
-int g_door = -1; // (-1: the environment not read yet; 0 ask, 1 open, 2 known, 3 only)
-std::string g_knownFile;
-bool g_canAsk = false, g_kick = false;
-std::vector<int> g_testAnswers;
-size_t g_testNext = 0;
-uint64_t g_testAfter = 1500, g_testKickAt = 0;
-constexpr uint64_t kAskerGone = 4000, kTurnedAwayFor = 60000;
+using ag::lobby::Door;
+bool g_kick = false;
+uint64_t g_testKickAt = 0;
 
-uint64_t ClockMs() {
-    using namespace std::chrono;
-    return static_cast<uint64_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
-}
-void Setup() {
-    if (g_door >= 0) return;
-    const char *door = std::getenv("ARCADERECOMP_NET_DOOR");
-    g_door = !door ? 1 : !strcmp(door, "ask") ? 0 : !strcmp(door, "known") ? 2 : !strcmp(door, "only") ? 3 : 1;
-    if (const char *known = std::getenv("ARCADERECOMP_NET_KNOWN")) g_knownFile = known;
-    if (const char *answers = std::getenv("ARCADERECOMP_NET_TEST_ANSWERS")) {
-        for (const char *c = answers; *c; c++) {
-            if (*c == 'y' || *c == 'n') g_testAnswers.push_back(*c == 'y' ? 1 : -1);
+ag::lobby::Lobby<port::Netplay> &Room() {
+    static ag::lobby::Lobby<port::Netplay> room = [] {
+        ag::lobby::Lobby<port::Netplay> made;
+        const auto said = [](const char *name) {
+            const char *value = std::getenv(name);
+            return std::string(value ? value : "");
+        };
+        const std::string rule = said("ARCADERECOMP_NET_DOOR");
+        made.door.rule = rule == "ask" ? Door::ASK : rule == "known" ? Door::KNOWN : rule == "only" ? Door::ONLY : Door::OPEN;
+        made.door.friends = said("ARCADERECOMP_NET_KNOWN");
+        made.door.answers = said("ARCADERECOMP_NET_TEST_ANSWERS");
+        if (const std::string ms = said("ARCADERECOMP_NET_TEST_ANSWER_MS"); !ms.empty()) {
+            made.door.answer_ms = static_cast<uint64_t>(std::atoll(ms.c_str()));
         }
-    }
-    if (const char *ms = std::getenv("ARCADERECOMP_NET_TEST_ANSWER_MS")) g_testAfter = static_cast<uint64_t>(atoll(ms));
-    if (const char *at = std::getenv("ARCADERECOMP_NET_TEST_KICK_AT")) g_testKickAt = static_cast<uint64_t>(atoll(at));
-    g_canAsk = !g_testAnswers.empty();
-    if (door) {
-        static const char *const kSaid[] = {"the host is asked about each player", "anyone with the code comes in",
-                                            "friends come straight in, the host is asked about the others", "only friends come in"};
-        fprintf(stderr, "online: the room: %s%s\n", kSaid[g_door], g_testAnswers.empty() ? "" : " (test answers)");
-    }
+        g_testKickAt = static_cast<uint64_t>(std::atoll(said("ARCADERECOMP_NET_TEST_KICK_AT").c_str()));
+        made.door.can_ask = false;
+        if (!rule.empty()) {
+            static const char *const kSaid[] = {"the host is asked about each player", "anyone with the code comes in",
+                                                "friends come straight in, the host is asked about the others", "only friends come in"};
+            fprintf(stderr, "online: the room: %s%s\n", kSaid[made.door.rule], made.door.answers.empty() ? "" : " (test answers)");
+        }
+        return made;
+    }();
+    return room;
 }
-std::string Lower(std::string s) {
-    for (char &c : s) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-    return s;
+} // namespace
+
+int LobbyMost() {
+    const char *most = std::getenv("ARCADERECOMP_NET_LOBBY");
+    const int n = most ? std::atoi(most) : 0;
+    return n < 2 ? 0 : std::min(n, 4);
 }
-// (the other player's own text: letters, digits and a few signs only, and not long)
-std::string ShownName(const std::string &name) {
-    std::string shown;
-    for (char c : name) {
-        if (shown.size() < 16 && (isalnum(static_cast<unsigned char>(c)) || c == ' ' || c == '-' || c == '_' || c == '.' || c == '#')) shown += c;
-    }
-    return shown;
+
+void LobbyBegin(bool hosting, int most, std::function<void(int)> places) {
+    Room().set_places = std::move(places);
+    Room().begin(hosting, most > 0, most);
 }
-bool Known(const std::string &name) {
-    if (name.empty() || g_knownFile.empty()) return false;
-    FILE *f = fopen(g_knownFile.c_str(), "r");
-    if (!f) return false;
-    char line[128];
-    bool found = false;
-    while (!found && fgets(line, sizeof line, f)) {
-        std::string one(line);
-        while (!one.empty() && (one.back() == '\n' || one.back() == '\r' || one.back() == ' ')) one.pop_back();
-        found = !one.empty() && Lower(one) == Lower(name);
-    }
-    fclose(f);
-    return found;
+
+ag::lobby::View LobbyView(const port::Netplay &net) {
+    return Room().view(net, net.code);
 }
+
+void LobbyDo(port::Netplay &net, const ag::lobby::Choice &choice) {
+    Room().act(net, choice);
+}
+
+bool LobbyStep(port::Netplay &net) {
+    Room().step(net);
+    return !Room().closed;
 }
 
 void DoorCanAsk(bool can) {
-    Setup();
-    g_canAsk = can || !g_testAnswers.empty();
+    Room().door.can_ask = can || !Room().door.answers.empty() || Room().script.any();
 }
 
-const char *DoorAsking() {
-    static std::string name;
-    Setup();
-    if (g_door == 1 || g_door == 3) return nullptr;
-    const uint64_t now = ClockMs();
-    std::erase_if(g_askers, [&](const Asker &a) { return a.answer == 0 && now - a.heard > kAskerGone; });
-    for (const Asker &a : g_askers) {
-        if (a.answer == 0) {
-            name = a.name;
-            return name.c_str();
-        }
-    }
-    return nullptr;
+bool DoorAsks() {
+    return !Room().door.waiting().empty();
 }
 
-void DoorAnswer(bool letIn) {
-    for (Asker &a : g_askers) {
-        if (a.answer == 0) {
-            a.answer = letIn ? 1 : -1;
-            a.answered = ClockMs();
-            fprintf(stderr, "online: the host %s %s\n", letIn ? "let in" : "turned away", a.name.empty() ? "a player" : a.name.c_str());
-            return;
-        }
-    }
+bool FromLauncher() {
+    static const bool from = std::getenv("ARCADERECOMP_NET_DOOR") != nullptr;
+    return from;
+}
+
+std::string LauncherName() {
+    const char *name = std::getenv("ARCADERECOMP_NET_NAME");
+    return name ? name : "";
 }
 
 void DoorKick() {
@@ -114,68 +89,22 @@ void DoorKick() {
 }
 
 void DoorRemember(const std::string &name) {
-    Setup();
-    const std::string shown = ShownName(name);
-    // (only a name with its tag, "Ali#7K2Q": a bare name anyone could type)
-    if (g_knownFile.empty() || shown.find('#') == std::string::npos || Known(shown)) return;
-    if (FILE *f = fopen(g_knownFile.c_str(), "a")) {
-        fprintf(f, "%s\n", shown.c_str());
-        fclose(f);
-        fprintf(stderr, "online: %s is now among the people you have played with\n", shown.c_str());
-    }
+    Room().door.remember(name);
 }
 
 void DoorTestFrame(uint64_t frame) {
-    Setup();
     if (g_testKickAt && frame == g_testKickAt) DoorKick();
 }
 
-int Admit(const std::string &name, const std::string &from) {
-    Setup();
-    if (g_door == 1) return 1;
-    const uint64_t now = ClockMs();
-    const std::string shown = ShownName(name);
-    if (g_door >= 2) {
-        static std::string said;
-        const bool known = Known(shown);
-        if (said != from + (known ? "+" : "-")) {
-            said = from + (known ? "+" : "-");
-            if (known) fprintf(stderr, "online: %s has played with you before: let in\n", shown.c_str());
-            else if (g_door == 3) fprintf(stderr, "online: %s has not played with you before: turned away\n", shown.empty() ? "a player" : shown.c_str());
-        }
-        if (known) return 1;
-        if (g_door == 3) return -2;
-    }
-    if (!g_canAsk) return 1; // (no screen to ask on: as before)
-    for (Asker &a : g_askers) {
-        if (a.key != from) continue;
-        a.heard = now;
-        if (a.answer == 0 && g_testNext < g_testAnswers.size() && now - a.since >= g_testAfter) {
-            a.answer = g_testAnswers[g_testNext++];
-            a.answered = now;
-            fprintf(stderr, "online: the host %s %s (test)\n", a.answer > 0 ? "let in" : "turned away", a.name.empty() ? "a player" : a.name.c_str());
-        }
-        if (a.answer < 0 && now - a.answered > kTurnedAwayFor) { // (they may ask again now)
-            a.answer = 0;
-            a.since = now;
-            a.name = shown;
-            fprintf(stderr, "online: %s asks to join again\n", shown.empty() ? "a player" : shown.c_str());
-        }
-        return a.answer;
-    }
-    if (g_askers.size() >= 16) return -1;
-    Asker a;
-    a.key = from;
-    a.name = shown;
-    a.heard = a.since = now;
-    g_askers.push_back(a);
-    fprintf(stderr, "online: %s asks to join\n", shown.empty() ? "a player" : shown.c_str());
-    return 0;
+int Admit(const std::string &name, const std::string &from, uint64_t who, bool room) {
+    return Room().door.admit(name, from, who, room);
+}
+
+void AskerLeft(const std::string &from) {
+    Room().door.left(from);
 }
 
 bool KickAsked() {
-    const bool asked = g_kick;
-    g_kick = false;
-    return asked;
+    return std::exchange(g_kick, false);
 }
-}
+} // namespace arcaderecomp

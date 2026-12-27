@@ -1,8 +1,8 @@
 # Arcade Games | Alpha 4 development
 
-**[Start here: what works, what does not, and what is next](docs/STATUS.md)** · [Testing guide](docs/TESTING-GUIDE.md) · [Development plan and handoff](docs/ALPHA-4-HANDOFF.md) · [Shareable PDF, rev 1.6](docs/Arcade-Games-Development-Plan.pdf) · [Engines](docs/ENGINES.md) · [Windows pilot instructions](scripts/PILOT-04A1.md)
+**[Start here: what works, what does not, and what is next](docs/STATUS.md)** · [Testing guide](docs/TESTING-GUIDE.md) · [Development plan and handoff](docs/ALPHA-4-HANDOFF.md) · [Shareable PDF, rev 1.8](docs/Arcade-Games-Development-Plan.pdf) · [Engines](docs/ENGINES.md) · [Windows pilot instructions](scripts/PILOT-04A1.md)
 
-On `yuri/alpha-4`, players add their own game files and press Play: Neo Geo, 63 Capcom games, other arcade games, PlayStation, Wii, GameCube, Nintendo 64, Nintendo DS, and 16 older consoles from the Atari 2600 to the Game Boy Advance. Everything that plays them is in the test package, which is sent to testers and is not on GitHub. It is a test version, not a release: the status page says what was really tested.
+On `yuri/alpha-4`, players add their own game files and press Play: Neo Geo, 63 Capcom games, other arcade games, PlayStation, Wii, GameCube, Nintendo 64, Nintendo DS, PSP, and 16 older consoles from the Atari 2600 to the Game Boy Advance. Everything that plays them is in the test package, which is sent to testers and is not on GitHub. It is a test version, not a release: the status page says what was really tested.
 
 **Players:** [Alpha 3 Windows testing release](https://github.com/YuriBoyka-web47/ArcadeRecomp/releases/tag/v0.6.1-alpha.3) predates this pilot. GitHub's source ZIP is not a playable build. Supply your own lawful games and any required BIOS.
 

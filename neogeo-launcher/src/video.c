@@ -9,6 +9,7 @@
 #include <string.h>
 #include <stdlib.h>
 static int watch_vram = -1;
+static int raster_writes;      /* sprites changed while the middle of the picture was drawn (see wide_v) */
 /* diagnostics: NGL_LSPCLOG=prefix:F[:N] records frame F (and the next N-1) for the LSPC simulation (tools/lspc_sim): prefix.vram
    (VRAM at the start of the frame), prefix.lo (zoom table), prefix.wr (LSPC register writes with line and
    pixel) and prefix.spr (the sprites drawn per line) */
@@ -24,6 +25,17 @@ static void vram_retime(int idx, int pos);
 
 /* byte k of a tile row -> bit plane spr_plane[k]; can be overridden via NGL_SPR_PLANES (diagnostics) */
 static int spr_plane[4] = { 1, 0, 3, 2 };  /* NGCD: words byte-swapped compared to the cartridge format */
+
+static uint64_t plane_bits[4][256];        /* byte k of a tile row -> its eight pixels, a byte each (pixel 0 lowest) */
+static void build_planes(void)
+{
+    for (int k = 0; k < 4; k++)
+        for (int v = 0; v < 256; v++) {
+            uint64_t r = 0;
+            for (int s = 0; s < 8; s++) r |= (uint64_t)(((v >> s) & 1) << spr_plane[k]) << (8 * s);
+            plane_bits[k][v] = r;
+        }
+}
 
 static uint32_t color_lut[0x10000];
 static uint8_t  hzoom_mask[16][16];  /* [zoom][source pixel] = visible? */
@@ -79,6 +91,7 @@ void video_init(const char *lo_rom_path)
         memcpy(spr_plane, cart_planes, sizeof spr_plane);
     }
     if (pl && strlen(pl) == 4) for (int k = 0; k < 4; k++) spr_plane[k] = pl[k] - '0';
+    build_planes();
     extern bool cart_have_lo;
     bool ok = ng->sys == SYS_AES && cart_have_lo;   /* cartridge: table already from the set */
     if (!ok && lo_rom_path) {
@@ -130,6 +143,7 @@ void video_lspc_write(uint32_t a, uint16_t v)
             port_log("VRAM[%04x]=%04x PC=%06x frame %llu line %d\n", ng->vram_addr, v, cpu_debug_pc(), (unsigned long long)ng->frame, ng->vpos);
         last_wlog = vram_log(ng->vram_addr, pos);
         ng->vram[ng->vram_addr] = v;
+        if ((ng->vram_addr & 0x8000) && ng->vpos > 110 && ng->vpos < 200) raster_writes += !ngl_quiet;
         ng->vram_addr = (uint16_t)((ng->vram_addr & 0x8000) | ((ng->vram_addr + ng->vram_mod) & 0x7FFF));
         break;
     case 0x4: ng->vram_mod = v; break;
@@ -163,13 +177,22 @@ void video_end_frame(void)
 }
 
 /* ---------- pixel decoding -------------------------------------------- */
-static inline int spr_pixel(const uint8_t *tile, int x, int y)
+/* row y of a sprite's tile into the line buffer from screen x on (blocks of 8x8: right half first, then the left) */
+static inline void spr_row(uint16_t *line, int x, int zoom_x, const uint8_t *tile, int y, bool hflip, uint16_t pbase)
 {
-    int blk = (x < 8 ? 2 : 0) + (y >= 8 ? 1 : 0);
-    const uint8_t *p = tile + blk * 32 + (y & 7) * 4;
-    int s = x & 7;
-    return ((p[0] >> s) & 1) << spr_plane[0] | ((p[1] >> s) & 1) << spr_plane[1] |
-           ((p[2] >> s) & 1) << spr_plane[2] | ((p[3] >> s) & 1) << spr_plane[3];
+    const uint8_t *r = tile + (y >= 8 ? 32 : 0) + (y & 7) * 4, *l = r + 64;
+    const uint64_t a = plane_bits[0][l[0]] | plane_bits[1][l[1]] | plane_bits[2][l[2]] | plane_bits[3][l[3]],
+                   b = plane_bits[0][r[0]] | plane_bits[1][r[1]] | plane_bits[2][r[2]] | plane_bits[3][r[3]];
+    if (!(a | b)) return;
+    const uint8_t *mask = hzoom_mask[zoom_x];
+    pbase |= 0x8000;
+    for (int i = 0; i < 16; i++) {
+        if (!mask[i]) continue;
+        const int sx = hflip ? 15 - i : i;
+        const int c = (int)((sx < 8 ? a >> (8 * sx) : b >> (8 * (sx - 8))) & 15);
+        if (c) line[x & 0x1FF] = (uint16_t)(pbase | c);
+        x++;
+    }
 }
 
 static inline int fix_pixel(const uint8_t *tile, int x, int y)
@@ -360,6 +383,7 @@ static void parse_line(int vpos)
 #define RING_NONE (-0x40000000)
 #define RING_KEEP 240
 #define WIDE_HOLD 40
+#define WIDE_BLANK 8                      /* a picture of one colour for longer than this: the scene is over */
 #define OWN_MAX 48
 typedef struct {
     int base;                            /* first of the layer's sprites, 0 = unused */
@@ -394,6 +418,14 @@ static int wide_shift, wide_m;                    /* this frame: sideways move, 
 static bool wide_was_live;
 int video_wide_w = SCREEN_W;
 bool video_wide_live = false;
+/* the picture of the frame about to be drawn, looked at before (wide_side.c); NULL: the VRAM as it is while the lines are
+   drawn. A game that changes its sprites in the middle of the picture is drawn from the VRAM in any case. */
+static const uint16_t *wide_v;
+static bool wide_ready;                           /* wide_stage and wide_rest are done for this frame */
+static int wide_raster;
+static const uint16_t *fix_v;                     /* the FIX map that is looked at: NULL = the VRAM */
+#define WV(a) ((wide_v ? wide_v : ng->vram)[a])
+#define FV(a) ((fix_v ? fix_v : ng->vram)[a])
 
 /* ---------- ArcadeRecomp, the HUD in the wider view -----------------------
  * The stage may be shown moved sideways (wide_shift) and reaches further than the picture of 320. What the game
@@ -414,7 +446,7 @@ bool video_wide_live = false;
  * they keep their distance to the edge whatever the window's shape); the middle stays in the middle. A bar that
  * runs through the middle (a life bar into the timer) is cut beside its middle piece, and the cut is filled with
  * the bar's own last column. Without video_wide_hud everything stays in the middle, at rest. */
-#define HUD_KEYS 96
+#define HUD_KEYS MAX_SPRITES               /* a chain each (a text may be some thirty of them) */
 #define HUD_TRAVEL 24
 #define HUD_KEEP 3600
 #define HUD_BANNER 144
@@ -433,12 +465,10 @@ static int hud_top_ring;                          /* the last sprite of the stag
 static uint16_t hudbuf[2][512];
 static uint16_t hud_list[4][HUD_PER_LINE + 1];
 static uint16_t fixline[SCREEN_W];                /* the FIX layer's pixels of the line just made, 0 = none */
-static uint8_t fix_grp[40];                       /* its columns in this row: 1 left, 2 middle, 3 right, 4 not shown */
-static int8_t fix_off[40];                        /* and how many pixels further right than that (the pair of names) */
-static int fix_cut_l, fix_cut_r;                  /* a bar cut at these screen x (-1: none): filled from the column beside */
-static bool fix_full_l, fix_full_r;               /* the row is filled from edge to edge and ends in a plain tile there:
-                                                     that tile goes on to the wider picture's edge (the game blanks the
-                                                     screen with such rows between two scenes) */
+static uint8_t fx_grp[32][40];                    /* its cells: 0 empty, 1 left, 2 middle, 3 right, 4 not shown */
+static int8_t fx_off[32][40];                     /* and how many pixels further right than that (the pair of names) */
+static short fx_cut[32][2];                       /* a bar cut at these screen x (-1: none): filled from the column beside */
+static uint16_t fx_fill[32][2];                   /* a row blank from its edge on: this goes on to the wider picture's edge */
 int video_wide_hud = 1;
 
 /* A screen without a stage (choosing fighters, their order): the screen's background goes on to the sides, and
@@ -468,6 +498,16 @@ static int back_top;                              /* the background's last sprit
    its sprites hole_n0..hole_n1 are drawn once more into holebuf; hole_x: the screen x of its last column on that
    side. hole_n0 = 0: none. */
 static int hole_n0[2], hole_n1[2], hole_x[2];
+/* test: NGL_WIDE_LOG=file - a line per frame, see wide_log */
+static FILE *test_log; static bool test_asked;
+static int test_torn;                             /* pieces of the FIX layer torn apart */
+/* Of the picture being drawn, for wide_decide: dots left open at each side in lines in which the game's own picture shows
+   something all along that edge; how many such lines there are; dots at the outer edge of a plain background that have
+   another colour than the one that goes on beside it; with nothing to show wider, lines that are not plain at that edge.
+   seen_*: what the last whole picture was like */
+static int open_dots[2], edge_lines[2], seam_dots, seam_lines[2];
+static bool wide_draw, seen_plain, seen_edges;
+#define SEAM_EDGE 16
 static uint16_t holebuf[2][2][512];
 static uint16_t hole_list[2][4][33];
 static int back_d;                                /* how far the figures step apart */
@@ -498,7 +538,9 @@ static int cols_at(const uint16_t *v, int n)
         if ((v[0x8400 + n + len] >> 7) != ((x + 16 * len) & 0x1FF)) break;
         len++;
     }
-    if (n + len < MAX_SPRITES && (v[0x8200 + n + len] & 0x40)) len--;   /* the last one heads a chain: not a column */
+    /* the last one heads a chain: not a column. But 32 of them are a whole ring, whatever stands behind it (Metal Slug:
+       a chain that is not in use) */
+    if (len < 32 && n + len < MAX_SPRITES && (v[0x8200 + n + len] & 0x40)) len--;
     return len;
 }
 static int ring_at(const uint16_t *v, int n)
@@ -660,6 +702,20 @@ static int ring_update(Ring *r, const uint16_t *v, bool *anew)
     return d;
 }
 
+/* The layer has more columns than it was taken for: it was found while the game was still setting it up, some of its
+   sprites not in place yet. */
+static void ring_grow(Ring *r, const uint16_t *v, int n)
+{
+    for (int j = r->n; j < n; j++) {
+        int sx = ring_x(j * 16 - r->scroll, -96);
+        r->held[j] = floor16(r->scroll + sx);
+        r->doubt[j] = sx < 0 || sx > SCREEN_W - 16 || !(v[0x8200 + r->base + j] & 0x3F);
+        memcpy(r->seen[j], &v[(r->base + j) * 64], sizeof r->seen[0]);
+        ring_store(r, r->held[j], r->seen[j], !r->doubt[j]);
+    }
+    r->n = n;
+}
+
 /* how many pixels beside the screen the layer is known, left and right */
 static void ring_reach(const Ring *r, int *left, int *right)
 {
@@ -679,6 +735,413 @@ static void ring_shown(Ring *r, int *left, int *right)
     a = floor16(r->scroll - *left) - r->origin; b = floor16(r->scroll + SCREEN_W + *right - 1) - r->origin;
     if (*left < 160 && a >= 0 && a < RING_COLS && !r->shown[a]) *left -= 16;
     if (*right < 160 && b >= 0 && b < RING_COLS && !r->shown[b]) *right -= 16;
+}
+
+/* is a sprite tile more than a few dots? (Metal Slug's empty tile has one, in a corner) */
+static bool tile_filled(uint32_t tile)
+{
+    static uint8_t *seen; static uint32_t tiles; static const uint8_t *of;
+    const bool cart = ng->sys == SYS_AES;
+    const uint32_t count = cart ? ng->crom_size / 128 : 0x8000;
+    const uint8_t *all = cart ? ng->crom : ng->spr;
+    if (!all || !count) return true;
+    if (tile >= count) { uint32_t mask = 1; while (mask < count) mask <<= 1; tile &= mask - 1; if (tile >= count) return false; }
+    if (cart && (of != all || tiles != count)) { free(seen); seen = calloc(count, 1); tiles = count; of = all; }
+    if (cart && seen && seen[tile]) return seen[tile] == 2;
+    int dots = 0;
+    for (int i = 0; i < 128; i += 4) { const uint8_t *b = &all[tile * 128 + i]; dots += __builtin_popcount((unsigned)(b[0] | b[1] | b[2] | b[3])); }
+    if (cart && seen) seen[tile] = dots >= 48 ? 2 : 1;
+    return dots >= 48;
+}
+
+/* How far the stage as a whole goes on beside the screen: up to where more than a third of what the picture shows at that
+   edge has nothing beside it, in none of the layers. (At the end of a stage, and in a picture that is no wider than the
+   screen, some games fill the rest of a layer with empty tiles.) A layer that is not known further out is no end here
+   (ring_reach), nor is one of fewer than 32 columns (Ring.own). To the dot: the edge of the layer that ends there. */
+#define COVER_N 80                        /* 8 dots each, from screen x -160 on; a bit for each 16 lines */
+static void stage_cover(const uint16_t *v, int *left, int *right)
+{
+    static uint16_t cov[RING_MAX][COVER_N], all[COVER_N];
+    memset(cov, 0, sizeof cov); memset(all, 0, sizeof all);
+    *left = *right = 160;
+    for (int k = 0; k < RING_MAX; k++) {
+        const Ring *r = &rings[k];
+        if (!r->base || !r->found || !r->rows) continue;
+        const int y = 0x200 - r->y;
+        for (int c = floor16(r->scroll - 160); c * 16 - r->scroll < 480; c++) {
+            const int x = c * 16 - r->scroll, i = c - r->origin;
+            const uint16_t *t = (r->periodic && r->n == 32) || ((c & 31) < r->n && r->held[c & 31] == c) ? &v[(r->base + (c & 31)) * 64]
+                              : i >= 0 && i < RING_COLS && r->known[i] ? r->tiles[i] : NULL;
+            uint16_t m = t ? 0 : 0x3FFF;
+            for (int j = 0; t && j < SCREEN_H / 16; j++) {
+                const int row = ((FIRST_VIS_LINE + 16 * j + 8 - y) & 0x1FF) >> 4;
+                if ((row < r->rows || r->rows > 32) && tile_filled(t[row * 2] | (uint32_t)(t[row * 2 + 1] & 0xF0) << 12)) m |= (uint16_t)(1 << j);
+            }
+            for (int at = x + 160 + 3 >= 0 ? (x + 160 + 3) / 8 : 0; at < COVER_N && at * 8 - 156 < x + 16; at++) if (at * 8 - 156 >= x) cov[k][at] = m;
+        }
+        if (r->n != 32 && !r->periodic) {
+            for (int at = 0; at < 21; at++) cov[k][at] = cov[k][21] | cov[k][22];
+            for (int at = 59; at < COVER_N; at++) cov[k][at] = cov[k][57] | cov[k][58];
+        }
+        for (int at = 0; at < COVER_N; at++) all[at] |= cov[k][at];
+    }
+    for (int e = 0; e < 2; e++) {
+        const uint16_t ref = e ? all[57] | all[58] : all[21] | all[22];
+        const int total = __builtin_popcount(ref), step = e ? 1 : -1;
+        if (total < 4) continue;
+        for (int at = e ? 59 : 20; at >= 0 && at < COVER_N; at += step) {
+            if (__builtin_popcount(ref & ~all[at]) * 3 <= total) continue;
+            const int in = (at - step) * 8 - 156;                     /* the last place where it is still there */
+            int most = -1, edge = in + 4 * step;
+            for (int k = 0; k < RING_MAX; k++) {
+                const Ring *r = &rings[k];
+                const int lost = __builtin_popcount(ref & cov[k][at - step] & ~cov[k][at]);
+                if (r->base && r->found && r->rows && lost > most) { most = lost; edge = floor16(r->scroll + in) * 16 - r->scroll + (e ? 16 : 0); }
+            }
+            if (e) *right = edge - SCREEN_W; else *left = -edge;
+            break;
+        }
+    }
+}
+
+static const uint16_t *wide_looked;               /* the picture wide_stage looked at */
+
+/* ---------- ArcadeRecomp, beside the screen --------------------------------
+ * wide_side.c lets the game make the same picture once more with its camera moved to one side. Both pictures are taken
+ * apart into columns of 16 pixels (all that is no layer of the stage) and compared: a column with the same tiles at the
+ * same height that lies as far off as the stage moved belongs to the stage; one at the same place is of the game's
+ * display. One that only the moved picture has stands beside the screen: moved back it is drawn there, right after the
+ * column drawn before it (extra). And a column that lies beside the screen in the game's own picture, but not in the
+ * moved one, is something put aside, not to be seen: hidden. */
+#define EXTRA_MAX 128
+#define EXTRA_AGE 8
+enum { SIDE_LOST, SIDE_MOVED, SIDE_STILL, SIDE_OTHER, SIDE_PARTLY };
+typedef struct { short n, x, to, next, dx; uint16_t y; uint8_t rows, zx, zy, how; uint32_t hash; } SideCol;   /* x: 0..511 */
+typedef struct {
+    uint16_t t[64]; short x, after, next; uint16_t y; uint8_t rows, zx, zy;
+    bool tied; uint8_t own_rows; uint32_t own_hash; short own_x; uint16_t own_y;   /* the column of the game's own picture it belongs to (side_moves) */
+} Extra;
+static SideCol side_a[MAX_SPRITES], side_b[MAX_SPRITES];
+static int side_na;
+static uint8_t side_kind[MAX_SPRITES]; static bool side_known;   /* this picture's sprites, if a moved one was compared */
+static Extra extra[2][EXTRA_MAX]; static int nextra[2], extra_age[2], extra_ground[2], extra_place[2];
+static short extra_first[MAX_SPRITES];            /* the first of those drawn after sprite n (0: before all): 1 + e * EXTRA_MAX + i, 0 none */
+static uint32_t hide_hash[2][32]; static int nhide[2];
+static uint8_t wide_hide[MAX_SPRITES];
+static int side_need[2];
+
+static inline int side_diff(int d) { return ((d + 256) & 0x1FF) - 256; }
+
+static int side_cols(const uint16_t *v, SideCol *c)
+{
+    int nc = 0, x = 0, y = 0, rows = 0, zx = 0, zy = 0;
+    for (int n = 1; n < MAX_SPRITES; n++) {
+        const uint16_t s3 = v[0x8200 + n], s2 = v[0x8000 + n];
+        if (s3 & 0x40) x += zx + 1;
+        else { x = v[0x8400 + n] >> 7; y = (0x200 - (s3 >> 7)) & 0x1FF; rows = s3 & 0x3F; zy = s2 & 0xFF; }
+        zx = (s2 >> 8) & 0xF;
+        if (!rows || wide_of_ring[n]) continue;
+        const uint16_t *t = &v[n * 64];
+        uint32_t h = (uint32_t)(rows << 12 | zx << 8 | zy) * 2654435761u;
+        for (int j = 0; j < (rows > 32 ? 64 : rows * 2); j += 2) h = (h ^ (h >> 15) ^ (t[j] | (uint32_t)t[j + 1] << 16)) * 2246822519u;
+        c[nc++] = (SideCol){ .n = (short)n, .x = (short)(x & 0x1FF), .to = -1, .y = (uint16_t)y, .rows = (uint8_t)rows, .zx = (uint8_t)zx, .zy = (uint8_t)zy, .hash = h ^ (h >> 16) };
+    }
+    return nc;
+}
+
+static short side_head[1024];
+static void side_hash(int na)
+{
+    memset(side_head, 0xFF, sizeof side_head);
+    for (int i = na - 1; i >= 0; i--) { SideCol *a = &side_a[i]; a->how = SIDE_LOST; a->to = -1; a->next = side_head[a->hash & 1023]; side_head[a->hash & 1023] = (short)i; }
+}
+
+/* how far the stage moved from the one picture to the other, if it was to move by want: as one of its layers did, and as
+   most of what stands on it. *ground: that layer's first sprite; side_dy: how far down (where the way goes up or down, the
+   game's camera follows it) */
+#define SIDE_UP 64
+static int side_dy, side_layers;
+static int side_moved(const uint16_t *v, const uint16_t *m, int na, int nb, int want, int *ground)
+{
+    static short vote[RING_MAX + 5][2 * SIDE_UP + 1];
+    memset(vote, 0, sizeof vote); side_dy = side_layers = 0;
+    int dx[RING_MAX + 5], base[RING_MAX + 5], n = 0, best = 0;
+    for (int k = 0; k < RING_MAX; k++) {
+        const Ring *r = &rings[k];
+        if (!r->base || !r->found || !r->rows) continue;
+        dx[n] = side_diff((m[0x8400 + r->base] >> 7) - (v[0x8400 + r->base] >> 7)); base[n++] = r->base;
+    }
+    *ground = 0;
+    if (!n) return 0;
+    const int layers = n;
+    for (int k = 0; k < n; k++) side_layers += dx[k] * want > 0;
+    for (int k = 0; k < n; k++) if (!*ground || abs(dx[k] - want) < abs(dx[best] - want)) { best = k; *ground = base[k]; }
+    for (int k = 0; k < 5; k++) { dx[n] = want + (k & 1 ? -1 : 1) * ((k + 1) / 2); base[n++] = *ground; }   /* (rounded: a dot or two) */
+    side_hash(na);
+    for (int j = 0; j < nb; j++) {
+        const SideCol *b = &side_b[j];
+        int hits = 0;
+        for (int i = side_head[b->hash & 1023]; i >= 0 && hits < 8; i = side_a[i].next) {     /* (a piece that is there many times tells little) */
+            const SideCol *a = &side_a[i];
+            if (a->hash != b->hash) continue;
+            hits++;
+            const int d = side_diff(b->x - a->x), up = side_diff(b->y - a->y);
+            if (!d || up < -SIDE_UP || up > SIDE_UP) continue;
+            for (int k = 0; k < n; k++) if (d == dx[k]) vote[k][up + SIDE_UP]++;
+        }
+    }
+    int most = 0, down = 0;
+    for (int k = 0; k < n; k++)
+        for (int u = -SIDE_UP; u <= SIDE_UP; u++) {
+            const int c = vote[k][u + SIDE_UP];
+            if (!c || c < most) continue;
+            if (c > most || abs(dx[k] - want) < abs(dx[best] - want) || (abs(dx[k] - want) == abs(dx[best] - want) && abs(u) < abs(down))) { most = c; best = k; down = u; }
+        }
+    if (!most) {                                            /* nothing stands on the stage: as its layers moved */
+        best = 0;
+        for (int k = 1; k < layers; k++) if (abs(dx[k] - want) < abs(dx[best] - want)) best = k;
+    }
+    *ground = base[best]; side_dy = down;
+    return dx[best];
+}
+
+static void side_match(int na, int nb, int got, VideoSide *s)
+{
+    side_hash(na);
+    for (int pass = 0; pass < 3; pass++)
+        for (int j = 0; j < nb; j++) {
+            SideCol *b = &side_b[j];
+            if (b->how) continue;
+            int hit = -1, near = 40;
+            for (int i = side_head[b->hash & 1023]; i >= 0; i = side_a[i].next) {
+                const SideCol *a = &side_a[i];
+                if (a->how || a->hash != b->hash) continue;
+                const int dx = side_diff(b->x - a->x), dy = side_diff(b->y - a->y), off = side_diff(dx - got);
+                if (pass < 2) { if (dy == (pass ? 0 : side_dy) && dx == (pass ? 0 : got)) { hit = i; break; } continue; }
+                const int d1 = abs(off) + 2 * abs(side_diff(dy - side_dy)), d2 = abs(dx) + 2 * abs(dy), d = d1 < d2 ? d1 : d2;
+                if (d < near) { near = d; hit = i; }
+            }
+            if (hit < 0) continue;
+            b->how = side_a[hit].how = (uint8_t)(pass == 0 ? SIDE_MOVED : pass == 1 ? SIDE_STILL : SIDE_OTHER);
+            b->to = (short)hit; side_a[hit].to = (short)j;
+            b->dx = side_a[hit].dx = (short)side_diff(b->x - side_a[hit].x);
+        }
+    *s = (VideoSide){ .got = got, .layers = side_layers };
+    for (int i = 0; i < na; i++) {
+        SideCol *a = &side_a[i];
+        if (a->how == SIDE_OTHER && a->dx * got > 0 && abs(a->dx) < abs(got) && abs(side_diff(side_b[a->to].y - a->y)) <= abs(side_dy)) { a->how = SIDE_PARTLY; s->partly++; continue; }
+        const int x = a->x >= 0x1F0 ? a->x - 0x200 : a->x;
+        if (a->how == SIDE_MOVED) s->moved++;
+        else if (a->how == SIDE_STILL) s->still++;
+        else if (a->how == SIDE_OTHER) s->other++;
+        else if (x + got > 0 && x + got < SCREEN_W - 16 && x < SCREEN_W) s->lost++;       /* (one that left the screen is no loss) */
+    }
+    for (int j = 0; j < nb; j++) s->fresh += !side_b[j].how;
+}
+
+void video_wide_judge(const uint16_t *v, const uint16_t *moved, int want, VideoSide *s)
+{
+    int ground;
+    const int na = side_cols(v, side_a), nb = side_cols(moved, side_b), got = side_moved(v, moved, na, nb, want, &ground);
+    side_match(na, nb, got, s);
+}
+
+int video_wide_layers(int base[], int place[], int max)
+{
+    int n = 0;
+    for (int k = 0; k < RING_MAX && n < max; k++)
+        if (rings[k].base && rings[k].found && rings[k].rows) { base[n] = rings[k].base; place[n++] = rings[k].scroll; }
+    return n;
+}
+
+static int ground_place(int base)
+{
+    for (int k = 0; k < RING_MAX; k++) if (rings[k].base == base && rings[k].found && rings[k].rows) return rings[k].scroll;
+    return RING_NONE;
+}
+
+/* How far each column of the moved picture moved, side_go. A new one as the one it touches, a few places on or back in the
+   sprites' order (a boat that drives by itself does not move as the ground does), or as another new one that was settled so */
+static struct { short dx, dy, own; bool has; } side_go[MAX_SPRITES];          /* own: the column of the own picture at the end of that chain */
+#define SIDE_NEAR 8
+static bool side_touch(const SideCol *a, const SideCol *b)
+{
+    const int ax = side_diff(a->x - b->x), ah = a->rows > 32 ? 512 : a->rows * 16 * (a->zy + 1) / 256, bh = b->rows > 32 ? 512 : b->rows * 16 * (b->zy + 1) / 256, ay = side_diff(a->y - b->y);
+    return ax <= b->zx + 2 && ax >= -(a->zx + 2) && ay <= bh && ay >= -ah && (ay < bh && ay > -ah ? true : ax <= b->zx && ax >= -a->zx);
+}
+static void side_moves(const uint16_t *moved, int nb)
+{
+    for (int j = 0; j < nb; j++) {
+        const SideCol *b = &side_b[j];
+        side_go[j].has = b->how && b->how != SIDE_STILL;
+        side_go[j].dx = b->dx; side_go[j].dy = (short)(b->how ? side_diff(b->y - side_a[b->to].y) : 0); side_go[j].own = b->to;
+    }
+    for (bool more = true; more; ) {
+        static short from[MAX_SPRITES];
+        more = false;
+        for (int j = 0; j < nb; j++) {
+            const SideCol *b = &side_b[j];
+            int most = -1;
+            from[j] = -1;
+            if (b->how || side_go[j].has) continue;
+            for (int q = j - SIDE_NEAR < 0 ? 0 : j - SIDE_NEAR; q < nb && q <= j + SIDE_NEAR; q++) {
+                const SideCol *c = &side_b[q];
+                if (!side_go[q].has || !side_touch(b, c)) continue;
+                const int far = q < j ? j - q : q - j;
+                const int score = (c->rows == b->rows && c->y == b->y ? 40 : 0) + (moved[c->n * 64 + 1] >> 8 == moved[b->n * 64 + 1] >> 8 ? 20 : 0) + SIDE_NEAR - far;
+                if (score > most) { most = score; from[j] = (short)q; }
+            }
+        }
+        for (int j = 0; j < nb; j++) if (from[j] >= 0) { side_go[j] = side_go[from[j]]; more = true; }
+    }
+}
+
+bool video_wide_side(int right, const uint16_t *moved, int want, VideoSide *s)
+{
+    int ground;
+    const uint16_t *v = wide_looked;
+    const int nb = side_cols(moved, side_b), got = side_moved(v, moved, side_na, nb, want, &ground);
+    *s = (VideoSide){ .got = got };
+    /* the way as far as asked, or a good part of it (at the end of a stage the game's camera stops) */
+    if (want > 0 ? got < want / 4 + 3 || got > want + 2 : got > want / 4 - 3 || got < want - 2) return false;
+    side_match(side_na, nb, got, s);
+    if (s->lost + s->other > s->moved + s->still + 4) return false;     /* another picture altogether */
+
+    /* A piece is judged by the run to its own side: with the camera moved away from it some games pull an enemy along, that
+       it stays on the screen */
+    if (!side_known) memset(side_kind, 0, sizeof side_kind);
+    side_known = true;
+    for (int i = 0; i < side_na; i++) {
+        const SideCol *a = &side_a[i];
+        const int x = a->x >= 0x1F0 ? a->x - 0x200 : a->x;
+        if ((x + 8 > SCREEN_W / 2) == right || a->how == SIDE_MOVED || a->how == SIDE_PARTLY) side_kind[a->n] = a->how;
+    }
+
+    /* beside the screen in the game's own picture, but not in this one */
+    nhide[right] = 0;
+    for (int i = 0; i < side_na; i++) {
+        const SideCol *a = &side_a[i];
+        const bool there = right ? a->x >= SCREEN_W && a->x < SCREEN_W + side_need[1] + 16 : a->x <= 0x1F0 && a->x > 0x1F0 - side_need[0] - 16;
+        if (there && (a->how == SIDE_LOST || a->how == SIDE_STILL) && nhide[right] < 32) hide_hash[right][nhide[right]++] = a->hash;
+    }
+
+    int n = 0, after = 0, ring = 0;
+    s->fresh = 0;
+    side_moves(moved, nb);
+    for (int j = 0; j < nb; j++) {
+        const SideCol *b = &side_b[j];
+        for (; ring < b->n; ring++) if (wide_of_ring[ring] && ring > after) after = ring;
+        if (b->how) { after = side_a[b->to].n; continue; }
+        const int xb = b->x >= 0x1F0 ? b->x - 0x200 : b->x, w = b->zx + 1;
+        if (xb >= SCREEN_W || xb + w <= 0) continue;
+        /* it moved as the one it touches, or as its neighbours before and behind it, if they agree, or as the stage did */
+        int dx = got, dy = side_dy, p = j - 1, q = j + 1;
+        while (p >= 0 && !side_b[p].how) p--;
+        while (q < nb && !side_b[q].how) q++;
+        if (side_go[j].has) { dx = side_go[j].dx; dy = side_go[j].dy; }
+        else if (p >= 0 && q < nb && side_b[p].dx == side_b[q].dx && side_b[p].dx && j - p <= 8 && q - j <= 8) dx = side_b[p].dx;
+        const int x = xb - dx;                              /* (the games leave out what only touches the edge, too) */
+        if (right ? x + w <= SCREEN_W || x > SCREEN_W + side_need[1] + 8 : x >= 0 || x + w < -side_need[0] - 8) continue;
+        if (n == EXTRA_MAX) break;
+        Extra *o = &extra[right][n++];
+        memcpy(o->t, &moved[b->n * 64], sizeof o->t);
+        o->x = (short)x; o->y = (uint16_t)((b->y - dy) & 0x1FF); o->rows = b->rows; o->zx = b->zx; o->zy = b->zy; o->after = (short)after;
+        o->tied = side_go[j].has;
+        if (o->tied) { const SideCol *a = &side_a[side_go[j].own]; o->own_hash = a->hash; o->own_x = a->x; o->own_y = a->y; o->own_rows = a->rows; }
+    }
+    s->fresh = nextra[right] = n;
+    extra_age[right] = 0; extra_ground[right] = ground; extra_place[right] = ground_place(ground);
+    return true;
+}
+
+bool video_wide_touched(int right)
+{
+    for (int i = 0; i < side_na; i++) {
+        const SideCol *a = &side_a[i];
+        if (side_kind[a->n] == SIDE_STILL) continue;
+        if (right ? a->x > SCREEN_W - 24 && a->x < SCREEN_W + 16 : a->x < 8 || a->x > 0x1E0) return true;
+    }
+    return false;
+}
+
+/* the columns beside the screen, each at its place in the order the sprites are drawn in */
+static void side_order(void)
+{
+    static short last[MAX_SPRITES];
+    memset(extra_first, 0, sizeof extra_first);
+    for (int e = 0; e < 2; e++)
+        for (int i = 0; i < nextra[e]; i++) {
+            Extra *o = &extra[e][i];
+            const short id = (short)(1 + e * EXTRA_MAX + i);
+            o->next = 0;
+            if (!extra_first[o->after]) extra_first[o->after] = id;
+            else extra[(last[o->after] - 1) / EXTRA_MAX][(last[o->after] - 1) % EXTRA_MAX].next = id;
+            last[o->after] = id;
+        }
+    memset(wide_hide, 0, sizeof wide_hide);
+    for (int i = 0; i < side_na; i++)
+        for (int e = 0; e < 2; e++)
+            for (int k = 0; k < nhide[e]; k++)
+                if (side_a[i].hash == hide_hash[e][k] && side_a[i].x >= SCREEN_W && side_a[i].x <= 0x1F0) wide_hide[side_a[i].n] = 1;
+}
+
+/* the new picture's columns, side_a. What the last one's were (side_kind) is taken over for the same ones, until this picture
+   is compared itself: else the display would jump on a PC that has no time to compare each */
+static void side_new(const uint16_t *v)
+{
+    static struct { uint32_t hash; short x; uint16_t y; uint8_t kind; short next; } was[MAX_SPRITES];
+    static short head[256];
+    int nw = 0;
+    memset(head, 0xFF, sizeof head);
+    for (int i = 0; side_known && i < side_na; i++) {
+        const SideCol *a = &side_a[i];
+        if (!side_kind[a->n]) continue;
+        was[nw].hash = a->hash; was[nw].x = a->x; was[nw].y = a->y; was[nw].kind = side_kind[a->n]; was[nw].next = head[a->hash & 255]; head[a->hash & 255] = (short)nw++;
+    }
+    side_na = side_cols(v, side_a);
+    memset(side_kind, 0, sizeof side_kind);
+    side_known = nw > 0;
+    for (int i = 0; nw && i < side_na; i++) {
+        const SideCol *a = &side_a[i];
+        int near = 25;
+        for (int k = head[a->hash & 255]; k >= 0; k = was[k].next) {
+            const int off = abs(side_diff(a->x - was[k].x)) + abs(side_diff(a->y - was[k].y));
+            if (was[k].hash == a->hash && off < near) { near = off; side_kind[a->n] = was[k].kind; }
+        }
+    }
+}
+
+/* a new picture for which that side was not looked at (yet): what stands there moves on, for some pictures. As the piece of
+   the game's own picture it belongs to, if that is there again; else as the stage */
+static void side_go_on(void)
+{
+    bool hashed = false;
+    for (int e = 0; e < 2; e++) {
+        if (!nextra[e]) continue;
+        const int now = ground_place(extra_ground[e]), d = now == RING_NONE || extra_place[e] == RING_NONE ? 0 : now - extra_place[e];
+        if (now == RING_NONE || ++extra_age[e] > EXTRA_AGE || d > 64 || d < -64) { nextra[e] = 0; continue; }
+        if (!hashed) { side_hash(side_na); hashed = true; }
+        for (int i = 0; i < nextra[e]; i++) {
+            Extra *o = &extra[e][i];
+            int mx = -d, my = 0, near = 25;
+            for (int k = o->tied ? side_head[o->own_hash & 1023] : -1; k >= 0; k = side_a[k].next) {
+                const SideCol *a = &side_a[k];
+                const int ax = side_diff(a->x - o->own_x), ay = side_diff(a->y - o->own_y), off = abs(ax + d) + 2 * abs(ay);
+                if (a->hash == o->own_hash && off < near) { near = off; mx = ax; my = ay; }
+            }
+            if (o->tied && near == 25) {                 /* it looks otherwise now (a boat being paddled): one of that size at that height */
+                near = 9;
+                for (int k = 0; k < side_na; k++) {
+                    const SideCol *a = &side_a[k];
+                    const int ax = side_diff(a->x - o->own_x), ay = side_diff(a->y - o->own_y), off = abs(ax + d) + 2 * abs(ay);
+                    if (a->rows == o->own_rows && off < near) { near = off; mx = ax; my = ay; o->own_hash = a->hash; }
+                }
+            }
+            o->x = (short)(o->x + mx); o->y = (uint16_t)((o->y + my) & 0x1FF);
+            o->own_x = (short)((o->own_x + mx) & 0x1FF); o->own_y = (uint16_t)((o->own_y + my) & 0x1FF);
+        }
+        extra_place[e] = now;
+    }
 }
 
 /* The HUD's sprites of this frame (see "the HUD in the wider view"). step: how far the stage moved since the last
@@ -711,7 +1174,7 @@ static void text_frame(const uint16_t *v)
         uint16_t s3 = v[0x8200 + n];
         int k = 1, w = ((v[0x8000 + n] >> 8) & 0xF) + 1, rows = s3 & 0x3F;
         while (n + k < MAX_SPRITES && (v[0x8200 + n + k] & 0x40)) { w += ((v[0x8000 + n + k] >> 8) & 0xF) + 1; k++; }
-        if (!(s3 & 0x40) && rows && !wide_of_ring[n] && wide_hud[n] != 1 && wide_hud[n] != 3) {
+        if (!(s3 & 0x40) && rows && !wide_of_ring[n] && wide_hud[n] != 1 && wide_hud[n] != 3 && !(side_known && (side_kind[n] == SIDE_MOVED || side_kind[n] == SIDE_PARTLY))) {
             int x = v[0x8400 + n] >> 7;
             Piece *c = &pc[np++];
             c->n = (short)n; c->k = (short)k; c->rows = (short)rows; c->ty = (short)((0x200 - (s3 >> 7)) & 0x1FF);
@@ -755,6 +1218,9 @@ static void text_frame(const uint16_t *v)
     if (any && text_glide < TEXT_GLIDE) text_glide++;
 }
 
+#define HUD_PIECES 96
+typedef struct { short n, k, x0, x1, y0, y1; uint8_t g; bool done; } HudPiece;
+static inline uint8_t hud_edge(int x0, int x1) { return x1 <= SCREEN_W / 2 && x0 <= HUD_EDGE ? 1 : x0 >= SCREEN_W / 2 && x1 >= SCREEN_W - HUD_EDGE ? 3 : 2; }
 static void hud_frame(const uint16_t *v, bool live, int step)
 {
     memset(wide_hud, 0, sizeof wide_hud);
@@ -762,6 +1228,8 @@ static void hud_frame(const uint16_t *v, bool live, int step)
     if (!live) return;
     hud_now++;
     hud_cam += step;
+    static HudPiece piece[HUD_PIECES];
+    int np = 0;
     int bar = fix_bar_row() * 8;                                  /* the life bar's first line, < 0: none */
     for (int n = 1; n < MAX_SPRITES; ) {
         uint16_t s3 = v[0x8200 + n];
@@ -776,27 +1244,49 @@ static void hud_frame(const uint16_t *v, bool live, int step)
                 else if (!hud_keys[i].used && !spare) spare = &hud_keys[i];
             }
             if (!h && spare) { h = spare; h->key = key; h->cam0 = hud_cam; h->since = hud_now; h->hud = false; h->used = true; }
+            const int kind = side_known ? side_kind[n] : 0;           /* seen with the camera moved: no guess any more */
             if (h) {
+                const bool of_stage = kind == SIDE_MOVED || kind == SIDE_PARTLY;
+                if (of_stage) { h->hud = false; h->cam0 = hud_cam; }
                 int gone = hud_cam - h->cam0;
-                if (gone >= HUD_TRAVEL || gone <= -HUD_TRAVEL) h->hud = true;
+                if (gone >= HUD_TRAVEL || gone <= -HUD_TRAVEL || kind == SIDE_STILL) h->hud = true;
                 h->last = hud_now;
                 int x0 = x >= 0x1C0 ? x - 0x200 : x;              /* begins left of the picture */
                 int off = 2 * x0 + w - SCREEN_W;                  /* twice its middle's distance from the screen's */
                 int ty = (0x200 - (s3 >> 7)) & 0x1FF;
-                if (!h->hud && bar >= 0 && k >= 2 && rows <= 3 && ty < bar + 8 && ty + rows * 16 > bar && hud_now - h->since >= HUD_STILL
+                if (!h->hud && !of_stage && bar >= 0 && k >= 2 && rows <= 3 && ty < bar + 8 && ty + rows * 16 > bar && hud_now - h->since >= HUD_STILL
                     && ((x0 >= 0 && x0 <= HUD_EDGE && x0 + w <= SCREEN_W / 2) || (x0 >= SCREEN_W / 2 && x0 + w <= SCREEN_W && x0 + w >= SCREEN_W - HUD_EDGE)))
                     h->hud = true;
                 if (h->hud) {
                     /* of an edge only if it lies at that edge (a portrait); a piece further in (a name of the
                        round's opening) stays with the middle, at its distance from the pieces beside it */
-                    uint8_t g = x0 + w <= SCREEN_W / 2 && x0 <= HUD_EDGE ? 1 : x0 >= SCREEN_W / 2 && x0 + w >= SCREEN_W - HUD_EDGE ? 3 : 2;
+                    const uint8_t g = hud_edge(x0, x0 + w);
                     for (int i = 0; i < k; i++) wide_hud[n + i] = g;
-                } else if (w >= HUD_BANNER && rows <= 3 && (v[0x8000 + n] & 0xFF) == 0xFF && off >= -16 && off <= 16) {
+                    if (np < HUD_PIECES) piece[np++] = (HudPiece){ (short)n, (short)k, (short)x0, (short)(x0 + w), (short)ty, (short)(ty + rows * 16), g, false };
+                } else if (!of_stage && w >= HUD_BANNER && rows <= 3 && (v[0x8000 + n] & 0xFF) == 0xFF && off >= -16 && off <= 16) {
                     for (int i = 0; i < k; i++) wide_hud[n + i] = 2;
                 }
             }
         }
         n += k;
+    }
+    /* pieces that lie over each other are one thing (an emblem in a ring): it is at an edge if it is there as a whole */
+    for (int i = 0; i < np; i++) {
+        if (piece[i].done) continue;
+        short list[HUD_PIECES]; int nl = 0, x0 = SCREEN_W, x1 = 0;
+        list[nl++] = (short)i; piece[i].done = true;
+        for (int a = 0; a < nl; a++) {
+            const HudPiece *p = &piece[list[a]];
+            if (p->x0 < x0) x0 = p->x0;
+            if (p->x1 > x1) x1 = p->x1;
+            for (int j = 0; j < np; j++) {
+                const HudPiece *q = &piece[j];
+                if (q->done || q->x0 + 8 > p->x1 || p->x0 + 8 > q->x1 || q->y0 + 8 > p->y1 || p->y0 + 8 > q->y1) continue;
+                piece[j].done = true; list[nl++] = (short)j;
+            }
+        }
+        const uint8_t g = hud_edge(x0, x1);
+        if (nl > 1 && g != 2) for (int a = 0; a < nl; a++) for (int j = 0; j < piece[list[a]].k; j++) wide_hud[piece[list[a]].n + j] = g;
     }
     /* a chain that is gone: forgotten at once if it was not of the HUD, else after HUD_KEEP frames */
     for (int i = 0; i < HUD_KEYS; i++)
@@ -805,6 +1295,7 @@ static void hud_frame(const uint16_t *v, bool live, int step)
     text_frame(v);
 }
 
+static void fix_plan(const uint16_t *v, const uint16_t *pal);
 static void vs_frame(const uint16_t *v);
 static int vs_top, vs_move, vs_edge;
 
@@ -833,10 +1324,27 @@ static void back_figures(const uint16_t *v)
         }
 }
 
-/* once a frame, before its first line is parsed */
-static void wide_frame(void)
+static struct { bool any, held; int step, left, right; } wf;
+/* test: a line per frame: frame, stage found, sideways move, known stage left and right, shown wider; the dots left open at
+   the left and right (open_dots), places where a piece of the FIX layer was torn apart; the layers as first
+   sprite:columns:move of its own; beside the screen: pieces left/right/hidden:looked at; what the picture is for (w1 wider,
+   w0 not, w-1 either), why it changed (1 a new scene, 2 a cut, 3 after a while, 4 a scene's first pictures), lines with
+   something all along each edge, dots at the seam of a background, lines not plain at each edge */
+static void wide_log(int want, int why)
 {
-    const uint16_t *v = ng->vram;
+    fprintf(test_log, "%llu %d %d %d %d %d %d %d %d", (unsigned long long)ng->frame, wf.any, wide_shift, wf.any ? wf.left : 0, wf.any ? wf.right : 0,
+            (int)video_wide_live, open_dots[0], open_dots[1], test_torn);
+    for (int k = 0; k < RING_MAX; k++) if (rings[k].base && rings[k].found && rings[k].rows) fprintf(test_log, " %d:%d:%d", rings[k].base, rings[k].n, rings[k].own);
+    fprintf(test_log, " b%d/%d/%d:%d:0", nextra[0], nextra[1], nhide[0] + nhide[1], side_known);
+    fprintf(test_log, " w%d/%d/%d/%d/%d/%d/%d\n", want, why, edge_lines[0], edge_lines[1], seam_dots, seam_lines[0], seam_lines[1]);
+    test_torn = 0;
+}
+
+/* once a frame, before its first line is parsed: first the stage (wide_stage), then, with what the pictures of both sides
+   told, what is shown over it (wide_rest) */
+static bool wide_stage(const uint16_t *v, int need[2])
+{
+    wide_looked = v;
     wide_m = video_wide_margin > (VIDEO_WIDE_MAX - SCREEN_W) / 2 ? (VIDEO_WIDE_MAX - SCREEN_W) / 2 : video_wide_margin;
     video_wide_w = SCREEN_W + 2 * wide_m;
     memset(wide_rows, 0, sizeof wide_rows);
@@ -866,7 +1374,12 @@ static void wide_frame(void)
             if (r && r->n <= len) { r->found = true; r->lost = 0; r->rows = 0; }
             n += len - 1; continue;
         }
-        if (r && len > r->n) len = r->n;           /* (a stray sprite right behind it) */
+        int more = 0;
+        if (r && len > r->n) {
+            /* a stray sprite right behind it, or the layer is longer than it looked: a whole ring, or a column the game shows */
+            for (int j = r->n; j < len; j++) if (len == 32 || (v[0x8200 + n + j] & 0x3F)) more = j + 1;
+            len = r->n;
+        }
         if (r && r->n == len) {
             bool back = !r->rows;
             bool anew = false; int d = 0, a;
@@ -880,6 +1393,7 @@ static void wide_frame(void)
             if (anew) moved = 256;
             else if (back) ;                                  /* shown again after a flash: no movement of the camera */
             else { if (a > moved) moved = a; if (a > (step < 0 ? -step : step)) step = d; }
+            if (more) { ring_grow(r, v, more); len = more; }
         } else {
             for (int k = 0; k < RING_MAX && !r; k++) if (!rings[k].base && rings[k].was == n) r = &rings[k];
             for (int k = 0; k < RING_MAX && !r; k++) if (!rings[k].base && !rings[k].was) r = &rings[k];
@@ -918,26 +1432,17 @@ static void wide_frame(void)
         for (int n = 1; n + BACK_MIN <= MAX_SPRITES && !plain_screen; n++)
             plain_screen = (v[0x8200 + n] & 0x3F) && (v[0x8400 + n] >> 7) == 0 && cols_at(v, n) >= BACK_MIN;
         if (plain_screen) hold = 0;
-        if (hold > 0) { hold--; hud_top_ring = last_top; }
+        if (seen_plain && hold > WIDE_BLANK) hold = WIDE_BLANK;
+        if (hold > 0) { if (seen_plain || seen_edges) hold--; hud_top_ring = last_top; }
     }
     bool held = !any && hold > 0;
-    hud_frame(v, any || held, step);
-    if (any || held) vs_frame(v); else vs_top = -1;
-
-    back_top = 0;
-    if (!any) {
-        for (int n = 1; n + BACK_MIN <= MAX_SPRITES && !back_top; n++) {
-            if (!(v[0x8200 + n] & 0x3F) || (v[0x8400 + n] >> 7) != 0) continue;
-            int len = cols_at(v, n);
-            if (len >= BACK_MIN) back_top = n + len - 1;
-        }
-        back_plain = back_top && back_lines >= SCREEN_H / 2 && back_busy <= (back_plain ? 6 : 4) * back_lines;
-        if (back_top) back_figures(v);
-    } else back_plain = false;
-    back_busy = back_lines = 0;
-
-    video_wide_live = any || held || (back_top && back_plain);
     if (any) {
+        int cl, cr;
+        stage_cover(v, &cl, &cr);
+        if (cl < left) left = cl;
+        if (cl < left_s) left_s = cl;
+        if (cr < right) right = cr;
+        if (cr < right_s) right_s = cr;
         /* the wider picture shows screen x from -m + shift to 320 + m + shift: only known stage, as near the
            middle as that allows; it moves back to the middle only while the game scrolls, and with 16 pixels of
            play so that the loading of single columns does not make it go to and fro. The
@@ -1000,11 +1505,100 @@ static void wide_frame(void)
         }
     } else { if (!held) wide_shift = 0; memset(wide_own, 0, sizeof wide_own); hole_n0[0] = hole_n0[1] = 0; }
     wide_was_live = any || held;
-    {   /* test: NGL_WIDE_LOG=file - a line per frame: frame, stage found, sideways move, known stage left and right, shown wider */
-        static FILE *log; static bool asked;
-        if (!asked) { const char *e = getenv("NGL_WIDE_LOG"); asked = true; if (e && *e) log = fopen(e, "w"); }
-        if (log) fprintf(log, "%llu %d %d %d %d %d\n", (unsigned long long)ng->frame, any, wide_shift, any ? left : 0, any ? right : 0, (int)video_wide_live);
+    wf.any = any; wf.held = held; wf.step = step; wf.left = left; wf.right = right;
+    need[0] = any ? wide_m - wide_shift : 0; need[1] = any ? wide_m + wide_shift : 0;
+    return any;
+}
+
+static void wide_rest(void)
+{
+    const uint16_t *v = wide_looked;
+    const bool any = wf.any, held = wf.held;
+    fix_v = v;
+    hud_frame(v, any || held, wf.step);
+    if (any || held) vs_frame(v); else vs_top = -1;
+
+    back_top = 0;
+    if (!any) {
+        for (int n = 1; n + BACK_MIN <= MAX_SPRITES && !back_top; n++) {
+            if (!(v[0x8200 + n] & 0x3F) || (v[0x8400 + n] >> 7) != 0) continue;
+            int len = cols_at(v, n);
+            if (len >= BACK_MIN) back_top = n + len - 1;
+        }
+        back_plain = back_top && back_lines >= SCREEN_H / 2 && back_busy <= (back_plain ? 6 : 4) * back_lines;
+        if (back_top) back_figures(v);
+    } else back_plain = false;
+    back_busy = back_lines = 0;
+    fix_plan(v, ng->pal[ng->pal_bank]);
+    fix_v = NULL;
+
+    wide_draw = any || held || (back_top && back_plain);
+    open_dots[0] = open_dots[1] = edge_lines[0] = edge_lines[1] = seam_dots = seam_lines[0] = seam_lines[1] = 0;
+}
+
+/* Which picture is shown (video_wide_live): the wider one if it goes on to both sides, else the game's own of 320. It is
+   decided with a picture's last line, for this picture. In the middle of a scene a change is a jump, so there it comes only
+   after WIDE_WAIT pictures that would all have it otherwise (twice as many the next time); at once when another scene begins:
+   the picture was of one colour all over just before, or most of its colours are others than in the picture before. (The
+   first pictures of a scene, still dark, may tell the wrong thing: for WIDE_YOUNG pictures three others are enough, once.)
+   A picture with nothing at its edges (a text on black) looks the same either way: nothing is changed for it. */
+#define WIDE_WAIT 45                      /* (three times as many without a stage: there only the colours beside it are at stake) */
+#define WIDE_YOUNG 20
+static void wide_decide(const uint32_t *fb)
+{
+    static uint16_t hist[2][512];
+    static int at, other, wait = WIDE_WAIT, young;
+    static bool anew = true;
+    uint16_t *h = hist[at ^= 1]; const uint16_t *was = hist[at ^ 1];
+    int n = 0, most = 0, diff = 0;
+    memset(h, 0, sizeof hist[0]);
+    for (int i = 0; i < SCREEN_W * SCREEN_H; i += 3, n++) { const uint32_t c = fb[i]; h[(c >> 21 & 7) << 6 | (c >> 13 & 7) << 3 | (c >> 5 & 7)]++; }
+    for (int k = 0; k < 512; k++) { const int d = h[k] - was[k]; if (h[k] > most) most = h[k]; diff += d < 0 ? -d : d; }
+    const bool plain = most * 200 >= n * 199, cut = diff * 10 >= n * 12;
+    const int area = wide_m * SCREEN_H;
+    int want;                                     /* 1 wider, 0 not, -1 either */
+    if (plain) want = -1;
+    else if (wf.any || wf.held) want = open_dots[0] * 5 <= area * 2 && open_dots[1] * 5 <= area * 2;
+    else if (back_top && back_plain) want = seam_dots * 50 <= 2 * SEAM_EDGE * SCREEN_H;
+    else want = seam_lines[0] > 10 && seam_lines[1] > 10 ? 0 : -1;
+    int why = 0;
+    if (young) young--;
+    if (plain) { anew = true; other = young = 0; }
+    else if (want >= 0) {
+        if (anew || cut) { why = video_wide_live != want ? anew ? 1 : 2 : 0; video_wide_live = want; anew = false; other = 0; wait = WIDE_WAIT; young = WIDE_YOUNG; }
+        else if (want == (int)video_wide_live) other = 0;
+        else if (++other >= (young ? 3 : wf.any || wf.held ? wait : 3 * wait)) { why = young ? 4 : 3; video_wide_live = want; other = 0; if (!young && wait < 1000) wait *= 2; young = 0; }
     }
+    seen_plain = plain;
+    seen_edges = edge_lines[0] > 40 && edge_lines[1] > 40;
+    if (!test_asked) { const char *e = getenv("NGL_WIDE_LOG"); test_asked = true; if (e && *e) test_log = fopen(e, "w"); }
+    if (test_log) wide_log(want, why);
+}
+
+/* ---------- from wide_side.c ---------- */
+bool video_wide_picture(const uint16_t *v, bool anew, int need[2])
+{
+    if (raster_writes) wide_raster = 60; else if (wide_raster) wide_raster--;
+    raster_writes = 0;
+    wide_v = wide_raster ? NULL : v;
+    const bool any = wide_stage(v, need);
+    side_need[0] = need[0]; side_need[1] = need[1];
+    wide_ready = true;
+    if (!any) { nextra[0] = nextra[1] = nhide[0] = nhide[1] = 0; side_na = 0; side_known = false; return false; }
+    if (anew) { side_new(v); side_go_on(); }
+    return true;
+}
+
+void video_wide_finish(void)
+{
+    side_order();
+    wide_rest();
+}
+
+void video_wide_none(void)
+{
+    wide_v = NULL; wide_ready = false; side_known = false; side_na = 0;
+    if (nextra[0] || nextra[1] || nhide[0] || nhide[1]) { nextra[0] = nextra[1] = nhide[0] = nhide[1] = 0; side_order(); }
 }
 
 /* the stage's sprites and the HUD's go into lists of their own */
@@ -1012,8 +1606,14 @@ static void wide_parse_line(int vpos)
 {
     uint16_t *list = wide_list[vpos & 3], *hud = hud_list[vpos & 3], *back = back_list[vpos & 3];
     int nact = 0, nhud = 0, nback = 0, nhole[2] = { 0, 0 }, y = 0, rows = 0;
-    for (int n = 1; n < MAX_SPRITES; n++) {
-        uint16_t scb3 = ng->vram[0x8200 + n];
+    for (int n = 0; n < MAX_SPRITES; n++) {
+        for (int i = n ? extra_first[n - 1] : 0; i; ) {                /* beside the screen, drawn after the sprite before */
+            const Extra *o = &extra[(i - 1) / EXTRA_MAX][(i - 1) % EXTRA_MAX];
+            if ((o->rows > 0x20 || ((vpos - o->y) & 0x1FF) < o->rows * 16) && nact < WIDE_PER_LINE) list[nact++] = (uint16_t)(0x8000 | (i - 1));
+            i = o->next;
+        }
+        if (!n) continue;
+        uint16_t scb3 = WV(0x8200 + n);
         if (!(scb3 & 0x40)) { y = 0x200 - (scb3 >> 7); rows = scb3 & 0x3F; if (!rows && wide_rows[n]) { rows = wide_rows[n]; y = 0x200 - wide_y[n]; } }
         if (!rows || !(rows > 0x20 || ((vpos - y) & 0x1FF) < rows * 16)) continue;
         for (int e = 0; e < 2; e++) if (hole_n0[e] && n >= hole_n0[e] && n <= hole_n1[e] && nhole[e] < 32) hole_list[e][vpos & 3][nhole[e]++] = (uint16_t)n;
@@ -1040,24 +1640,63 @@ static void render_sprites(int vpos)
     }
 }
 
+/* line vpos of one sprite column with the tiles t (tile number and attribute in turn), as render_list does it */
+static void spr_column(uint16_t *line, int vpos, int x, int y, int rows, int zoom_x, int zoom_y, const uint16_t *t, bool anim_off, uint8_t anim,
+                       uint32_t crom_tiles, uint32_t crom_mask)
+{
+    const int sline = (vpos - y) & 0x1FF;
+    int zline = sline & 0xFF;
+    bool invert = sline & 0x100;
+    if (invert) zline ^= 0xFF;
+    if (rows > 0x20) {
+        const int period = (zoom_y + 1) << 1;
+        zline %= period;
+        if (zline > zoom_y) { zline = period - 1 - zline; invert = !invert; }
+    }
+    const uint8_t zy = ng->zoomy[zoom_y << 8 | zline];
+    int tile_row = zy >> 4, pix_row = zy & 0xF;
+    if (invert) { tile_row ^= 0x1F; pix_row ^= 0xF; }
+    const uint16_t attr = t[tile_row * 2 + 1];
+    uint32_t tile = t[tile_row * 2] | (uint32_t)(attr & 0xF0) << 12;
+    if (!anim_off) {
+        if (attr & 0x08) tile = (tile & ~7u) | (anim & 7);
+        else if (attr & 0x04) tile = (tile & ~3u) | (anim & 3);
+    }
+    const uint8_t *td;
+    if (ng->sys == SYS_AES) {
+        if (tile >= crom_tiles) { tile &= crom_mask; if (tile >= crom_tiles) return; }
+        td = &ng->crom[tile * 128];
+    } else td = &ng->spr[(tile & 0x7FFF) * 128];
+    if (attr & 2) pix_row ^= 0xF;
+    spr_row(line, x, zoom_x, td, pix_row, attr & 1, (uint16_t)((attr >> 8) << 4));
+}
+
 static void render_list(int vpos, uint16_t *line, const uint16_t *list, int max_list, int wide)
 {
     memset(line, 0, sizeof sprbuf[0]);
 
     if (!ng->spr_disable) {
-        const uint16_t *vram = ng->vram;
+        const uint16_t *look = wide ? wide_v : NULL;       /* (the wider view: the picture as a whole, if it was looked at before) */
         int y = 0, rows = 0, zoom_y = 0xFF, x = 0, zoom_x = 0xF;
         uint8_t anim = ng->anim_counter;
         uint32_t crom_tiles = ng->crom_size / 128, crom_mask = 1;
         while (crom_mask < crom_tiles) crom_mask <<= 1;
         crom_mask--;
         bool anim_off = ng->lspc_mode & 0x08;
-        (void)vram;
 
         for (int k = 0; k < max_list && list[k]; k++) {
             int n = list[k], ta = 4 * k, tt = 4 * k + 6;
-            uint16_t scb2 = vram_at((uint16_t)(0x8000 + n), ta), scb3 = vram_at((uint16_t)(0x8200 + n), ta),
-                     scb4 = vram_at((uint16_t)(0x8400 + n), ta);
+            if (n & 0x8000) {                               /* a column beside the screen */
+                const Extra *o = &extra[(n & 0x7FFF) / EXTRA_MAX][(n & 0x7FFF) % EXTRA_MAX];
+                spr_column(line, vpos, o->x & 0x1FF, o->y, o->rows, o->zx, o->zy, o->t, anim_off, anim, crom_tiles, crom_mask);
+                continue;
+            }
+            uint16_t scb2, scb3, scb4;
+            if (look) { scb2 = look[0x8000 + n]; scb3 = look[0x8200 + n]; scb4 = look[0x8400 + n]; }
+            else {
+                scb2 = vram_at((uint16_t)(0x8000 + n), ta); scb3 = vram_at((uint16_t)(0x8200 + n), ta);
+                scb4 = vram_at((uint16_t)(0x8400 + n), ta);
+            }
             if (scb3 & 0x40) {
                 x = (x + zoom_x + 1) & 0x1FF;
                 zoom_x = (scb2 >> 8) & 0xF;
@@ -1074,6 +1713,11 @@ static void render_list(int vpos, uint16_t *line, const uint16_t *list, int max_
                     x = (x + (g == 9 ? -wide_shift * (TEXT_GLIDE - text_glide) / TEXT_GLIDE : g == 4 ? vs_move : dir[g] * (g >= 7 ? vs_edge : g >= 5 ? back_d : hud_e))) & 0x1FF;
                 }
                 zoom_x = (scb2 >> 8) & 0xF;
+            }
+            if (wide == 1 && wide_hide[n]) continue;
+            if (look) {
+                spr_column(line, vpos, x, y, rows, zoom_x, zoom_y, wide_src[n] ? wide_src[n] : &look[n * 64], anim_off, anim, crom_tiles, crom_mask);
+                continue;
             }
             /* the parse decided that the sprite is on this line: the render does not check the size again
                (a size changed in between does not drop it, measured in the simulation) */
@@ -1113,16 +1757,7 @@ static void render_list(int vpos, uint16_t *line, const uint16_t *list, int max_
             }
             if (attr & 2) pix_row ^= 0xF;
             uint16_t pbase = (uint16_t)((attr >> 8) << 4);
-            bool hflip = attr & 1;
-            int ox = x;
-            for (int i = 0; i < 16; i++) {
-                int sx = hflip ? 15 - i : i;
-                if (!hzoom_mask[zoom_x][i]) continue;
-                int c = spr_pixel(td, sx, pix_row);
-                int px = ox & 0x1FF;
-                if (c) line[px] = (uint16_t)(pbase | c) | 0x8000;
-                ox++;
-            }
+            spr_row(line, x, zoom_x, td, pix_row, attr & 1, pbase);
         }
     }
 }
@@ -1132,12 +1767,14 @@ void video_line_end(int vpos, uint32_t *framebuf)
 {
     if (vpos >= FIRST_VIS_LINE && vpos < FIRST_VIS_LINE + SCREEN_H)
         video_render_line(vpos, &framebuf[(vpos - FIRST_VIS_LINE) * SCREEN_W]);
+    if (vpos == FIRST_VIS_LINE + SCREEN_H - 1) { if (video_wide_margin > 0) wide_decide(framebuf); else video_wide_live = false; }
     int r = (vpos + 1) % LINES_PER_FRAME, p = (vpos + 2) % LINES_PER_FRAME;
     if (r >= FIRST_VIS_LINE && r < FIRST_VIS_LINE + SCREEN_H) render_sprites(r);
     if (p >= FIRST_VIS_LINE && p < FIRST_VIS_LINE + SCREEN_H) {
         parse_line(p);
         if (video_wide_margin > 0) {
-            if (p == FIRST_VIS_LINE) wide_frame();
+            if (p == FIRST_VIS_LINE && !wide_ready) { int need[2]; wide_v = NULL; wide_stage(ng->vram, need); wide_rest(); }
+            if (p == FIRST_VIS_LINE) wide_ready = false;
             wide_parse_line(p);
         }
     }
@@ -1176,7 +1813,7 @@ static inline const uint8_t *fix_tile(int col, int row, uint16_t e, bool banked,
     if (banked) {
         if (cart_fix_banktype == 1) code += 0x1000 * (gbank[(row - 2) & 31] ^ 3);
         else if (cart_fix_banktype == 3) code += 0x3000;   /* no banking: the default bank */
-        else code += 0x1000 * (((ng->vram[0x7500 + ((row - 1) & 31) + 32 * (col / 6)] >> (5 - (col % 6)) * 2) & 3) ^ 3);
+        else code += 0x1000 * (((FV(0x7500 + ((row - 1) & 31) + 32 * (col / 6)) >> (5 - (col % 6)) * 2) & 3) ^ 3);
     }
     const uint8_t *bf = hle_board_fix();   /* the BIOS's FIX ROM (its US screen) */
     return bf ? &bf[((e & 0xFFF) * 32) & 0x1FFFF] : &ng->fix[(code * 32) & fmask];
@@ -1190,8 +1827,8 @@ static void fix_params(bool *banked, int *gbank, uint32_t *fmask)
     if (*banked && cart_fix_banktype == 1) {
         int bank = 0, k = 0, y = 0;
         while (y < 32) {
-            if (ng->vram[0x7500 + k] == 0x0200 && (ng->vram[0x7580 + k] & 0xff00) == 0xff00) {
-                bank = ng->vram[0x7580 + k] & 3;
+            if (FV(0x7500 + k) == 0x0200 && (FV(0x7580 + k) & 0xff00) == 0xff00) {
+                bank = FV(0x7580 + k) & 3;
                 gbank[y++] = bank;
             }
             gbank[y++] = bank;
@@ -1208,7 +1845,7 @@ static uint64_t fix_row_bits(int row, bool banked, const int *gbank, uint32_t fm
     uint64_t bits = 0;
     if (row < 0 || row > 31) return 0;
     for (int col = 0; col < 40; col++)
-        if (memcmp(fix_tile(col, row, ng->vram[0x7000 + col * 32 + row], banked, gbank, fmask), none, 32)) bits |= 1ull << col;
+        if (memcmp(fix_tile(col, row, FV(0x7000 + col * 32 + row), banked, gbank, fmask), none, 32)) bits |= 1ull << col;
     return bits;
 }
 
@@ -1231,18 +1868,21 @@ static int fix_runs(uint64_t bits, int run[][2])
     return n;
 }
 
-/* Where the pieces of FIX row `row` belong in the wider view (fix_grp, fix_cut_l/r; see "the HUD in the wider view"):
-     - a piece left of the middle goes with the left edge if it lies at that edge (begins within HUD_EDGE pixels
-       of it), or right over or under a piece that does (a name under a bar); one right of the middle likewise.
-       Any other piece of one side stays in the middle, at its distance from what is beside it (the fighters'
-       names around the VS of a round's opening);
-     - a piece across the middle that reaches towards an edge (a life bar running into the timer) is parted: its
-       middle stays, as wide as the pieces in the middle of the rows above and below it (the timer), its ends go
-       with the edges. The bar is cut at the bar tile nearest to the middle, and the cut is filled with that tile
-       side by side (the tile where the bar's filling ends is no bar tile: it stays with the middle, so the bar
-       still shows what it showed);
-     - another piece across the middle stays there whole if it lies about the middle (a text); else only its
-       part at the very middle stays (a score written beside the timer goes with its edge). */
+/* Where the pieces of the FIX layer belong in the wider view (fix_plan; see "the HUD in the wider view"). A piece is what
+   hangs together: cells side by side, over each other, or with one empty column between them (a space in a text).
+     - a piece left of the middle goes with the left edge if it lies at that edge (begins within HUD_EDGE pixels of it), or
+       if something that does lies in the same rows (Metal Slug: the box with the ammunition beside the score, however long
+       the score is). One right of the middle likewise. Any other piece stays in the middle, at its distance from what is
+       beside it (the fighters' names around the VS of a round's opening);
+     - a piece across the middle that reaches towards an edge (a life bar running into the timer, Metal Slug's box touching
+       the timer) is parted: its middle stays, its ends go with the edges. Only at a column where that tears nothing in any
+       of its rows: between two colours, or in a bar, which is filled up with its own tile side by side (the tile where the
+       bar's filling ends stays with the middle, so the bar still shows what it showed). There is none: it stays whole, in
+       the middle;
+     - rows that are blank from an edge on (one plain colour: the game covers the screen with those between two scenes) stay
+       as they are, and the colour goes on to the wider picture's edge.
+   The first and last 8 pixels covered with a plain dark tile (games made for 304 columns): the wider view shows the stage
+   under it. */
 /* the FIX row in the screen's upper part with a bar through the middle that reaches towards the edges (the life bars),
    -1: none. A row filled from edge to edge is none: the game blanks the screen with those. */
 static int fix_bar_row(void)
@@ -1378,80 +2018,170 @@ static void vs_frame(const uint16_t *v)
     }
 }
 
-/* is a piece at the given edge in the row over or under columns s..t of `row`? */
-static bool fix_by_edge(int row, int s, int t, bool left, bool banked, const int *gbank, uint32_t fmask)
+/* The plan of the whole FIX layer for this frame (see "Where the pieces of the FIX layer belong"). v: the map */
+static struct { const uint8_t *td; uint8_t pal, on; short lab; } fc[32][40];      /* a cell; lab: the piece it belongs to */
+static int fix_cell_plain(int row, int col, const uint16_t *pal)                  /* its one colour, -1: more than one */
 {
-    for (int d = -1; d <= 1; d += 2) {
-        int nr[20][2], nn = fix_runs(fix_row_bits(row + d, banked, gbank, fmask) & ~(1ull | 1ull << 39), nr);
-        for (int k = 0; k < nn; k++)
-            if (nr[k][0] <= t && nr[k][1] >= s && (left ? nr[k][0] * 8 <= HUD_EDGE : nr[k][1] * 8 + 8 >= SCREEN_W - HUD_EDGE)) return true;
+    const uint8_t *td = fc[row][col].td;
+    return fix_tile_plain(td) ? (int)(color_lut[pal[fc[row][col].pal << 4 | fix_pixel(td, 0, 0)]] & 0xFFFFFF) : -1;
+}
+/* what it costs to part piece b left of column c: FIX_TEAR or more is a tear */
+#define FIX_TEAR 10
+static int fix_cut_cost(int b, int r0, int r1, int c)
+{
+    int cost = 0;
+    for (int r = r0; r <= r1; r++) {
+        const bool l = fc[r][c - 1].lab == b, q = fc[r][c].lab == b;
+        if (l && q) {
+            if (fc[r][c - 1].pal != fc[r][c].pal) cost += 1;
+            else if (fc[r][c - 1].td == fc[r][c].td) cost += fix_tile_bar(fc[r][c].td) ? 0 : 2;
+            else cost += fix_tile_bar(fc[r][c - 1].td) || fix_tile_bar(fc[r][c].td) ? 1 : FIX_TEAR;
+        } else if ((q && c >= 2 && fc[r][c - 2].lab == b && fc[r][c - 2].pal == fc[r][c].pal)
+                   || (l && c < 39 && fc[r][c + 1].lab == b && fc[r][c + 1].pal == fc[r][c - 1].pal)) cost += FIX_TEAR;   /* a space in a text */
     }
-    return false;
+    return cost;
 }
 
-static void fix_layout(int row, bool banked, const int *gbank, uint32_t fmask, const uint16_t *pal)
+static void fix_plan(const uint16_t *v, const uint16_t *pal)
 {
-    memset(fix_grp, 0, sizeof fix_grp);
-    memset(fix_off, 0, sizeof fix_off);
-    fix_cut_l = fix_cut_r = -1;
-    uint64_t all = fix_row_bits(row, banked, gbank, fmask), bits = all;
-    /* the game's own cover over the picture's first and last 8 pixels (games made for 304 columns): a plain dark
-       block. The wider view shows the stage under it. */
-    for (int col = 0; col < 40; col += 39) {
-        uint16_t e = ng->vram[0x7000 + col * 32 + row];
-        const uint8_t *td = fix_tile(col, row, e, banked, gbank, fmask);
-        if (fix_tile_plain(td) && (color_lut[pal[(e >> 12) << 4 | fix_pixel(td, 0, 0)]] & 0xF0F0F0) == 0) {
-            fix_grp[col] = 4; bits &= ~(1ull << col);
+    typedef struct { uint8_t s, t, r0, r1; uint32_t rows; } Block;
+    static Block bl[1280]; static uint16_t stack[1280];
+    static const uint8_t none[32];
+    memset(fx_grp, 0, sizeof fx_grp); memset(fx_off, 0, sizeof fx_off);
+    memset(fx_cut, 0xFF, sizeof fx_cut); memset(fx_fill, 0, sizeof fx_fill);
+    if (ng->fix_disable) return;
+    bool banked; int gbank[34]; uint32_t fmask;
+    fix_params(&banked, gbank, &fmask);
+    for (int row = 2; row < 30; row++)
+        for (int col = 0; col < 40; col++) {
+            const uint16_t e = v[0x7000 + col * 32 + row];
+            fc[row][col].td = fix_tile(col, row, e, banked, gbank, fmask);
+            fc[row][col].pal = (uint8_t)(e >> 12); fc[row][col].lab = -1;
+            fc[row][col].on = memcmp(fc[row][col].td, none, 32) != 0;
+            if (fc[row][col].on) fx_grp[row][col] = 2;
         }
-    }
-    int run[20][2], n = fix_runs(bits, run);
-    fix_full_l = fix_full_r = false;
-    for (int i = 0; i < n; i++)
-        if (run[i][0] <= 1 && run[i][1] >= 38) {
-            fix_full_l = fix_tile_plain(fix_tile(run[i][0], row, ng->vram[0x7000 + run[i][0] * 32 + row], banked, gbank, fmask));
-            fix_full_r = fix_tile_plain(fix_tile(run[i][1], row, ng->vram[0x7000 + run[i][1] * 32 + row], banked, gbank, fmask));
+    for (int row = 2; row < 30; row++)
+        for (int side = 0; side < 2; side++) {
+            const int col = side ? 39 : 0, in = side ? -1 : 1;
+            if (!fc[row][col].on) continue;
+            const int a = fix_cell_plain(row, col, pal), b = a < 0 || !fc[row][col + in].on ? -1 : fix_cell_plain(row, col + in, pal);
+            if (a < 0) continue;
+            if (a == b) {
+                fx_fill[row][side] = (uint16_t)(0x8000 | fc[row][col].pal << 4 | fix_pixel(fc[row][col].td, 0, 0));
+                for (int c = col; c >= 0 && c < 40 && fc[row][c].on; c += in) fc[row][c].on = 2;
+            } else if (!(a & 0xF0F0F0)) { fx_grp[row][col] = 4; fc[row][col].on = 0; }
         }
+
     if (back_top) {
         /* a screen without a stage: only a row's two pieces at its two edges go to the edges */
-        int le = -1, re = -1;
-        for (int i = 0; i < n; i++) {
-            if (run[i][1] < 20 && run[i][0] * 8 <= HUD_EDGE) le = i;
-            if (run[i][0] >= 20 && run[i][1] * 8 + 8 >= SCREEN_W - HUD_EDGE) re = i;
+        for (int row = 2; row < 30; row++) {
+            uint64_t bits = 0; int run[20][2], le = -1, re = -1;
+            for (int c = 0; c < 40; c++) bits |= (uint64_t)(fc[row][c].on == 1) << c;
+            const int n = fix_runs(bits, run);
+            for (int i = 0; i < n; i++) {
+                if (run[i][1] < 20 && run[i][0] * 8 <= HUD_EDGE) le = i;
+                if (run[i][0] >= 20 && run[i][1] * 8 + 8 >= SCREEN_W - HUD_EDGE) re = i;
+            }
+            if (le < 0 || re < 0) continue;
+            for (int c = run[le][0]; c <= run[le][1]; c++) if (fc[row][c].on) fx_grp[row][c] = 1;
+            for (int c = run[re][0]; c <= run[re][1]; c++) if (fc[row][c].on) fx_grp[row][c] = 3;
         }
-        for (int i = 0; i < n; i++)
-            for (int c = run[i][0]; c <= run[i][1]; c++) fix_grp[c] = le >= 0 && re >= 0 && i == le ? 1 : le >= 0 && re >= 0 && i == re ? 3 : 2;
         return;
     }
-    for (int i = 0; i < n; i++) {
-        int s = run[i][0], t = run[i][1], bl, br;        /* columns before bl: left; from br on: right */
-        if (t < 20) { bl = s * 8 <= HUD_EDGE || fix_by_edge(row, s, t, true, banked, gbank, fmask) ? 40 : 0; br = 40; }
-        else if (s >= 20) { br = t * 8 + 8 >= SCREEN_W - HUD_EDGE || fix_by_edge(row, s, t, false, banked, gbank, fmask) ? 0 : 40; bl = 0; }
-        else if (s < 8 || t > 31) {
-            int lo = 40, hi = -1;
-            for (int d = -1; d <= 1; d += 2) {
-                int nr[20][2], nn = fix_runs(fix_row_bits(row + d, banked, gbank, fmask), nr);
-                for (int k = 0; k < nn; k++)
-                    if (nr[k][0] < 20 && nr[k][1] >= 20 && nr[k][0] >= 12 && nr[k][1] <= 27) {
-                        if (nr[k][0] < lo) lo = nr[k][0];
-                        if (nr[k][1] > hi) hi = nr[k][1];
-                    }
+
+    /* the pieces */
+    int nb = 0;
+    for (int r = 2; r < 30; r++)
+        for (int c = 0; c < 40; c++) {
+            if (fc[r][c].on != 1 || fc[r][c].lab >= 0) continue;
+            Block *b = &bl[nb]; int sp = 0;
+            *b = (Block){ (uint8_t)c, (uint8_t)c, (uint8_t)r, (uint8_t)r, 0 };
+            fc[r][c].lab = (short)nb; stack[sp++] = (uint16_t)(r << 6 | c);
+            while (sp) {
+                const int q = stack[--sp], y = q >> 6, x = q & 63;
+                if (x < b->s) b->s = (uint8_t)x;
+                if (x > b->t) b->t = (uint8_t)x;
+                if (y < b->r0) b->r0 = (uint8_t)y;
+                if (y > b->r1) b->r1 = (uint8_t)y;
+                b->rows |= 1u << y;
+                const int to[6][2] = { { y, x - 1 }, { y, x + 1 }, { y, x - 2 }, { y, x + 2 }, { y - 1, x }, { y + 1, x } };
+                for (int k = 0; k < 6; k++) {
+                    const int ny = to[k][0], nx = to[k][1];
+                    if (ny < 2 || ny > 29 || nx < 0 || nx > 39 || fc[ny][nx].on != 1 || fc[ny][nx].lab >= 0) continue;
+                    fc[ny][nx].lab = (short)nb; stack[sp++] = (uint16_t)(ny << 6 | nx);
+                }
             }
-            if (hi >= 0) { bl = lo; br = hi + 1; } else { bl = 18; br = 22; }
-            for (int c = bl - 1; c >= s && c >= bl - 3; c--)
-                if (fix_tile_bar(fix_tile(c, row, ng->vram[0x7000 + c * 32 + row], banked, gbank, fmask))) { bl = c + 1; fix_cut_l = bl * 8; break; }
-            for (int c = br; c <= t && c <= br + 2; c++)
-                if (fix_tile_bar(fix_tile(c, row, ng->vram[0x7000 + c * 32 + row], banked, gbank, fmask))) { br = c; fix_cut_r = br * 8; break; }
+            nb++;
         }
-        else if (s + t >= 35 && s + t <= 43) { bl = 0; br = 40; }
-        else {
-            bl = br = 20;
-            while (bl > s && (bits >> (bl - 1) & 1)) bl--;
-            while (br <= t && (bits >> br & 1)) br++;
-        }
-        for (int c = s; c <= t; c++) fix_grp[c] = c < bl ? 1 : c < br ? 2 : 3;
-        if (vs_top >= 0 && row >= vs_top && row <= vs_bot)       /* the pair of names: see vs_frame */
-            for (int c = s; c <= t; c++) { fix_grp[c] = 2; fix_off[c] = (int8_t)(vs_move + (t < 20 && hud_e >= VS_NUDGE ? VS_NUDGE : 0)); }
+
+    /* the rows with something at the left edge, at the right edge; then each piece */
+    uint32_t edge[2] = { 0, 0 };
+    for (int i = 0; i < nb; i++) {
+        if (bl[i].s * 8 <= HUD_EDGE) edge[0] |= bl[i].rows;
+        if (bl[i].t * 8 + 8 >= SCREEN_W - HUD_EDGE) edge[1] |= bl[i].rows;
     }
+    for (int i = 0; i < nb; i++) {
+        const Block *b = &bl[i];
+        int from = 0, to = 40;                          /* columns before `from` go left, from `to` on right */
+        if (b->t < 20) from = b->rows & edge[0] ? 40 : 0;
+        else if (b->s >= 20) to = b->rows & edge[1] ? 0 : 40;
+        else {
+            const int mid = b->s + b->t; const bool about = mid >= 35 && mid <= 43;
+            const bool l = b->s < 8 || (b->rows & edge[0] && mid < 35), q = b->t > 31 || (b->rows & edge[1] && mid > 43);
+            if (l || q) {
+                int lc = FIX_TEAR, rc = FIX_TEAR, lat = 0, rat = 40;
+                for (int c = 20; l && c > b->s && c >= 10; c--) { int k = fix_cut_cost(i, b->r0, b->r1, c); if (k < lc) { lc = k; lat = c; } }
+                for (int c = 20; q && c <= b->t && c <= 30; c++) { int k = fix_cut_cost(i, b->r0, b->r1, c); if (k < rc) { rc = k; rat = c; } }
+                if ((!l || lat) && (!q || rat < 40)) { from = lat; to = rat; }
+            }
+            (void)about;
+        }
+        for (int r = b->r0; r <= b->r1; r++) {
+            int f = from, t = to;
+            if (from > 0 && from < 40 && fc[r][from - 1].lab == i && fc[r][from].lab == i)
+                for (int c = from - 1; c >= b->s && c >= from - 3 && fc[r][c].lab == i; c--) if (fix_tile_bar(fc[r][c].td)) { f = c + 1; fx_cut[r][0] = (short)(f * 8); break; }
+            if (to > 0 && to < 40 && fc[r][to - 1].lab == i && fc[r][to].lab == i)
+                for (int c = to; c <= b->t && c <= to + 2 && fc[r][c].lab == i; c++) if (fix_tile_bar(fc[r][c].td)) { t = c; fx_cut[r][1] = (short)(t * 8); break; }
+            for (int c = b->s; c <= b->t; c++) if (fc[r][c].lab == i) fx_grp[r][c] = c < f ? 1 : c < t ? 2 : 3;
+        }
+    }
+    if (vs_top >= 0)                                    /* the pair of names: see vs_frame */
+        for (int r = vs_top; r <= vs_bot && r < 30; r++)
+            for (int c = 0; r >= 2 && c < 40; c++)
+                if (fc[r][c].lab >= 0) { fx_grp[r][c] = 2; fx_off[r][c] = (int8_t)(vs_move + (c < 20 && hud_e >= VS_NUDGE ? VS_NUDGE : 0)); }
+    if (test_log)
+        for (int r = 2; r < 30; r++)
+            for (int c = 0; c < 39; c++) {
+                if (fc[r][c].on && fc[r][c + 1].on && fc[r][c].pal == fc[r][c + 1].pal && fx_grp[r][c] != fx_grp[r][c + 1] && c * 8 + 8 != fx_cut[r][0] && c * 8 + 8 != fx_cut[r][1]) test_torn++;
+                if (r < 29 && fc[r][c].on && fc[r + 1][c].on && fc[r][c].pal == fc[r + 1][c].pal && fx_grp[r][c] != fx_grp[r + 1][c]) test_torn++;
+            }
+}
+
+/* the FIX layer's pixels of line vpos, from the map that was looked at */
+static void fix_line(int vpos)
+{
+    const int row = (vpos >> 3) & 31, py = vpos & 7;
+    memset(fixline, 0, sizeof fixline);
+    if (ng->fix_disable || row < 2 || row > 29) return;
+    for (int col = 0; col < 40; col++) {
+        if (!fx_grp[row][col]) continue;
+        const uint16_t pb = (uint16_t)(0x8000 | fc[row][col].pal << 4);
+        for (int k = 0; k < 8; k++) { const int c = fix_pixel(fc[row][col].td, k, py); if (c) fixline[col * 8 + k] = (uint16_t)(pb | c); }
+    }
+}
+
+static inline int colour_apart(uint32_t a, uint32_t b)
+{
+    int d = 0;
+    for (int k = 0; k < 24; k += 8) { const int i = (int)(a >> k & 0xFF) - (int)(b >> k & 0xFF); d += i < 0 ? -i : i; }
+    return d;
+}
+/* the colour of a sprite's dot (0: none) at screen x */
+static inline uint32_t edge_colour(const uint16_t *pal, uint16_t p, int x)
+{
+    const int idx = p ? p & 0xFFF : 0xFFF;
+    const uint32_t c = color_lut[nplog ? pal_at(ng->pal_bank, idx, 14 + x) : pal[idx]];
+    return ng->shadow && ng->video_enable ? (c >> 1 & 0x7F7F7F) | 0xFF000000u : c;
 }
 
 /* ArcadeRecomp, the wider view: line vpos again with video_wide_margin columns more at each side. With a stage:
@@ -1471,6 +2201,12 @@ static void wide_line(int vpos, const uint32_t *fb)
             if (j == ns) seen[ns++] = p;
         }
         back_busy += ns; back_lines++;
+    }
+    bool solid[2] = { true, true };               /* the game's own picture has nothing open at this edge */
+    for (int s = 0; s < 2; s++) {
+        const uint16_t *own = sprbuf[vpos & 1];
+        for (int x = 8; x < 32 && solid[s]; x++) solid[s] = own[s ? SCREEN_W - 1 - x : x];
+        edge_lines[s] += solid[s];
     }
     uint16_t side_p[2] = { 0, 0 };                /* the background's colour of this line, left and right */
     for (int e = 0; e < 2 && back_top; e++) {
@@ -1495,35 +2231,60 @@ static void wide_line(int vpos, const uint32_t *fb)
         if (bd == 1 << 30) for (int j = 1; j < nv; j++) if (cnt[j] > cnt[best]) best = j;
         side_p[e] = val[best];
         above[e] = color_lut[pal[side_p[e] ? side_p[e] & 0xFFF : 0xFFF]]; has_above[e] = true;
+        /* something plain drawn over the background at the edge (the black bars of a film) goes on there itself */
+        const uint16_t *own = sprbuf[vpos & 1], p0 = own[e ? SCREEN_W - 1 : 0];
+        bool bar = p0 && p0 != back[e ? SCREEN_W - 1 : 0];
+        for (int x = 1; x < SEAM_EDGE && bar; x++) bar = own[e ? SCREEN_W - 1 - x : x] && colour_apart(color_lut[pal[own[e ? SCREEN_W - 1 - x : x] & 0xFFF]], color_lut[pal[p0 & 0xFFF]]) <= 60;
+        if (bar) { side_p[e] = p0; continue; }
+        for (int x = 0; x < SEAM_EDGE; x++) {
+            const uint16_t p = back[e ? SCREEN_W - 1 - x : x];
+            seam_dots += colour_apart(color_lut[pal[p ? p & 0xFFF : 0xFFF]], above[e]) > 60;
+        }
     }
-    if (!(ng->video_enable && (video_wide_live || video_wide_always))) {
-        uint32_t side = color_lut[pal[0xFFF]];
-        if (ng->shadow && ng->video_enable) side = (side >> 1 & 0x7F7F7F) | 0xFF000000u;
-        for (int i = 0; i < w; i++) out[i] = side;
+    if (!(ng->video_enable && wide_draw)) {
+        /* nothing here that could be shown wider: the game's own picture in the middle. A line that is plain at its edge goes
+           on in its colour (a page of one colour, a flash) */
+        const uint16_t *own = sprbuf[vpos & 1];
+        const int fr = (vpos >> 3) & 31;
+        uint32_t side = edge_colour(pal, 0, 0);
         memcpy(out + m, fb, SCREEN_W * sizeof *fb);
+        for (int e = 0; e < 2; e++) {
+            uint32_t c = side;
+            if (ng->video_enable) {
+                const uint16_t p = fx_fill[fr][e] ? fx_fill[fr][e] : own[e ? SCREEN_W - 1 : 0];
+                bool same = true;
+                c = edge_colour(pal, p, e ? SCREEN_W - 1 : 0);
+                for (int x = 1; x < SEAM_EDGE && same && !fx_fill[fr][e]; x++) same = colour_apart(edge_colour(pal, own[e ? SCREEN_W - 1 - x : x], e ? SCREEN_W - 1 - x : x), c) <= 60;
+                if (!same) { seam_lines[e]++; c = side; }
+                if (fx_grp[fr][e ? 39 : 0] == 4) for (int x = e ? SCREEN_W - 8 : 0, k = 0; k < 8; k++, x++) out[m + x] = edge_colour(pal, own[x], x);
+            }
+            for (int i = 0; i < m; i++) out[e ? w - 1 - i : i] = c;
+        }
         return;
     }
 
     /* the FIX layer's pixels of this line, each piece at its place */
     static uint16_t hf[VIDEO_WIDE_MAX];
     int e = hud_e;
+    const int fr = (vpos >> 3) & 31;
+    if (wide_v) fix_line(vpos);
     memset(hf, 0, (size_t)w * sizeof hf[0]);
     for (int x = 0; x < SCREEN_W; x++) {
         uint16_t f = fixline[x];
-        int g = fix_grp[x >> 3];
+        int g = fx_grp[fr][x >> 3];
         if (f && g != 4) {
-            int to = m + x + (g == 1 ? -e : g == 3 ? e : 0) + fix_off[x >> 3];
+            int to = m + x + (g == 1 ? -e : g == 3 ? e : 0) + fx_off[fr][x >> 3];
             if (to >= 0 && to < w) hf[to] = f;
         }
     }
     if (e > 0) {
         /* a cut bar: the tile beside the cut again and again, in step with it */
-        if (fix_cut_l > 0) for (int i = 0; i < e; i++) { uint16_t f = fixline[fix_cut_l - 8 + (i & 7)]; if (f) hf[m + fix_cut_l - e + i] = f; }
-        if (fix_cut_r > 0) for (int i = 0; i < e; i++) { uint16_t f = fixline[fix_cut_r + ((i - e) & 7)]; if (f) hf[m + fix_cut_r + i] = f; }
+        const int cl = fx_cut[fr][0], cr = fx_cut[fr][1];
+        if (cl > 0) for (int i = 0; i < e; i++) { uint16_t f = fixline[cl - 8 + (i & 7)]; if (f) hf[m + cl - e + i] = f; }
+        if (cr > 0) for (int i = 0; i < e; i++) { uint16_t f = fixline[cr + ((i - e) & 7)]; if (f) hf[m + cr + i] = f; }
     }
-
-    if (fix_full_l) { int l = 0; while (l < w && !hf[l]) l++; if (l + 8 <= w) for (int i = 0; i < l; i++) hf[i] = hf[l + ((i - l) & 7)]; }
-    if (fix_full_r) { int r = w - 1; while (r >= 0 && !hf[r]) r--; if (r >= 7) for (int i = r + 1; i < w; i++) hf[i] = hf[r - 7 + ((i - r - 1) & 7)]; }
+    if (fx_fill[fr][0]) for (int i = 0; i < m; i++) hf[i] = fx_fill[fr][0];
+    if (fx_fill[fr][1]) for (int i = w - m; i < w; i++) hf[i] = fx_fill[fr][1];
 
     const uint16_t *line = widebuf[vpos & 1], *hud = hudbuf[vpos & 1];
     int bank = ng->pal_bank;
@@ -1538,6 +2299,7 @@ static void wide_line(int vpos, const uint32_t *fb)
             else if (hole_n0[1] && sx > hole_x[1]) p = holebuf[1][vpos & 1][hole_x[1] & 0x1FF];
         }
         if (!p && back_top) p = x < 0 ? side_p[0] : x >= SCREEN_W ? side_p[1] : back[x];
+        if (!p) { if (x < 8) open_dots[0] += solid[0]; else if (x >= SCREEN_W - 8) open_dots[1] += solid[1]; }
         idx = p ? p & 0xFFF : 0xFFF;
         /* the palette as it is at the pixel's time in the line (a pixel beside the picture: at the picture's edge) */
         uint32_t c = color_lut[nplog ? pal_at(bank, idx, 14 + (x < 0 ? 0 : x >= SCREEN_W ? SCREEN_W - 1 : x)) : pal[idx]];
@@ -1570,7 +2332,6 @@ static void render_line_320(int vpos, uint32_t *fb)
         int row = (vpos >> 3) & 31, py = vpos & 7;
         bool banked; int gbank[34]; uint32_t fmask;
         fix_params(&banked, gbank, &fmask);
-        if (video_wide_margin > 0 && (py == 0 || vpos == FIRST_VIS_LINE)) fix_layout(row, banked, gbank, fmask, pal);
         /* the LSPC reads the map entry of column col during the line, for the left 4 pixels at line pixel
            9 + 8 col and again for the right 4 at 13 + 8 col (simulation: FIX map latch before each S-ROM fetch) */
         for (int half = 0; half < 320 / 4; half++) {

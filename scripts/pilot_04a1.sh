@@ -2,7 +2,7 @@
 # Developer build only. Run with bash from the Version 3 Source checkout. Builds the games of pilot_titles.txt.
 # and what prepares Neo Geo games (Python from UCRT64, TinyCC from scripts/build_tcc.sh), so that both kinds play. What
 # plays PlayStation games (scripts/build_ps1.sh), the older consoles (scripts/build_cores.sh), other arcade games, Wii,
-# GameCube, Nintendo 64 and DS (scripts/get_engines.sh) goes in too.
+# GameCube, Nintendo 64, DS and PSP (scripts/get_engines.sh) goes in too.
 # A first build of every game takes about an hour. --continue goes on in an earlier build folder: only what changed is
 # built again. --repack builds nothing.
 #   bash scripts/pilot_04a1.sh [--continue Build-04A1-XXXXXX | --repack Pilot-04A1-XXXXXX] ["/absolute/dino.zip"] ["/absolute/ffight.zip"] ["sfa3=/absolute/sfa3u.zip"]
@@ -30,7 +30,7 @@ for core in $(sed -nE 's/.*"([a-z_]+_libretro\.dll)".*/\1/p' $neo/src/ag_machine
 done
 [[ -d $cores/licenses && -d $cores/source ]] || die "The engines of the older consoles have no licences or source: run bash scripts/build_cores.sh."
 engines=$neo/engines
-[[ -s $engines/mame/mame.exe && -s $engines/mame/arcade-games.tsv && -s $engines/dolphin/Dolphin.exe && -s $engines/n64/RMG.exe && -s $engines/nds/melonDS.exe ]] || die "The engines are not all there: run bash scripts/get_engines.sh once."
+[[ -s $engines/mame/mame.exe && -s $engines/mame/arcade-games.tsv && -s $engines/dolphin/Dolphin.exe && -s $engines/n64/RMG.exe && -s $engines/nds/melonDS.exe && -s $engines/psp/PPSSPPWindows64.exe ]] || die "The engines are not all there: run bash scripts/get_engines.sh once."
 python=
 for lib in "${bin%/bin}"/lib/python3.*; do [[ -s $bin/lib${lib##*/}.dll && -s $bin/python.exe ]] && python=$lib; done
 [[ -n $python ]] || die "Install mingw-w64-ucrt-x86_64-python in UCRT64."
@@ -53,8 +53,10 @@ if [[ ${1:-} == --repack ]]; then
     launcher="$prior/arcade-launcher.exe"
     modules="$prior/runtime"
     translator="$prior/m68krecomp.exe"
-    [[ ! -L $prior && ! -L $modules && ! -L $launcher && ! -L $translator ]] || die "Cannot reuse a linked pilot path."
+    pads="$prior/cores/psp_pads.dll"
+    [[ ! -L $prior && ! -L $modules && ! -L $launcher && ! -L $translator && ! -L $pads ]] || die "Cannot reuse a linked pilot path."
     [[ -f $launcher && -f $translator ]] || die "Missing compiled files in $prior"
+    [[ -f $pads ]] || die "Missing compiled files in $prior: psp_pads.dll. Make a new pilot."
     while read -r id version; do
         file="$modules/ag-$id-v$version.dll"
         [[ ! -L $file ]] || die "Cannot reuse a linked pilot path: $file"
@@ -104,6 +106,7 @@ if [[ -z $prior ]]; then
     launcher="$work/ui/neogeo-launcher.exe"
     modules="$work/module"
     translator="$work/ui/m68krecomp.exe"
+    pads="$work/ui/psp_pads.dll"
 fi
 
 stage=$(mktemp -d "$project/Pilot-04A1-XXXXXX")
@@ -138,7 +141,10 @@ cp "$ps1/lightrec-COPYING" "$stage/licenses/lightrec-COPYING.txt"
 # The older consoles: ten parts of the same kind, with the same plug
 cp "$cores/"*_libretro.dll "$stage/cores/"
 cp -r "$cores/licenses" "$stage/licenses/cores"
-# Other arcade games, Wii, GameCube, Nintendo 64 and DS: programs of their own, unchanged, which the launcher starts
+# Our own part for PSP games: it gives each PPSSPP window the controllers of its player (neogeo-launcher/src/pad_link.c)
+cp "$pads" "$stage/cores/psp_pads.dll"
+strip "$stage/cores/psp_pads.dll"
+# Other arcade games, Wii, GameCube, Nintendo 64, DS and PSP: programs of their own, unchanged, which the launcher starts
 cp -r "$engines" "$stage/engines"
 # Python: without its tests, tools and the modules that need more libraries; no compiled files, which hold paths
 v=${python##*/}
@@ -214,7 +220,11 @@ engines_start() {
     for f in n64/{RMG.exe,portable.txt,Core/mupen64plus.dll,Plugin/GFX/mupen64plus-video-GLideN64.dll,Plugin/Input/RMG-Input.dll,platforms/qwindows.dll} nds/melonDS.exe; do
         [[ -e engines/$f ]] || die "No engines/$f in $PWD"
     done
-    echo "PASS: MAME starts, Dolphin, RMG and melonDS are whole."
+    for f in PPSSPPWindows64.exe assets/flash0 assets/ppge_atlas.zim assets/lang; do
+        [[ -e engines/psp/$f ]] || die "PPSSPP has no $f in $PWD"
+    done
+    [[ ! -e engines/psp/installed.txt ]] || die "PPSSPP would save in the player's Documents: engines/psp/installed.txt"
+    echo "PASS: MAME starts, Dolphin, RMG, melonDS and PPSSPP are whole."
 }
 # every engine the launcher's table names loads from the package itself
 cores_load() {

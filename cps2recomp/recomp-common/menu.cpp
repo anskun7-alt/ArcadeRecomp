@@ -3,6 +3,7 @@
 // The in-game menu (menu.h).
 #include "menu.h"
 #include "menu_look.h"
+#include "tab_row.h"
 
 #include "i18n.h"
 #include "text.h"
@@ -377,6 +378,10 @@ void Menu::Open() {
     m_confirm = false; // (asked again each time: never left open across a close)
     m_powerArmed = -1;
     Fill(); // (on the page, and the row, it was closed on)
+    if (AsPage() && m_pad && !m_bar.empty()) {
+        m_zone = kZoneBar; // (ArcadeRecomp, with a controller: on Resume, as a pause menu, the way out beside it)
+        m_barAt = static_cast<int>(m_bar.size()) - 1;
+    }
     m_open = true;
 }
 
@@ -515,8 +520,8 @@ Menu::Chosen Menu::RowButtons(unsigned pressed) {
             break;
         }
         m_powerArmed = row.kind;
-        m_note = row.kind == kRowRestart ? i18n::TrFormat("{} again to quit the game and restart the computer.", {Tr(m_config.confirmName)})
-                                         : i18n::TrFormat("{} again to quit the game and shut down the computer.", {Tr(m_config.confirmName)});
+        m_note = row.kind == kRowRestart ? i18n::TrFormat("{} again to quit the game and restart the computer.", {ButtonName(MenuPad::Confirm)})
+                                         : i18n::TrFormat("{} again to quit the game and shut down the computer.", {ButtonName(MenuPad::Confirm)});
         break;
     case kRowResetOptions:
         // (asked first: a booby trap otherwise, next to Reset game)
@@ -703,7 +708,7 @@ void Menu::Describe(const Row &row, std::string &title, std::string &value, int 
             if (m_config.favourite(row.index, chosen)) {
                 value += "  *";
             }
-            rowDescription += i18n::TrFormat(" ({}: the one shown a favourite, or not.)", {Tr(m_config.confirmName)});
+            rowDescription += i18n::TrFormat(" ({}: the one shown a favourite, or not.)", {ButtonName(MenuPad::Confirm)});
         }
         break;
     }
@@ -727,7 +732,7 @@ void Menu::Describe(const Row &row, std::string &title, std::string &value, int 
         }
         rowDescription = i18n::TrFormat("Left/Right: through your favourites of {} alone. {} on the row above marks the one shown a "
                                         "favourite, or not.",
-                                        {Tr(feature.title), Tr(m_config.confirmName)});
+                                        {Tr(feature.title), ButtonName(MenuPad::Confirm)});
         break;
     }
     default: break;
@@ -1179,13 +1184,12 @@ Menu::Chosen Menu::ButtonsTabbed(unsigned pressed) {
     }
     switch (m_zone) {
     case kZoneBar: {
-        const int count = static_cast<int>(m_bar.size());
-        if (pressed & kMenuLeft) {
-            m_barAt = std::max(m_barAt - 1, AsPage() && m_page.empty() ? 1 : 0); // (as a page, Back only where there is a page to go back to)
-        } else if (pressed & kMenuRight) {
-            m_barAt = std::min(m_barAt + 1, count - 1);
+        const int count = static_cast<int>(m_bar.size()), first = AsPage() && m_page.empty() ? 1 : 0; // (as a page, Back only where there is a page to go back to)
+        if (pressed & (kMenuLeft | kMenuRight)) {
+            const int to = m_barAt + ((pressed & kMenuRight) ? 1 : -1);
+            m_barAt = !AsPage() ? std::clamp(to, first, count - 1) : to < first ? count - 1 : to >= count ? first : to; // (as a page, round)
         } else if (pressed & kMenuDown) {
-            m_zone = AsPage() && !m_rows.empty() ? kZoneRows : m_tabsShown.empty() ? kZoneBar : kZoneTabs;
+            m_zone = TabsBeside() && !m_rows.empty() ? kZoneRows : m_tabsShown.empty() ? kZoneBar : kZoneTabs;
         } else if (pressed & kMenuConfirm) {
             const BarItem item = m_bar[static_cast<size_t>(std::clamp(m_barAt, 0, count - 1))];
             switch (item.kind) {
@@ -1210,8 +1214,8 @@ Menu::Chosen Menu::ButtonsTabbed(unsigned pressed) {
                     return {item.kind == kRowQuit ? Chosen::Quit : Chosen::Reset, 0};
                 }
                 m_armed = m_barAt;
-                m_note = item.kind == kRowQuit ? i18n::TrFormat("{} again to quit the game.", {Tr(m_config.confirmName)})
-                                               : i18n::TrFormat("{} again to reset the game.", {Tr(m_config.confirmName)});
+                m_note = item.kind == kRowQuit ? i18n::TrFormat("{} again to quit the game.", {ButtonName(MenuPad::Confirm)})
+                                               : i18n::TrFormat("{} again to reset the game.", {ButtonName(MenuPad::Confirm)});
                 break;
             default: break;
             }
@@ -1219,7 +1223,7 @@ Menu::Chosen Menu::ButtonsTabbed(unsigned pressed) {
         return {};
     }
     case kZoneTabs:
-        if (AsPage()) {
+        if (TabsBeside()) {
             if (pressed & (kMenuUp | kMenuDown)) {
                 const int to = m_tab + ((pressed & kMenuDown) ? 1 : -1);
                 if (to < 0) {
@@ -1250,7 +1254,7 @@ Menu::Chosen Menu::ButtonsTabbed(unsigned pressed) {
     if (pressed & kMenuUp) {
         // (the top row: up to the tabs, then the command row)
         if (m_selected == 0) {
-            m_zone = m_tabsShown.empty() || AsPage() ? kZoneBar : kZoneTabs;
+            m_zone = m_tabsShown.empty() || TabsBeside() ? kZoneBar : kZoneTabs;
             m_barAt = std::max(m_barAt, AsPage() && m_page.empty() ? 1 : 0);
         } else {
             m_selected--;
@@ -1274,7 +1278,7 @@ Menu::Chosen Menu::ButtonsTabbed(unsigned pressed) {
             return {};
         }
         // (as a page: Left from a row with nothing to change goes to the tabs, at its left)
-        if (AsPage() && !on && m_page.empty() && !m_tabsShown.empty() && row.kind != kRowFeature && row.kind != kRowSpeed && row.kind != kRowSlot &&
+        if (TabsBeside() && !on && m_page.empty() && !m_tabsShown.empty() && row.kind != kRowFeature && row.kind != kRowSpeed && row.kind != kRowSlot &&
             row.kind != kRowFavourites) {
             m_zone = kZoneTabs;
             return {};
@@ -1327,7 +1331,7 @@ Menu::Chosen Menu::MouseTabbed(MenuMouse what, float x, float y) {
             return {};
         }
         if (AsPage()) {
-            m_scroll += what == MenuMouse::WheelDown ? 88.0f : -88.0f; // (the rows moved, two at a time; the one chosen stays)
+            m_scroll += (m_compact ? 26.0f : 88.0f) * (what == MenuMouse::WheelDown ? 1 : -1); // (the rows moved, two at a time; the one chosen stays)
             return {};
         }
         if (!m_rows.empty()) {
@@ -1426,6 +1430,14 @@ Menu::Chosen Menu::MouseTabbed(MenuMouse what, float x, float y) {
 
 using namespace menu_look;
 
+std::string Menu::ButtonName(MenuPad::Button button) const {
+    return Tr(m_pad ? m_pad->Name(button)
+              : button == MenuPad::Confirm ? m_config.confirmName
+              : button == MenuPad::Back    ? m_config.backName
+              : button == MenuPad::Hotkey  ? m_config.hotkeyName
+                                           : m_config.tabsName);
+}
+
 #include "menu_page.inc"
 
 void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
@@ -1459,6 +1471,7 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
     canvas.Fill(0, 0, static_cast<float>(width), static_cast<float>(height), look.shade);
     if (crt) {
         canvas.Fill(px, py, pw, ph, look.panel);
+        canvas.Fill(px, py, 2 * u, ph, look.accent); // (ArcadeRecomp: the launcher's red strip)
     } else {
         FillRound(canvas, px, py, pw, ph, 14 * u, look.panel);
     }
@@ -1467,7 +1480,7 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
     {
         const float y = py, h = look.barHeight;
         if (crt) {
-            canvas.Fill(px, y, pw, h, look.strip);
+            canvas.Fill(px + 2 * u, y, pw - 2 * u, h, look.strip);
         }
         // (each item's words: short ones where the long do not fit)
         const auto label = [&](const BarItem &item, bool shortly) -> std::string {
@@ -1647,6 +1660,7 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
             m_hits.push_back({kHitTab, m_tab, cx - 3 * u, tabsY, nameWidth + 6 * u, h});
             m_hits.push_back({kHitTabNext, 0, cx + nameWidth + 4 * u, tabsY, arrow + 12 * u, h});
             type.Draw(px + pw - 4 * u - type.Width(place, look.dot), ty, look.dot, look.dim, place);
+            AgMark(canvas, px + 7 * u, tabsY + 2 * u, 10 * u / 27, look.accent); // (ArcadeRecomp: the AG, as in the window look)
             canvas.Fill(px + 4 * u, tabsY + h - 2 * u, pw - 8 * u, 2 * u, look.line);
         } else {
             canvas.Fill(px, tabsY, pw, h, look.strip);
@@ -1962,7 +1976,7 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
 
     // What the row chosen is: its name, what it does, and its choices where they fit
     const std::string said = note.empty() ? description : note;
-    const Color saidInk = note.empty() ? (crt ? Color{215, 220, 245, 255} : Color{180, 198, 188, 255}) : look.accent;
+    const Color saidInk = note.empty() ? Color{180, 198, 188, 255} : look.accent;
     if (side) {
         const float sx = px + pw - paneWidth, sy = top;
         canvas.Fill(sx, sy, paneWidth, bottom - sy, look.pane);
@@ -2065,7 +2079,7 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
     {
         const float fy = bottom, h = look.footHeight;
         if (crt) {
-            canvas.Fill(px, fy, pw, h, look.strip);
+            canvas.Fill(px + 2 * u, fy, pw - 2 * u, h, look.strip);
         } else {
             canvas.Fill(px, fy, pw, std::max(1.0f, std::round(u)), look.line);
         }

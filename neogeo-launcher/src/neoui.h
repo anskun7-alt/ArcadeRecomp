@@ -5,9 +5,10 @@
  * yellow accents, the selected row highlighted with a cursor triangle like the Neo Geo's system menus.
  *   Up/Down select   Left/Right change a value   A/Enter open, choose or change   B/Backspace/Esc back
  *   On rows without a value to change, Right opens a page and Left goes back.
- *   LB/RB, PageUp/PageDown jump a page   X/Tab, Y/F2, Start: page-specific (on_key)
+ *   LB/RB, PageUp/PageDown: the category, or a page further   right stick: faster   X/Tab, Y/F2, Start: page-specific (on_key)
  * Held directions repeat. Rows are rebuilt from the current state when drawn. */
 #pragma once
+#include "ag_focus.h"
 #include "imgui.h"
 #include <SDL.h>
 
@@ -19,7 +20,7 @@
 namespace neoui {
 
 enum Key { K_UP = 1, K_DOWN, K_LEFT, K_RIGHT, K_OK, K_BACK, K_PGUP, K_PGDN, K_X, K_Y, K_START,
-           K_SELECT, K_LT, K_RT };
+           K_SELECT, K_LT, K_RT, K_FAST_UP, K_FAST_DOWN };   /* the last two: the right stick */
 enum RowKind { ROW_ACTION, ROW_CHOICE, ROW_NUMBER, ROW_PAGE, ROW_HEADER, ROW_INFO };
 
 struct Row {
@@ -30,6 +31,7 @@ struct Row {
                                                   Left/Right step its value and OK opens the page */
     std::function<void()> activate;            /* OK on actions and pages */
     bool enabled = true;
+    bool exact = false;                        /* the label as it is: a file's name */
     ImU32 value_col = 0;                       /* 0 = default colour */
     std::shared_ptr<std::vector<std::string>> names;   /* a choice: all its values, and which it is now */
     std::function<int()> index;
@@ -43,9 +45,12 @@ struct Page {
     std::function<std::string()> subtitle;          /* right side of the title line */
     int sel = -1, top = 0, visible = 1;
     /* draw_page: how far the view is moved, the row it last followed, and the categories of a long page */
-    float scroll = 0;
+    float scroll = 0, extent = 0;                   /* extent: how far it can be moved */
     bool drag = false;
     int seen = -2, tab = -1, tabs = 0, tab_step = 0, tab_first = 0, tab_end = 0;
+    bool informs() const { return tabs > 1 ? sel < tab_first || sel >= tab_end : sel < 0; }   /* what is shown can only be read */
+    /* a page of the launcher: the button that has the frame, and where it was before it went to the side menu (ag_focus.h) */
+    ag::focus::Place focus, left;
 };
 
 const ImU32 COL_WHITE = IM_COL32(255, 255, 255, 255), COL_YELLOW = IM_COL32(255, 214, 0, 255),
@@ -66,9 +71,15 @@ struct Style {
                                                   window, so a box inside it gets the library's text size */
     std::string help = "A:OK  B:BACK  <>:CHANGE  SEL+START:EXIT";   /* default button help */
     bool inside = false;                       /* draw_page: the right part of draw_game's card */
+    bool titled = true;                        /* draw_page: its name stands over its rows (no: a tab over them says it) */
+    std::string category_keys = "PgUp / PgDn"; /* draw_page: what changes the category */
+    /* a controller is used: what its button is called. The buttons are shown as icons then, where they do something, and the
+       categories are tabs over the rows, between the two buttons that go through them (arcade::tab_row) */
+    std::function<std::string(int)> pad;
+    bool bar = false;                          /* draw_page: a bar under the page says what they do, so it does not */
 };
 
-/* the menu over a game (draw_game): its categories at the left, each a first page, and the commands at its top */
+/* the menu over a game (draw_game): its categories at the left, or as tabs, each a first page, and the commands at its top */
 struct Tab {
     std::string name;
     std::function<std::vector<Row>()> build;
@@ -80,11 +91,17 @@ struct Command {
     bool primary = false, twice = false;       /* the filled one; asked a second time (what is played is lost) */
 };
 
+/* which is used now: a controller (id), or the keyboard and the mouse? From every event of the window. A controller's buttons
+   are only named while one is used. began_by_pad: how the launcher was used when it started this game */
+void in_use(const SDL_Event &e, bool &pad, SDL_JoystickID &id);
+bool began_by_pad();
+
 class Menu {
 public:
     std::vector<Tab> tabs;                     /* set (with commands): the menu over a game */
     std::vector<Command> commands;
     void show_tab(int tab);                    /* its page in place of all that is open */
+    void open_tabs();                          /* the first one; with a controller on the filled command (Resume), as a pause menu */
     std::vector<Page> pages;
     std::function<void()> on_close;            /* Back on the first page */
 
@@ -94,11 +111,15 @@ public:
     void pop();
     void clear() { pages.clear(); }
     bool empty() const { return pages.empty(); }
+    std::function<bool(int)> grab;             /* has every key first (the on-screen keyboard); true: it was its own */
+    bool pad_used = false;                     /* a controller is used, and not a keyboard or the mouse */
+    bool repeated = false;                     /* the key that is handled now comes from holding it down */
+    SDL_JoystickID used_pad = -1;              /* the controller that was used last */
     void input(int key);
     bool key_event(const SDL_Event *e);        /* keyboard -> input(); true if the key was a menu key.
                                                   While capturing, gamepad events must be passed here too. */
     void poll(const std::vector<SDL_GameController *> &pads);   /* gamepads, with repeat */
-    void ignore_held();                        /* buttons held right now must not act */
+    void ignore_held(Uint32 ms = 0);           /* buttons held right now, or within ms, must not act */
     void say(const std::string &text, Uint32 ms = 4000);
     /* waits for the next key, gamepad button or trigger and hands every such event to f until it returns true
        (input assignment); ends without a result after ms. Menu keys do nothing meanwhile. */
@@ -120,12 +141,14 @@ public:
 private:
     enum { ROWS, RAIL, BAR };                  /* where the keys are, in the menu over a game */
     int zone_ = ROWS, tab_ = 0, bar_at_ = 0, armed_ = -1;
+    bool tabs_over_ = false;                   /* draw_game: the categories (RAIL) are tabs between the commands and the rows */
     std::vector<int> tab_sel_;                 /* the row each category was left on */
     void run_command(int i, int d);
     struct PadState { bool up, down, left, right, a, b, x, y, lb, rb, start, select, lt, rt; };
     PadState prev_{};
-    int rep_dir_ = 0;
-    Uint32 rep_next_ = 0;
+    int rep_dir_ = 0, fast_dir_ = 0;
+    Uint32 rep_next_ = 0, fast_next_ = 0, quiet_until_ = 0;
+    bool leaning_ = false, across_ = false;    /* the stick: it counts, and to the side */
     std::function<bool(const SDL_Event *)> capture_;
     Uint32 capture_until_ = 0;
     std::string note_;
@@ -158,5 +181,8 @@ Row number(const std::string &label, std::function<std::string()> value, std::fu
            const std::string &desc = "");
 Row header(const std::string &label);
 Row info(const std::string &label, const std::string &value);
+/* a page's help for a controller, with its buttons as icons: "A:SET  Y:CLEAR" -> "{A} set     {Y} clear" (arcade::keys).
+   own: without what A and B do on every page */
+std::string pad_hint(const std::string &help, const std::function<std::string(int)> &pad, bool own = false);
 
 } // namespace neoui

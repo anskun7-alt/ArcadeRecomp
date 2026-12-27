@@ -224,6 +224,8 @@ Settings load_settings()
         else if (k == "shader_on") s.shader_on = i != 0;
         else if (k == "shader") s.shader = v;
         else if (k.rfind("param.", 0) == 0) s.shader_params[k.substr(6)] = (float)atof(v.c_str());
+        else if (k.size() > 3 && k[0] == 'p' && k[1] >= '1' && k[1] <= '4' && k.compare(2, std::string::npos, ".keyboard") == 0) s.devices.keyboard[k[1] - '1'] = v;
+        else if (k.size() > 3 && k[0] == 'p' && k[1] >= '1' && k[1] <= '4' && k.compare(2, std::string::npos, ".controller") == 0) s.devices.pad[k[1] - '1'] = v;
         else read_input_binding(k, v, s.input);
     });
     /* ArcadeRecomp: 16:9 is the default shape now; a settings file from before that still on plain 4:3 is moved once */
@@ -259,6 +261,11 @@ void save_settings(const Settings &s)
     t += "frame_rate=" + std::to_string(s.frame_rate) + "\n";
     t += "mvs=" + std::to_string(s.mvs ? 1 : 0) + "\nfree_play=" + std::to_string(s.free_play ? 1 : 0) + "\n";
     t += fmt_input(s.input);
+    for (int p = 0; p < 4; p++) {
+        const std::string player = "p" + std::to_string(p + 1);
+        if (!s.devices.keyboard[p].empty()) t += player + ".keyboard=" + s.devices.keyboard[p] + "\n";
+        if (!s.devices.pad[p].empty()) t += player + ".controller=" + s.devices.pad[p] + "\n";
+    }
     t += "shader_dir=" + s.shader_dir + "\nshader=" + s.shader + "\n";
     t += fmt_params(s.shader_params);
     write_atomic(ag::paths::settings(), t);

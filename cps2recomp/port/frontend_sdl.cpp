@@ -19,6 +19,8 @@
 #include "i18n.h"
 #include "port.h"
 #include "host_say.h" // (ArcadeRecomp: the host's say in who plays)
+#include "lobby_card.h"
+#include "test_pads.h"
 #include "png_write.h"
 #include "present.h"
 #include "sound_filter.h"
@@ -579,7 +581,26 @@ int RunWindowed(Port &port) {
     const auto &gamepads = controllers.Pads();
     // Each player's gamepad: those the launcher's Controllers page gave a player, then the rest in their seats' order
     // (recomp-common bindings.h: [controllers]); given out again when one comes or goes, not every frame
-    const recomp::PadChoices padChoices = port.opt.settingsPath.empty() ? recomp::PadChoices{} : recomp::LoadPadChoices(port.opt.settingsPath);
+    recomp::PadChoices padChoices = port.opt.settingsPath.empty() ? recomp::PadChoices{} : recomp::LoadPadChoices(port.opt.settingsPath);
+#ifdef AG_CPS_MODULE
+    // (Arcade Games: chosen once for every game, on the launcher's controls page)
+    const auto padOwners = ag::keyboards::parse_owners(std::getenv("AG_PLAYER_PADS"));
+    for (size_t player = 0; player < padOwners.size(); player++) {
+        if (!padOwners[player].empty()) {
+            padChoices.player[padOwners[player]] = static_cast<int>(player);
+        }
+    }
+#ifdef _WIN32
+    // (only when somebody has a keyboard of their own: else nothing is asked of Windows)
+    if (ag::keyboards::any(ag::keyboards::parse_owners(std::getenv("AG_PLAYER_KEYBOARDS")))) {
+        SDL_SetWindowsMessageHook([](void *, MSG *msg) {
+            ag::keyboards::message(msg->message, msg->lParam);
+            return true;
+        }, nullptr);
+        ag::keyboards::start();
+    }
+#endif
+#endif
     SDL_Gamepad *playerPads[recomp::kBindMaxPlayers] = {};
     int padsGivenFor = -1; // (the players they were given out for; -1: to do again)
     auto playerOf = [&](SDL_JoystickID id) {
@@ -598,6 +619,8 @@ int RunWindowed(Port &port) {
     // (the menu's picture's size where it is drawn on the screen's own pixels: Port::MenuPicture; 0: as usual)
     int menuWantWidth = 0, menuWantHeight = 0;
     bool menuDirty = false;
+    arcaderecomp::PadUsed padUsed; // (the controller used last, or the keyboard and mouse: the menu shows its buttons)
+    uint64_t menuMoves = 0;        // (when a menu with a long text going by is drawn again)
     uint16_t previousPad = 0, heldAtClose = 0;
     recomp::MenuRepeat menuRepeat; // (the arrows held go on through the rows and the choices)
     int triggerHeld = 0;
@@ -621,6 +644,9 @@ int RunWindowed(Port &port) {
         }
     };
     auto toggleMenu = [&]() {
+        if (port.LobbyOpen()) {
+            return; // (it has its own: Esc, or a controller's B, asks whether to close it)
+        }
         if (port.net) {
             // (online: the game goes on for both players; Esc gives up a wait, and in a match opens the match's own menu
             // over it, pressed twice, or asks whether to leave when there is nothing to choose: Port::OpenOnlineMenu)
@@ -691,8 +717,14 @@ int RunWindowed(Port &port) {
     // (online in the window look: the menu over the game, which goes on, drawn at the screen's size on the overlay)
     std::vector<uint32_t> onlineMenuPicture, onlineMenuWhite;
     int onlineMenuWidth = 0, onlineMenuHeight = 0;
+    arcaderecomp::OverGame words; // (ArcadeRecomp: what is written over the game, on that overlay when nothing else has it)
+    Uint64 wordsNext = 0;
+    bool wordsShown = false;
     Uint64 onlineMenuNext = 0;
     bool onlineMenuShown = false;
+    // (ArcadeRecomp: the wait for a match, over the whole window: lobby_card.h; and the match's code as last copied)
+    arcaderecomp::LobbyCard lobby;
+    std::string codeCopied;
     int touchKeptWidth = 0, touchKeptHeight = 0; // (the touch controls' picture's size, put back when the menu closes)
     // (the menu's Zoom row, as last seen: a change there is the camera's, and a zoom's press is the row's)
     int zoomRow = port.zoom.Choice();
@@ -734,7 +766,10 @@ int RunWindowed(Port &port) {
     };
     struct PanelGone { // (it draws what is this function's own: gone with it)
         Port &port;
-        ~PanelGone() { port.onlinePanel = [](uint32_t *, int, int) { return false; }; }
+        ~PanelGone() {
+            port.onlinePanel = [](uint32_t *, int, int) { return false; };
+            port.menu.SetPad(nullptr);
+        }
     } panelGone{port};
     auto buttonSetupEvent = [&](const SDL_Event &ev) {
         switch (ev.type) {
@@ -816,17 +851,43 @@ int RunWindowed(Port &port) {
         return ev.type == SDL_EVENT_KEY_UP || ev.type == SDL_EVENT_GAMEPAD_BUTTON_UP || ev.type == SDL_EVENT_GAMEPAD_AXIS_MOTION ||
                ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev.type == SDL_EVENT_MOUSE_BUTTON_UP || ev.type == SDL_EVENT_TEXT_INPUT;
     };
+    port.called = [&padUsed](uint32_t what) {
+        if (what > 0xFFFF) {
+            const bool menu = what == Port::kOpensMenu;
+            return padUsed.now ? arcaderecomp::Printed(padUsed.Kind(), menu ? SDL_GAMEPAD_BUTTON_GUIDE : SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)
+                               : recomp::KeyText(menu ? SDL_SCANCODE_ESCAPE : SDL_SCANCODE_BACKSPACE);
+        }
+        for (int action = 0; action < Table().table.count; action++) {
+            if (Table().bits[action] != what) {
+                continue;
+            }
+            const PadInput input = g_bindings.pad[0][action];
+            const SDL_Scancode key = g_bindings.key[0][action];
+            return !padUsed.now        ? key == SDL_SCANCODE_UNKNOWN ? std::string() : recomp::KeyText(key)
+                   : input.button >= 0 ? arcaderecomp::Printed(padUsed.Kind(), static_cast<SDL_GamepadButton>(input.button))
+                                       : arcaderecomp::PrintedTrigger(padUsed.Kind(), input.axis);
+        }
+        return std::string();
+    };
     while (running && !port.quit && (port.opt.frames == 0 || port.frame < port.opt.frames)) {
         SDL_Event ev;
         const bool menuWasOpen = port.menu.IsOpen() || port.leaving;
+#ifdef AG_CPS_MODULE
+        arcaderecomp::TestPads();
+#endif
         syncGamepads();
         if (port.typing && (!port.net || port.connecting)) {
             chatOpen(false); // (the match over, or waited for again)
         }
+        port.byPad = padUsed.now;
         while (SDL_PollEvent(&ev)) {
             if ((ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || ev.type == SDL_EVENT_GAMEPAD_BUTTON_UP) &&
                 !controllers.Has(ev.gbutton.which)) {
                 continue;
+            }
+            if (const bool pad = padUsed.now; padUsed.Heard(ev), pad != padUsed.now || (pad && ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN)) {
+                port.menu.SetPad(padUsed.now ? &padUsed : nullptr); // (its buttons shown while one is used, and only then)
+                menuDirty = true;
             }
             if (touch.Event(ev)) {
                 continue;
@@ -865,24 +926,9 @@ int RunWindowed(Port &port) {
                 }
                 continue; // (every other key the line's, as text)
             }
-            // (ArcadeRecomp, the host's say: while the waiting screen asks about a player, Y / Enter / the gamepad's A
-            // lets them in, N / Delete / Backspace / B turns them away)
-            if (port.net && port.connecting && port.net->Hosting() && arcaderecomp::DoorAsking()) {
-                if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) {
-                    const SDL_Scancode k = ev.key.scancode;
-                    if (k == SDL_SCANCODE_Y || k == SDL_SCANCODE_RETURN || k == SDL_SCANCODE_KP_ENTER) {
-                        arcaderecomp::DoorAnswer(true);
-                        continue;
-                    }
-                    if (k == SDL_SCANCODE_N || k == SDL_SCANCODE_DELETE || k == SDL_SCANCODE_BACKSPACE) {
-                        arcaderecomp::DoorAnswer(false);
-                        continue;
-                    }
-                } else if (ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
-                           (ev.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH || ev.gbutton.button == SDL_GAMEPAD_BUTTON_EAST)) {
-                    arcaderecomp::DoorAnswer(ev.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH);
-                    continue;
-                }
+            // (ArcadeRecomp: the lobby's keys, buttons and clicks; full screen, a picture and the window's own are not)
+            if (port.LobbyOpen() && lobby.Event(ev)) {
+                continue;
             }
             if ((ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat) || ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
                 port.LagPressed(ev.common.timestamp); // (the input lag readout: Port::Lag)
@@ -904,8 +950,8 @@ int RunWindowed(Port &port) {
             }
             if (!port.net && !port.menu.IsOpen()) {
                 if (std::string said = port.menu.HotkeyPress(ev); !said.empty()) {
-                    for (char &c : said) { // (in capitals, as the rest said at the bottom)
-                        c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
+                    for (size_t n = 0; n < said.size() && !port.menu.Font(); n++) { // (in capitals, as the rest said at the bottom)
+                        said[n] = static_cast<char>(toupper(static_cast<unsigned char>(said[n])));
                     }
                     port.Said(said.c_str());
                     continue;
@@ -1099,6 +1145,9 @@ int RunWindowed(Port &port) {
                     padsGivenFor = -1;
                 }
                 break;
+#ifdef AG_CPS_MODULE
+            case SDL_EVENT_WINDOW_FOCUS_LOST: ag::keyboards::release_all(); break;
+#endif
             case SDL_EVENT_GAMEPAD_ADDED:
                 controllers.Added(ev.gdevice.which);
                 padsGivenFor = -1;
@@ -1157,9 +1206,19 @@ int RunWindowed(Port &port) {
             const bool captured = port.typing || keysAfterChat;
             const bool shortcutAlt = keyboard.ShortcutAlt(SDL_GetModState());
             const bool zoomHeld = KeyZoomHeld(keys) && !shortcutAlt;
+#ifdef AG_CPS_MODULE
+            // (test: AG_TEST_KEYBOARDS holds keys on made-up keyboards; the players' controls are printed)
+            static long testFrame = 0;
+            const bool testing = ag::keyboards::test_keys(testFrame);
+#endif
             for (int player = 0; player < Players(); player++) {
-                pads[player] |= keyboard.Read(keys, player, zoomHeld, captured);
+                pads[player] |= keyboard.ReadPlayer(keys, player, zoomHeld, captured);
             }
+#ifdef AG_CPS_MODULE
+            if (testing) {
+                fprintf(stderr, "input frame %ld p1=%03x p2=%03x p3=%03x\n", testFrame++, pads[0], pads[1], pads[2]);
+            }
+#endif
             port.service = !captured && !shortcutAlt && keys[SDL_SCANCODE_9] && !KeyBound(SDL_SCANCODE_9);
             bool hurry = multi && keys[SDL_SCANCODE_F] && !KeyBound(SDL_SCANCODE_F);
             // (rewind: R held, or a gamepad's left trigger below; port.h, Rewind)
@@ -1246,9 +1305,9 @@ int RunWindowed(Port &port) {
             // Start and Select held together open and close the menu, whatever they are bound to (the second
             // of them to go down is not also a press in the menu; neither reaches the game until let go)
             // (the players' gamepads: those beyond them play nothing)
-            if (buttonSetup.IsOpen()) {
+            if (buttonSetup.IsOpen() || port.LobbyOpen()) {
                 pressed = 0;
-                heldAtClose = previousPad; // (what it was set up with is not the game's until let go)
+                heldAtClose = previousPad; // (what it was set up with, or the match started with, is not the game's until let go)
             } else if (menuChord.Step(playerPads, std::min(Players(), recomp::kBindMaxPlayers))) {
                 toggleMenu();
                 pressed = 0;
@@ -1264,7 +1323,7 @@ int RunWindowed(Port &port) {
             menuNow |= (previousPad & kRight) ? recomp::kMenuRight : 0;
             menuNow |= touch.Menu();
             unsigned menuPressed = menuRepeat.Step(menuNow);
-            if (menuChord.held || buttonSetup.IsOpen()) {
+            if (menuChord.held || buttonSetup.IsOpen() || port.LobbyOpen()) {
                 menuPressed = 0;
             }
             if (port.menu.IsOpen()) {
@@ -1460,14 +1519,69 @@ int RunWindowed(Port &port) {
             touchKeptHeight = touchHeight;
             if (!onlineMenuShown) {
                 presenter.SetOverlay(touchPicture.empty() ? nullptr : touchPicture.data(), touchWidth, touchHeight);
+                words.Forget();
+                wordsShown = false;
             }
+        }
+        // (ArcadeRecomp: what is written over the game, in the launcher's font on the window's own pixels, over the whole
+        // window: over_game.h; on an arcade monitor as many columns as the board's, stretched as the game's are. Where that
+        // font is not, or the touch controls have the overlay, it is written on the game's picture)
+        port.wordsApart = port.menu.Font() && touchPicture.empty() && where.w >= 1 && where.h >= 1;
+        if (port.wordsApart) {
+            const bool few = port.menu.Compact();
+            const int lines = turned ? port.ShownWidth() : +Video::kHeight, columns = turned ? +Video::kHeight : shapeColumns;
+            const float dotAcross = where.w / static_cast<float>(columns), dotDown = where.h / static_cast<float>(lines);
+            const float scale = std::min(1.0f, 1080.0f / static_cast<float>(height));
+            const int w = std::max(1, static_cast<int>(width * (few && dotAcross > 1.3f * dotDown ? scale * dotDown / dotAcross : scale)));
+            const int h = std::max(1, static_cast<int>(height * scale));
+            const float across = static_cast<float>(w) / static_cast<float>(width), down = static_cast<float>(h) / static_cast<float>(height);
+            words.Begin(port.menu.Font(), w, h, where.x * across, where.y * down, where.w * across, where.h * down, lines, few ? columns : 0, few);
         }
 
         // (online, the game goes on under the menu. In the CRT look the menu is drawn on the game's own picture, at the
         // board's size (Port::Overlays); in the window look over it, at the screen's size, on the overlay: drawn over
         // black and over white, the two telling each pixel's alpha, a few times a second for what it shows that changes)
+        // (ArcadeRecomp: a hosted match's code, ready to paste in a chat)
+        if (const Netplay *hosts = port.waitingHost ? port.waitingHost.get() : port.LobbyOpen() && port.net && port.net->Hosting() ? port.net.get() : nullptr;
+            hosts && !hosts->code.empty() && hosts->code != codeCopied) {
+            codeCopied = hosts->code;
+            fprintf(stderr, "online: match code %s\n", codeCopied.c_str());
+            arcaderecomp::CopyText(codeCopied);
+        }
         const bool onlineWindowMenu = port.net && port.menu.OnlineOpen() && !port.menu.Compact();
-        if (onlineWindowMenu) {
+        if (port.LobbyOpen()) {
+            // (ArcadeRecomp: the lobby, over the whole window; on an arcade monitor the small one, a line of it to a line of
+            // the monitor, and as many columns as the board's, stretched as the game's are)
+            const auto view = [&port] { return port.LobbyNow(); };
+            const auto act = [&port](const ag::lobby::Choice &choice) { port.LobbyDo(choice); };
+            bool stay = true;
+            if (!onlineMenuShown) {
+                words.Forget();
+                wordsShown = false;
+                if (port.waitingHost) lobby.Over();
+            }
+            if (const Uint64 now = SDL_GetTicksNS(); now >= onlineMenuNext || !onlineMenuShown || lobby.Pressed()) {
+                SetHud({});
+                const bool tiny = port.menu.Compact();
+                const float scale = std::min(1.0f, 1080.0f / static_cast<float>(std::max(1, height)));
+                onlineMenuWidth = tiny ? port.ShownWidth() * (arcadeScreen ? std::max(1, height / Video::kHeight) : 1) : std::max(1, static_cast<int>(width * scale));
+                onlineMenuHeight = tiny ? arcadeScreen ? height : Video::kHeight : std::max(1, static_cast<int>(height * scale));
+                onlineMenuNext = now + 50'000'000;
+                int points = 0, pointsDown = 0;
+                SDL_GetWindowSize(window, &points, &pointsDown);
+                stay = lobby.Draw(onlineMenuPicture, onlineMenuWidth, onlineMenuHeight, static_cast<float>(onlineMenuWidth) / std::max(1, points),
+                                  static_cast<float>(onlineMenuHeight) / std::max(1, pointsDown), port.menu.Font(), tiny, padUsed, view, act);
+                presenter.SetOverlay(onlineMenuPicture.data(), onlineMenuWidth, onlineMenuHeight);
+                onlineMenuShown = true;
+            }
+            if (lobby.News()) {
+                SDL_FlashWindow(window, SDL_FLASH_UNTIL_FOCUSED); // (the host may be in another window)
+            }
+            if (!stay) {
+                SetHud({});
+                port.LeaveOnline();
+            }
+        } else if (onlineWindowMenu) {
             const float scale = std::min(1.0f, 1080.0f / static_cast<float>(std::max(1, height)));
             const int ow = std::max(1, static_cast<int>(width * scale)), oh = std::max(1, static_cast<int>(height * scale));
             const Uint64 now = SDL_GetTicksNS();
@@ -1478,6 +1592,12 @@ int RunWindowed(Port &port) {
                 const size_t count = static_cast<size_t>(ow) * oh;
                 onlineMenuPicture.assign(count, 0xFF000000u);
                 onlineMenuWhite.assign(count, 0xFFFFFFFFu);
+                if (port.wordsApart && words.PixelWidth() == ow && words.PixelHeight() == oh) { // (under it)
+                    port.Words(words);
+                    words.Draw();
+                    words.Lay(onlineMenuPicture.data());
+                    words.Lay(onlineMenuWhite.data());
+                }
                 for (std::vector<uint32_t> *under : {&onlineMenuPicture, &onlineMenuWhite}) {
                     if (!port.onlinePanel(under->data(), ow, oh)) {
                         port.menu.Draw(under->data(), ow, oh);
@@ -1496,6 +1616,8 @@ int RunWindowed(Port &port) {
             if (onlineMenuShown) {
                 onlineMenuShown = false;
                 presenter.SetOverlay(touchPicture.empty() ? nullptr : touchPicture.data(), touchKeptWidth, touchKeptHeight);
+                words.Forget();
+                wordsShown = false;
             }
             if (port.menu.IsOpen() && port.net) {
                 // (online, the menu on the game's own picture, where it is shown: for the mouse, menu_sdl.h)
@@ -1503,8 +1625,8 @@ int RunWindowed(Port &port) {
                              turned ? port.ShownWidth() : +Video::kHeight};
             }
         }
-        gamePlace = {where.x, where.y, where.w, where.h, turned ? +Video::kHeight : port.ShownWidth(),
-                     turned ? port.ShownWidth() : +Video::kHeight};
+        gamePlace = {where.x, where.y, where.w, where.h, port.wordsApart ? words.Columns() : turned ? +Video::kHeight : port.ShownWidth(),
+                     port.wordsApart ? words.Lines() : turned ? port.ShownWidth() : +Video::kHeight};
         // A saved scene chosen in the menu: its page to the browser, and a full screen out of its way (not on macOS, which
         // goes to the browser's space by itself, nor in gamescope, which has nothing to minimise to)
         if (std::string page; port.SceneOpened(page)) {
@@ -1548,6 +1670,12 @@ int RunWindowed(Port &port) {
             again = false; // (the menu came first: the frame is what it is)
             port.EarlySettle();
         }
+        // (in the game's place: what is written over the game is under the menu there, Port::MenuPicture)
+        if (wordsShown && (crtPicture.IsOpen() || (port.menu.IsOpen() && !port.net))) {
+            presenter.SetOverlay(nullptr, 0, 0);
+            words.Forget();
+            wordsShown = false;
+        }
         if (crtPicture.IsOpen()) {
             recomp::sdl::CrtGeometry due;
             if (crtPicture.Due(SDL_GetTicksNS(), due)) {
@@ -1574,8 +1702,9 @@ int RunWindowed(Port &port) {
                 menuPicture = menuBase;
                 buttonSetup.Draw(menuPicture.data(), static_cast<int>(menuWidth), static_cast<int>(menuHeight), SDL_GetTicks(), port.menu.Compact(), port.menu.Font());
                 menuDirty = true; // (the menu again once it closes)
-            } else if (menuDirty) {
+            } else if (menuDirty || (port.menu.Moves() && SDL_GetTicks() >= menuMoves)) {
                 menuDirty = false;
+                menuMoves = SDL_GetTicks() + 33; // (a long text goes by)
                 menuPicture = menuBase;
                 port.menu.Draw(menuPicture.data(), static_cast<int>(menuWidth), static_cast<int>(menuHeight));
             }
@@ -1703,6 +1832,15 @@ int RunWindowed(Port &port) {
                             port.soundtrack.Rate());
         }
 
+        // (what is written over the game, drawn again when something else is, thirty times a second at most)
+        if (port.wordsApart && !onlineMenuShown) {
+            port.Words(words);
+            if (const Uint64 now = SDL_GetTicksNS(); now >= wordsNext && words.Draw()) {
+                wordsNext = now + 30'000'000;
+                presenter.SetOverlay(words.Empty() ? nullptr : words.Pixels(), words.PixelWidth(), words.PixelHeight());
+                wordsShown = true;
+            }
+        }
         // (zoomed: the part of the picture the camera looks at, the readout's panels as they are)
         Zoomed zoomed;
         // (--video gpu: the game's picture drawn on the GPU from the native records, with the readouts over it, when the
@@ -1851,6 +1989,7 @@ int RunWindowed(Port &port) {
         port.ReplayMake();
     }
     port.StopVideo(); // (a video being recorded finished: before SDL_Quit, which takes its sound converters with it)
+    port.called = nullptr;
     Arcade().Close(); // (the refresh clock stopped, the desktop's mode as it was)
     SDL_Quit();
     return 0;

@@ -65,6 +65,7 @@
 #include <unistd.h>
 #include "platform.h"
 #include "ag_paths.h"
+#include "ag_psp.h"
 #include "ag_discovery.h"
 #include "ag_engines.h"
 #include "ag_machines.h"
@@ -147,7 +148,8 @@ struct Game {
     std::string path, title, set, year, maker;
     Sys sys = Sys::CD;
     bool standalone = false;  // ZIP-only pilot: no external game program
-    std::string engine;       /* Other: "mame", "dolphin", "n64", "nds", or its machine: "ps1", "nes" (ag_machines.h) */
+    std::string engine;       /* Other: "mame", "dolphin", "n64", "nds", "psp", or its machine: "ps1", "nes" (ag_machines.h) */
+    int players = 0;          /* Other: at once, as the engine says */
     std::string cover;        /* a machine's game: its name in the collection of covers */
     std::string program;      /* CPS: the game's own program (cps/<set>.exe); path is then the ROM set */
     long long size = 0, mtime = 0;
@@ -169,7 +171,7 @@ struct Game {
 /* a game the launcher prepares and plays with its own Neo Geo machine */
 bool neo(const Game &g) { return g.sys == Sys::CD || g.sys == Sys::AES; }
 /* one with a code for online matches (whether it may play online: offline_only) */
-bool cart(const Game &g) { return g.sys == Sys::AES || g.sys == Sys::CPS; }
+bool cart(const Game &g) { return g.sys == Sys::AES || g.sys == Sys::CPS || ((g.engine == "mame" || ag::machines::find(g.engine)) && g.players > 1) || g.engine == "psp"; }
 
 std::vector<Game> g_games;
 /* a game of the list (not a second copy, and not one that still lacks a file) */
@@ -289,7 +291,7 @@ Game other_game(const std::string &p, const struct stat &st, const ag::engines::
     Game g;
     g.path = p; g.size = st.st_size; g.mtime = st.st_mtime;
     g.sys = Sys::Other;
-    g.engine = m.engine; g.set = m.set; g.title = m.title; g.year = m.year; g.maker = m.maker; g.need = m.need; g.cover = m.cover;
+    g.engine = m.engine; g.set = m.set; g.title = m.title; g.year = m.year; g.maker = m.maker; g.need = m.need; g.players = m.players; g.cover = m.cover;
     return g;
 }
 void scan_file(const std::string &p, const struct stat &st, std::vector<Game> &out, Found &found, const std::function<void(Game &)> &use_dat)
@@ -303,7 +305,7 @@ void scan_file(const std::string &p, const struct stat &st, std::vector<Game> &o
     if (ag::engines::Match m; ag::engines::disc(p, m)) { out.push_back(other_game(p, st, m)); return; }
     /* (a ZIP whose file names do not say "a console's game" waits until the arcade sets are known: scan_all) */
     if (ag::engines::Match m; ag::engines::console(p, m, found.one && !rom_kind(p) && !cps_part(p)) && (x != "zip" || m.named)) { out.push_back(other_game(p, st, m)); return; }
-    if (x == "gcm" || x == "rvz" || x == "wia" || x == "wbfs" || x == "ciso" || x == "pbp") return;
+    if (x == "gcm" || x == "rvz" || x == "wia" || x == "wbfs" || x == "ciso" || x == "pbp" || x == "cso") return;
     if (x == "chd" || x == "cue" || x == "iso") {
         g.sys = Sys::CD;
         g.title = stem_of(p);
@@ -1451,6 +1453,8 @@ bool poll_scan()
 
 /* ---------- playing -------------------------------------------------------- */
 plat_proc *g_game = nullptr;
+bool g_game_watched = false;       /* its program cannot be ended with a controller: the launcher sees to it (ngl_devices_leaving) */
+std::string g_game_title;          /* another program plays it: what its window is called ("": our own players see to that themselves) */
 std::string g_played_key;          /* the running (or last) game */
 bool g_played_standalone = false;   /* the running (or last) game is a ZIP-only one */
 // External CPS programs do not run the launcher's built-in play timer.
@@ -1489,7 +1493,10 @@ bool has_progress(const Game &g)
 /* a game played from its ZIP hosts and joins only when its online play was tested (scripts/pilot_titles.txt) */
 bool offline_only(const Game &g)
 {
-    if (g.sys == Sys::Other) return true;
+    if (g.sys == Sys::Other) {   /* (ag_online.cpp; a game that showed there that it cannot be: why is on its own page) */
+        std::string why;
+        return !cart(g) || (ag::engines::match_tested(g.engine, g.set, why) && !why.empty());
+    }
     if (!g.standalone) return false;
 #ifdef AG_CPS_PILOT
     if (const auto *t = ag::pilot::find(g.set)) return !t->online;
@@ -1512,7 +1519,8 @@ void online_people_page();
 std::string online_name();
 std::vector<std::string> online_people();
 void online_door_args(std::vector<std::string> &extra, bool listed=false);
-void online_cps_room(std::vector<std::string> &extra, bool rules);
+void online_cps_room(std::vector<std::string> &extra, bool rules, int lobby);
+void online_cps_alone();
 void launch(const Game &g, bool interpreter, const std::vector<std::string> &extra)
 {
     if (ag::discovery::checked(g.path).empty() ||
@@ -1524,6 +1532,7 @@ void launch(const Game &g, bool interpreter, const std::vector<std::string> &ext
         mkdirs(ag::paths::pictures());
         plat_setenv("ARCADE_LAST_PICTURE", last_picture_file(g).c_str());
     }
+    if (!neo(g)) ngl::tell_game(g_cfg.devices);   /* (who plays with which controller and keyboard) */
     std::vector<std::string> args = { g_exe, g.path, "--scale", std::to_string(g_cfg.scale) };
     std::string log;
     if (g.sys == Sys::CPS) {
@@ -1534,15 +1543,23 @@ void launch(const Game &g, bool interpreter, const std::vector<std::string> &ext
             if (!extra.empty() && extra != std::vector<std::string>{ "--continue" } && offline_only(g)) return;   // (its worker checks every word again)
             args = { g_exe, "--ag-cps", "play", g.set, g.path };
             if (extra.empty() && g_cfg.auto_load_state && has_progress(g)) args.push_back("--continue");
+            if (extra.empty() || extra == std::vector<std::string>{ "--continue" }) online_cps_alone();
         } else args = { g.program, "--rom", g.path, "--eeprom", keep + "/eeprom.bin", "--settings", keep + "/settings.ini" };
         log = keep + "/game.log";
     }
     if (g.sys == Sys::Other) {
         const bool go_on = g_cfg.auto_load_state || std::find(extra.begin(), extra.end(), "--continue") != extra.end();
-        args = ag::engines::command(g.engine, g.set, g.path, g_cfg.fullscreen, go_on);
+        const bool match = std::find_if(extra.begin(), extra.end(), [](const std::string &w) { return w == "--host" || w == "--join"; }) != extra.end();
+        if (extra == std::vector<std::string>{ "--online-window" }) args = ag::engines::own_online(g.engine, g.set, g.path, g_cfg.net_name);
+        else if (match) {
+            args = { g_exe, "--ag-online", g.engine, g.set, g.path };
+            args.insert(args.end(), extra.begin(), extra.end());
+            if (g_cfg.fullscreen) args.push_back("--fullscreen");
+        } else args = ag::engines::command(g.engine, g.set, g.path, g_cfg.fullscreen, go_on);
         if (args.empty()) return;
-        log = ag::engines::log(g.engine);
+        log = match ? ag::paths::online_log() : ag::engines::start_log(g.engine);
         plat_setenv("AG_GAME_TITLE", g.title.c_str());
+        plat_setenv("AG_PLAYER_NAME", g_cfg.net_name.c_str());   /* (a PSP has its owner's name) */
     } else if (g_cfg.fullscreen) args.push_back("--fullscreen");
     if (neo(g)) {
 #ifdef NGL_AOT_ONLY_68K
@@ -1575,22 +1592,30 @@ void launch(const Game &g, bool interpreter, const std::vector<std::string> &ext
     if (g_win && SDL_GetWindowWMInfo(g_win, &wm)) plat_note_library_window(wm.info.win.window);
     g_library_hidden = false;
 #endif
+    g_game_watched = g.sys == Sys::Other && (g.engine == "n64" || g.engine == "nds");
+    g_game_title = g.sys == Sys::Other ? "Arcade Games - " + g.title : "";
+    ngl_devices_lend(g_game_watched ? NGL_PADS_WATCHED : NGL_PADS_LENT);
     g_game = plat_spawn(av.data(), log.empty() ? nullptr : log.c_str(), PLAT_GAME_WINDOW | (neo(g) ? 0 : PLAT_NO_WINDOW));
     if (g_game && !neo(g))
         cps_session = {settings_name(g), (long long)std::time(nullptr), std::chrono::steady_clock::now()};
     g_played_key = g.key();
     g_played_standalone = g_game && g.standalone;
-    if (!g_game) launcher_log("play %s: %s", g.path.c_str(), plat_spawn_error());
+    if (!g_game) {
+        ngl_devices_lend(NGL_PADS_OURS);
+        launcher_log("play %s: %s", g.path.c_str(), plat_spawn_error());
+    }
 }
 
 /* ---------- UI (neoui.h): gamepad/keyboard only, Neo Geo look ---------------------------------------
- *   game list: Up/Down select, Left/Right previous/next first letter, LB/RB page, A play, Y game options,
- *   Select filter, LB/RB letter, LT/RT page, Start (Esc) main menu */
+ *   The arrow keys, the D-pad and the left stick reach everything (ag_focus.h). In the library: A play, Y game options, X search,
+ *   LB/RB (Page Up/Down on a keyboard: the letters) the systems, right stick the letters. LB/RB are the tabs of every page,
+ *   Start is the side menu from every page (B too, from the games); on a keyboard Esc opens More.
+ *   What a controller's buttons do is only shown while one is used (pads_shown), and the side menu slides away then (Panel). */
 using neoui::Row;
 using neoui::Page;
 using neoui::upper;
+namespace focus = ag::focus;   /* what a controller and the arrow keys reach on a page (ag_focus.h) */
 neoui::Menu ui;
-std::vector<SDL_GameController *> g_pads;
 bool g_quit = false;
 
 void apply_library_fullscreen()
@@ -1599,10 +1624,10 @@ void apply_library_fullscreen()
         ui.say(message);
 }
 
-enum Filter { F_ALL, F_FAVOURITES, F_RECENT, F_NEOGEO, F_CPS, F_CD, F_AES, F_NATIVE, F_NOT_NATIVE, F_MISSING, F_CPS1, F_CPS2, F_ARCADE, F_NINTENDO, F_PS1, F_N64, F_NDS, F_COUNT };
+enum Filter { F_ALL, F_FAVOURITES, F_RECENT, F_NEOGEO, F_CPS, F_CD, F_AES, F_NATIVE, F_NOT_NATIVE, F_MISSING, F_CPS1, F_CPS2, F_ARCADE, F_NINTENDO, F_PS1, F_N64, F_NDS, F_PSP, F_COUNT };
 int g_filter = F_ALL;
 const char *filter_names[] = { "ALL GAMES", "FAVOURITES", "RECENTLY PLAYED", "NEO GEO", "CAPCOM CPS", "NEO GEO CD", "NEO GEO AES/MVS", "READY TO PLAY",
-                               "NOT PREPARED", "MISSING", "CPS1", "CPS2", "ARCADE", "WII AND GAMECUBE", "PLAYSTATION", "NINTENDO 64", "NINTENDO DS" };
+                               "NOT PREPARED", "MISSING", "CPS1", "CPS2", "ARCADE", "WII AND GAMECUBE", "PLAYSTATION", "NINTENDO 64", "NINTENDO DS", "PSP" };
 /* after those, one for each machine of ag_machines.h: F_COUNT + its place there */
 int machine_filter(const std::string &id)
 {
@@ -1614,7 +1639,7 @@ std::string filter_name(int f) { return f < F_COUNT ? filter_names[f] : ag::mach
 std::string system_name(int f, bool brief = false)
 {
     if (f >= F_COUNT || f == F_PS1) { const auto &m = ag::machines::all[(size_t)(f == F_PS1 ? 0 : f - F_COUNT)]; return brief ? m.brief : m.name; }
-    return f == F_ARCADE ? "Arcade" : f == F_NINTENDO ? brief ? "Wii & GC" : "Wii & GameCube" : f == F_N64 ? brief ? "N64" : "Nintendo 64" : brief ? "DS" : "Nintendo DS";
+    return f == F_ARCADE ? "Arcade" : f == F_NINTENDO ? brief ? "Wii & GC" : "Wii & GameCube" : f == F_N64 ? brief ? "N64" : "Nintendo 64" : f == F_PSP ? "PSP" : brief ? "DS" : "Nintendo DS";
 }
 
 const char *status_text(Status s)
@@ -1674,7 +1699,7 @@ bool search_input(const SDL_Event &e){
     }else if(e.type==SDL_KEYDOWN){
         switch(e.key.keysym.sym){
             case SDLK_ESCAPE:q.clear();field->editing=false;break;
-            case SDLK_RETURN:case SDLK_KP_ENTER:field->editing=false;return true;
+            case SDLK_RETURN:case SDLK_KP_ENTER:case SDLK_DOWN:field->editing=false;ui.pages.back().focus={};return true;
             case SDLK_BACKSPACE:
                 if(!q.empty()){
                     size_t i=q.size()-1;
@@ -1698,12 +1723,12 @@ static int cps_family(const Game &g)
 static const char *library_system(const Game &g)
 {
     if(const auto *m=ag::machines::find(g.engine);m&&g.sys==Sys::Other)return m->name;
-    if(g.sys==Sys::Other)return g.engine=="mame"?"Arcade":g.engine=="n64"?"Nintendo 64":g.engine=="nds"?"Nintendo DS":g.maker=="GameCube"?"GameCube":g.maker=="Wii"?"Wii":"Wii & GameCube";
+    if(g.sys==Sys::Other)return g.engine=="mame"?"Arcade":g.engine=="n64"?"Nintendo 64":g.engine=="nds"?"Nintendo DS":g.engine=="psp"?"PSP":g.maker=="GameCube"?"GameCube":g.maker=="Wii"?"Wii":"Wii & GameCube";
     return g.sys==Sys::CPS?(cps_family(g)==1?"CPS1":"CPS2"):g.sys==Sys::CD?"Neo Geo CD":"Neo Geo";
 }
 static int other_system(const Game &g)
 {
-    return g.sys!=Sys::Other?-1:g.engine=="mame"?F_ARCADE:g.engine=="ps1"?F_PS1:g.engine=="n64"?F_N64:g.engine=="nds"?F_NDS:g.engine=="dolphin"?F_NINTENDO:machine_filter(g.engine);
+    return g.sys!=Sys::Other?-1:g.engine=="mame"?F_ARCADE:g.engine=="ps1"?F_PS1:g.engine=="n64"?F_N64:g.engine=="nds"?F_NDS:g.engine=="psp"?F_PSP:g.engine=="dolphin"?F_NINTENDO:machine_filter(g.engine);
 }
 /* the filters of the other machines there are games of, and how many */
 static std::map<int,int> other_systems()
@@ -1711,12 +1736,6 @@ static std::map<int,int> other_systems()
     std::map<int,int> there;
     for(const auto &g:g_games)if(counted(g)&&g.sys==Sys::Other)there[other_system(g)]++;
     return there;
-}
-static int next_filter()
-{
-    const auto there=other_systems();
-    for(int f=g_filter+1;f<F_COUNT+(int)ag::machines::all.size();f++)if(f<F_COUNT||there.count(f))return f;
-    return F_ALL;
 }
 bool matches(const Game &g)
 {
@@ -1729,7 +1748,7 @@ bool matches(const Game &g)
     case F_FAVOURITES: return g.favourite && (favoriteSystem==F_ALL ||
         (favoriteSystem==F_NEOGEO && neo(g)) ||
         (favoriteSystem==F_CPS1 && cps_family(g)==1) || (favoriteSystem==F_CPS2 && cps_family(g)==2) || other_system(g)==favoriteSystem);
-    case F_ARCADE: case F_NINTENDO: case F_PS1: case F_N64: case F_NDS: return other_system(g)==g_filter;
+    case F_ARCADE: case F_NINTENDO: case F_PS1: case F_N64: case F_NDS: case F_PSP: return other_system(g)==g_filter;
     case F_RECENT: return g.last_played > 0 && (!historyDays || g.last_played >= std::time(nullptr)-historyDays*86400LL);
     case F_NEOGEO: return neo(g);
     case F_CPS: return g.sys == Sys::CPS;
@@ -1792,60 +1811,123 @@ void add_paths(const std::vector<std::string> &paths);
 bool get_ready(const Game &g, std::function<void()> then, const std::string &say);
 std::string fit_title(const std::string &path) { return game_copy(path).title; }
 
-/* Shared folder browser for ROM and custom shader directories. */
-void folder_browser(const std::string &dir, std::function<void(const std::string &)> chosen)
+void pop_to(size_t depth) { while (ui.pages.size() > depth) ui.pages.pop_back(); }
+
+/* ---- files or a folder, chosen by the player ----
+   With Windows' own window; or, while a controller is used, which cannot work that window, on pages of the launcher */
+void *window_handle();
+enum { PICK_GAMES, PICK_SET, PICK_PROGRAM, PICK_PICTURE, PICK_GAMES_FOLDER, PICK_FOLDER };   /* the first four: file_endings() */
+struct Choosing {
+    std::string title;
+    int what;
+    size_t depth;                              /* the pages that were open before: it closes down to them */
+    std::function<void(const std::vector<std::string> &)> then;
+};
+static std::string g_chose_in;                 /* the folder something was chosen in last */
+static std::string size_text(long long bytes)
+{
+    char b[32];
+    if (bytes < 1000000) snprintf(b, sizeof b, "%lld KB", std::max(1LL, bytes / 1000));
+    else snprintf(b, sizeof b, bytes < 10000000 ? "%.1f MB" : "%.0f MB", bytes / 1e6);
+    return b;
+}
+static void choose_here(const std::shared_ptr<Choosing> &c, const std::string &dir)
+{
+    namespace fs = std::filesystem;
+    struct Here { std::vector<std::string> folders; std::vector<std::pair<std::string, long long>> files; };
+    auto here = std::make_shared<Here>();
+    const auto &endings = arcade::file_endings(c->what == PICK_GAMES_FOLDER ? PICK_GAMES : c->what);
+    std::error_code error;
+    for (fs::directory_iterator it(fs::u8path(dir), fs::directory_options::skip_permission_denied, error), end; !error && it != end; it.increment(error)) {
+        const std::string name = it->path().filename().u8string();
+        std::error_code x;
+        if (name.empty() || name[0] == '.' || name[0] == '$' || ag::discovery::reserved(name)) continue;
+        if (it->is_directory(x)) here->folders.push_back(name);
+        else if (c->what != PICK_FOLDER && std::find(endings.begin(), endings.end(), ext_of(name)) != endings.end()) here->files.push_back({ name, (long long)it->file_size(x) });
+    }
+    std::sort(here->folders.begin(), here->folders.end(), [](const std::string &a, const std::string &b) { return strcasecmp(a.c_str(), b.c_str()) < 0; });
+    std::sort(here->files.begin(), here->files.end(), [](const auto &a, const auto &b) { return strcasecmp(a.first.c_str(), b.first.c_str()) < 0; });
+    ui.push(c->title, [c, dir, here]() {
+        const auto take = [c, dir](const std::string &path) {
+            g_chose_in = dir;
+            const auto then = c->then;
+            pop_to(c->depth);
+            then({ path });
+        };
+        const std::string in = dir.back() == '/' ? dir : dir + "/";
+        std::vector<Row> rows;
+        if (c->what == PICK_GAMES || c->what >= PICK_GAMES_FOLDER) {
+            Row whole = neoui::action(c->what == PICK_FOLDER ? "Use this folder" : "Add this whole folder", [take, dir]() { take(dir); }, c->what == PICK_FOLDER ? dir : "Every game in it, and in the folders inside it. The files stay where they are.");
+            if (const size_t n = here->files.size()) whole.value = [n]() { return std::to_string(n) + (n == 1 ? " game file" : " game files"); };
+            rows.push_back(whole);
+        }
+        for (const auto &f : here->folders) {
+            Row r = neoui::page_row(f, [c, at = in + f]() { choose_here(c, at); }, "A folder: opens it.");
+            r.exact = true;
+            rows.push_back(r);
+        }
+        if (c->what < PICK_GAMES_FOLDER) for (const auto &f : here->files) {
+            Row r = neoui::action(f.first, [take, at = in + f.first]() { take(at); }, c->what == PICK_GAMES ? "Adds this file. It stays where it is." : "Takes this file.");
+            r.exact = true;
+            r.value = [size = f.second]() { return size_text(size); };
+            rows.push_back(r);
+        }
+        if (rows.empty()) rows.push_back(neoui::info("Nothing to choose in this folder", ""));
+        return rows;
+    }, nullptr, "", [dir]() { return dir; });
+}
+static void choose(const std::string &title, int what, std::function<void(const std::vector<std::string> &)> then)
+{
+    static const char *const names[] = { "Add games", "Choose the ROM set", "Choose the game program", "Choose a picture", "Add a folder", "Choose a folder" };
+    auto c = std::make_shared<Choosing>(Choosing{ names[what], what, ui.pages.size(), std::move(then) });
+    std::vector<std::pair<std::string, std::string>> places;
+    if (!g_chose_in.empty()) places.push_back({ "Where you were last", g_chose_in });
+    for (const auto &p : arcade::usual_folders(what == PICK_PICTURE)) places.push_back(p);
+    places.push_back({ "The launcher's games folder", games_folder() });
+    places.push_back({ "The launcher's own folder", browser_start() });
+    char drives[32];
+    plat_drives(drives);
+    for (const char *d = drives; *d; d++) places.push_back({ std::string("Drive ") + *d, std::string(1, *d) + ":/" });
+    if (!*drives) places.push_back({ "The whole computer", "/" });
+    places.erase(std::remove_if(places.begin(), places.end(), [](const auto &p) { return p.second.size() > 3 && !exists(p.second); }), places.end());
+    const std::string asked = what == PICK_SET || what == PICK_PROGRAM ? title : "";
+    ui.push(c->title, [c, places, asked]() {
+        std::vector<Row> rows;
+        if (!asked.empty()) { rows.push_back(neoui::info(asked, "")); rows.back().exact = true; }
+        for (const auto &p : places) rows.push_back(neoui::page_row(p.first, [c, at = p.second]() { choose_here(c, at); }, "Opens this folder.", true, [at = p.second]() { return at; }));
+        return rows;
+    });
+}
+/* a controller is used now, and not the mouse or the keyboard */
+static bool by_pad() { return ui.pad_used && focus::now.keys; }
+void pick(const std::string &title, int what, std::function<void(const std::vector<std::string> &)> then)
 {
 #ifdef _WIN32
-    if (dir.empty()) {                         /* Windows: "" = the list of drives */
-        char drives[32];
-        plat_drives(drives);
-        ui.push("SELECT DRIVE", [drives, chosen]() {
-            std::vector<Row> rows;
-            for (const char *c = drives; *c; c++) {
-                std::string root = std::string(1, *c) + ":/";
-                rows.push_back(neoui::page_row(root, [root, chosen]() { folder_browser(root, chosen); }, root));
-            }
-            return rows;
-        }, nullptr, "A:OPEN  B:BACK", []() { return std::string(); });
+    if (!by_pad()) {
+        std::vector<std::string> files;
+        std::string folder;
+        if (what < PICK_GAMES_FOLDER) arcade::pick_files_native(window_handle(), title, what, files);
+        else if (arcade::pick_folder_native(window_handle(), folder)) files.push_back(folder);
+        if (!files.empty()) then(files);
         return;
     }
 #endif
-    auto subs = std::make_shared<std::vector<std::string>>();
-    namespace fs = std::filesystem;
-    std::error_code error;
-    for (fs::directory_iterator it(fs::u8path(dir), error), end; !error && it != end; it.increment(error)) {
-        std::string name = it->path().filename().u8string();
-        std::error_code entry_error;
-        if (!name.empty() && name.front() != '.' && !ag::discovery::reserved(name) && it->is_directory(entry_error)) subs->push_back(name);
-    }
-    std::sort(subs->begin(), subs->end(), [](const std::string &a, const std::string &b) { return strcasecmp(a.c_str(), b.c_str()) < 0; });
-    ui.push("SELECT FOLDER", [dir, subs, chosen]() {
-        std::vector<Row> rows;
-        rows.push_back(neoui::action("USE THIS FOLDER", [dir, chosen]() { chosen(dir); }, dir));
-#ifdef _WIN32
-        rows.push_back(neoui::page_row("DRIVES", [chosen]() { folder_browser("", chosen); }, "browse another drive"));
-#endif
-        std::string up = fs::u8path(dir).parent_path().generic_u8string();
-        if (!up.empty() && up != dir)
-            rows.push_back(neoui::action(".. (PARENT FOLDER)", [up, chosen]() { ui.pop(); folder_browser(up, chosen); }, up));
-        for (auto &s : *subs) {
-            std::string sub = dir.back() == '/' ? dir + s : dir + "/" + s;
-            rows.push_back(neoui::page_row(upper(s) + "/", [sub, chosen]() { folder_browser(sub, chosen); }, sub));
-        }
-        return rows;
-    }, nullptr, "A:OPEN/USE  B:BACK", [dir]() { return dir; });
+    choose(title, what, std::move(then));
 }
 
-void pop_to(size_t depth) { while (ui.pages.size() > depth) ui.pages.pop_back(); }
-
+void devices_changed() { ngl::set_player_devices(g_cfg.devices); save_settings(); }
 std::string library_pad_name(int player)
 {
-    if (player >= (int)g_pads.size()) return "";
-    const char *name = SDL_GameControllerName(g_pads[(size_t)player]);
+    SDL_GameController *pads[NGI_PLAYERS];
+    ngl_devices_pads(NGI_PLAYERS, pads);
+    if (player < 0 || player >= NGI_PLAYERS || !pads[player]) return "";
+    const char *name = SDL_GameControllerName(pads[player]);
     return name ? name : "GAMEPAD";
 }
 
 void updates_page();
+bool typing_key(int key);
+std::string pad_key(int button);
 void settings_page()
 {
     settingsSearch={};
@@ -1916,13 +1998,7 @@ void settings_page()
             rows.push_back(r);
         }
         rows.push_back(neoui::action("ADD GAME FILES", []() { add_files_dialog(); }, "choose one or more game files (.zip, .neo, CD images). they stay where they are"));
-        rows.push_back(neoui::action("ADD FOLDER", []() {
-            size_t depth = ui.pages.size();
-            folder_browser(browser_start(), [depth](const std::string &d) {
-                pop_to(depth);
-                add_paths({d});
-            });
-        }, "CD images (.chd, .cue, .iso, or packed in a .zip), cartridge sets (.zip, MAME/FBNeo naming) and .neo files"));
+        rows.push_back(neoui::action("ADD FOLDER", []() { add_games_dialog(); }, "CD images (.chd, .cue, .iso, or packed in a .zip), cartridge sets (.zip, MAME/FBNeo naming) and .neo files"));
         rows.push_back(neoui::header("DISPLAY"));
         rows.push_back(neoui::number("WINDOW SCALE", []() { return std::to_string(g_cfg.scale) + "X"; },
                                      [](int d) { g_cfg.scale = std::clamp(g_cfg.scale + d, 1, 8); save_settings(); }));
@@ -1961,11 +2037,8 @@ void settings_page()
                                          if (g_cfg.fullscreen) apply_library_fullscreen();
                                      }, "shared by the library and games"));
         rows.push_back(neoui::page_row("MY PRESETS FOLDER", []() {
-            size_t depth = ui.pages.size();
-            folder_browser(browser_start(), [depth](const std::string &d) {
-                g_cfg.shader_dir = d; save_settings(); pop_to(depth); ui.say("PRESET FOLDER SET");
-            });
-        }, "optional, next to the bundled Sonkun and guest presets (chosen in the in-game menu)", true,
+            pick("", PICK_FOLDER, [](const std::vector<std::string> &d) { g_cfg.shader_dir = d[0]; save_settings(); ui.say("PRESET FOLDER SET"); });
+        }, "optional, next to the bundled Sonkun and guest presets (chosen in the AG Menu)", true,
            []() { std::string d = g_cfg.shader_dir; return d.empty() ? std::string("NONE") : upper(d.substr(d.rfind('/') + 1)); }));
         if (!g_cfg.shader_dir.empty())
             rows.push_back(neoui::action("CLEAR MY PRESETS FOLDER", []() { g_cfg.shader_dir.clear(); save_settings(); }));
@@ -1975,8 +2048,8 @@ void settings_page()
                                      "HOW LOUD THE GAMES ARE (ALSO IN A GAME'S ESC MENU)"));
         rows.push_back(neoui::header("CONTROLS"));
         rows.push_back(neoui::page_row("KEYS AND GAMEPADS", []() {
-            controls::open(ui, g_cfg.input, []() { save_settings(); }, library_pad_name);
-        }, "CHANGE THE KEYS AND GAMEPAD BUTTONS OF BOTH PLAYERS"));
+            controls::open(ui, g_cfg.input, []() { save_settings(); }, library_pad_name, &g_cfg.devices, devices_changed);
+        }, "WHO HAS WHICH CONTROLLER AND KEYBOARD, AND THE KEYS AND BUTTONS OF ALL FOUR PLAYERS"));
         rows.push_back(neoui::header("ONLINE"));
         rows.push_back(neoui::page_row("ONLINE OPTIONS", []() { online_options_page(); }, "INPUT DELAY, THE ROUTER, THE MATCH SERVICE"));
         rows.push_back(neoui::header("GAMEPLAY"));
@@ -2194,7 +2267,14 @@ const int kHostPort = 7845, kJoinPort = 7846;
 int g_net_delay = 2;
 
 std::string online_result_file() { return ag::paths::online_result(); }
-std::string code_game(const Game &g) { return lower(!g.set.empty() ? g.set : stem_of(g.path)); }
+std::string code_game(const Game &g) { return g.sys == Sys::Other ? ag::engines::match_id(g.engine, g.set, g.path) : lower(!g.set.empty() ? g.set : stem_of(g.path)); }
+/* is it the game of a friend's match, as the match service names it? */
+bool is_match(const Game &g, const std::string &id)
+{
+    if (!counted(g) || !cart(g)) return false;
+    if (g.sys == Sys::Other) return ag::engines::is_match(g.engine, g.set, g.path, lower(id));
+    return (neo(g) ? "neogeo-" : "") + code_game(g) == lower(id);
+}
 std::string clipboard_text()
 {
     char *t = plat_clipboard_get();
@@ -2224,6 +2304,31 @@ int cps_online_most(const Game &g)
     for (const auto &m : kMost)
         if (g.set == m.set) return cps_program_has(cps_code(g), "online_players") ? m.most : 2;
     return 2;
+}
+
+/* the same for every kind of game: two, or up to four where the game and its engine can take them */
+int online_most(const Game &g)
+{
+    if (g.sys == Sys::CPS) return cps_online_most(g);
+    if (g.sys != Sys::Other) return 2;
+    return g.engine == "mame" ? std::clamp(g.players, 2, 4) : ag::engines::match_most(g.engine, g.set, g.path);
+}
+/* whether anybody knows how many a game is made for. A PlayStation, Super Nintendo or PSP game does not say it */
+bool online_most_known(const Game &g) { return g.sys != Sys::Other || g.engine == "mame"; }
+/* how many places the lobby of a game opens with; the host opens and closes places there too. Two where nobody
+   knows how many the game is made for, until the host says more for this game */
+std::map<std::string, int> g_host_places;
+int host_places(const Game &g)
+{
+    const auto said = g_host_places.find(g.key());
+    return std::clamp(said != g_host_places.end() ? said->second : online_most_known(g) ? g_cfg.net_players : 2, 2, online_most(g));
+}
+/* the words for it on a game's page */
+std::string online_most_text(const Game &g)
+{
+    const int most = online_most(g);
+    if (most == 2) return "2 PLAYERS";
+    return !online_most_known(g) ? "2 PLAYERS, UP TO 4 WITH A GAME MADE FOR IT" : most == 3 ? "2 OR 3 PLAYERS" : "2 TO 4 PLAYERS";
 }
 
 bool cps_program_has(const std::string &program, const char *words)
@@ -2317,7 +2422,7 @@ void online_start()
             extra = { "--join", "ARCADE" };
         }
         extra.insert(extra.end(), { "--net-service", service, "--net-relay", "off", "--net-forward", g_net_forward ? "on" : "off" });
-        online_cps_room(extra, false);
+        online_cps_room(extra, false, 0);
     } else {
         if (g_on.hosting) extra = { "--host", port };
         else extra = { "--join", "code", "--net-local", port };
@@ -2339,20 +2444,43 @@ std::string online_find_game(const online::Code &c)
 {
     std::lock_guard<std::mutex> lk(g_mx);
     for (auto &g : g_games)
-        if (counted(g) && cart(g) && (g.sys == Sys::CPS) == c.cps && code_game(g) == c.game) return g.key();
+        if ((g.sys == Sys::CPS) == c.cps && is_match(g, (neo(g) ? "neogeo-" : "") + c.game)) return g.key();
     return "";
 }
-/* a friend's match is for a game that is not here: which, and the file it needs */
-std::string online_not_here(bool cps, const std::string &name)
+/* a friend's match is for a game that is not here: which, and the file it needs. title: what the match itself says */
+std::string online_not_here(bool cps, const std::string &name, std::string title = "")
 {
+    for (auto &c : title) if ((unsigned char)c < 32) c = ' ';
+    title = title.substr(0, 80);
+    if (title == name) title.clear();   /* (an older launcher's match) */
+    if (name.rfind("mame-", 0) == 0) {
+        const std::string set = name.substr(5), known = ag::engines::arcade_title(set);
+        return "That match is " + (known.empty() ? set : known) + ", an arcade game which is not in your list. Add " + set + ".zip first (Library > + Add games), then join again.";
+    }
+    if (name.rfind("ps1-", 0) == 0) {
+        std::string disc = upper(name.substr(4));   /* "SLUS00402", as on the disc: SLUS-00402 */
+        if (disc.size() == 9) disc = "number " + disc.substr(0, 4) + "-" + disc.substr(4);
+        else disc = "without a number";
+        const bool said = !title.empty() && title != "PlayStation game";
+        return "That match is " + (said ? title + ", a PlayStation game" : "a PlayStation game") + " which is not in your list: its disc is " + disc + ". Both players need the same version of the disc. Add it first (Library > + Add games), then join again.";
+    }
+    if (name.rfind("psp-", 0) == 0) {
+        std::string disc = upper(name.substr(4));
+        disc = disc.size() == 9 && disc.compare(0, 4, "OWN-") ? "its number is " + disc.substr(0, 4) + "-" + disc.substr(4) : "it calls itself " + disc.substr(4);
+        return "That match is " + (title.empty() ? "a PSP game" : title + ", a PSP game") + " which is not in your list: " + disc + ". Add it first (Library > + Add games), then join again.";
+    }
+    if (const auto *m = ag::machines::find(name.substr(0, name.find('-'))); m && name.find('-') != name.npos) {
+        const bool said = !title.empty() && title != std::string(m->name) + " game";
+        return "That match is " + (said ? title + ", a game" : "a game") + " for the " + m->name + ". It is not in your list, or yours is another version of it: both players need the same one (USA, Europe, Japan). Add it first (Library > + Add games), then join again.";
+    }
     {
         std::lock_guard<std::mutex> lk(g_mx);
         for (auto &g : g_games)
             if (!g.need.empty() && cps && g.set == name) return "That match is " + g.title + ". On this PC it still needs " + g.need + " (Library > Missing).";
     }
     const CpsName *n = cps ? cps_name(name) : nullptr;
-    const char *title = cps ? (n ? n->title : nullptr) : cart_title(name.c_str(), nullptr, nullptr);
-    return "That match is " + std::string(title ? title : name) + ", which is not in your list. Add " + (n ? n->set : name) + ".zip first (Library > + Add games), then join again.";
+    const char *known = cps ? (n ? n->title : nullptr) : cart_title(name.c_str(), nullptr, nullptr);
+    return "That match is " + std::string(known ? known : name) + ", which is not in your list. Add " + (n ? n->set : name) + ".zip first (Library > + Add games), then join again.";
 }
 
 Row online_router_row()
@@ -2561,8 +2689,9 @@ void online_start_with_service(const std::string &path, const std::string &join_
     if (!get_ready(g, [path, join_code, listed]() { online_start_with_service(path, join_code, listed); },
                    join_code.empty() ? "Getting the game ready first (a few minutes, only this once). Then it hosts by itself and shows the code."
                                      : "Getting the game ready first (a few minutes, only this once). Then it joins by itself.")) return;
-    if (join_code.empty() && g_cfg.net_players > 2 && (g.sys != Sys::CPS || cps_online_most(g) < g_cfg.net_players))
-        ui.say("THIS GAME PLAYS ONLINE WITH UP TO " + std::to_string(g.sys == Sys::CPS ? cps_online_most(g) : 2), 9000);   /* (and hosts for that many) */
+    const int places = join_code.empty() ? host_places(g) : 0;   /* hosting: the match begins as a lobby with this many places */
+    if (places && online_most_known(g) && places < g_cfg.net_players)
+        ui.say("THIS GAME PLAYS ONLINE WITH UP TO " + std::to_string(places), 9000);   /* (and hosts for that many) */
     std::vector<std::string> extra;
     if (join_code.empty()) extra = { "--host", std::to_string(kHostPort) };
     else extra = { "--join", join_code };
@@ -2570,14 +2699,16 @@ void online_start_with_service(const std::string &path, const std::string &join_
     extra.insert(extra.end(), { "--net-service", online_service(), "--net-forward", g_net_forward ? "on" : "off" });
     online::service_stop();
     plat_unsetenv("ARCADERECOMP_NET_LOCAL_PORT");
-    if (neo(g)) {
+    if (neo(g) || g.sys == Sys::Other) {
         remove(online_result_file().c_str());
         extra.insert(extra.end(), { "--net-result", online_result_file(), "--net-delay", std::to_string(g_net_delay) });
         online_door_args(extra, listed);
+        if (places) extra.push_back("--net-lobby");
+        if (places > 2) extra.insert(extra.end(), { "--net-players", std::to_string(places) });
     } else {
-        online_cps_room(extra, !listed);
-        if (join_code.empty())   /* hosting: how many the match is for (a game without the choice stays at two) */
-            extra.insert(extra.end(), { "--features", "online_players=" + std::to_string(std::clamp(g_cfg.net_players, 2, cps_online_most(g)) - 2) + (listed ? ",-online_unlisted" : "") });
+        online_cps_room(extra, !listed, places ? online_most(g) : 0);
+        if (places)   /* (a game without the choice stays at two) */
+            extra.insert(extra.end(), { "--features", "online_players=" + std::to_string(places - 2) + (listed ? ",-online_unlisted" : "") });
     }
     launcher_log("online: %s %s with the match service", join_code.empty() ? "host" : "join", code_game(g).c_str());
     play(path, false, extra);
@@ -2632,14 +2763,13 @@ bool online_poll()
     {
         std::lock_guard<std::mutex> lk(g_mx);
         for (auto &g : g_games) {
-            if (!counted(g) || !cart(g)) continue;
-            if (g.sys == Sys::CPS ? code_game(g) == lower(id) : "neogeo-" + code_game(g) == lower(id)) { path = g.key(); break; }
+            if (is_match(g, id)) { path = g.key(); break; }
         }
     }
     if (path.empty()) {
         const std::string low = lower(id);
         const bool neo = low.rfind("neogeo-", 0) == 0;
-        ui.say(online_not_here(!neo, neo ? low.substr(7) : low), 14000);
+        ui.say(online_not_here(!neo, neo ? low.substr(7) : low, match["title"].text), 14000);
         return true;
     }
     if (!lookup_game.empty()) ui.pop();
@@ -2650,9 +2780,9 @@ bool online_poll()
 Row online_router_row();
 Row online_delay_row()
 {
-    return neoui::choice("INPUT DELAY (NEO GEO)", { "0 FRAMES", "1 FRAME", "2 FRAMES", "3 FRAMES", "4 FRAMES" }, []() { return g_net_delay; },
+    return neoui::choice("INPUT DELAY (NOT FOR CAPCOM GAMES)", { "0 FRAMES", "1 FRAME", "2 FRAMES", "3 FRAMES", "4 FRAMES" }, []() { return g_net_delay; },
                          [](int v) { g_net_delay = v; },
-                         "if a match stutters, set it higher (both players). more: smoother on a slow line, your moves come a little later");
+                         "for Neo Geo, other arcade and PlayStation games. if a match stutters, set it higher (both players). more: smoother on a slow line, your moves come a little later. arcade and PlayStation games measure the line and use more by themselves when it needs it");
 }
 void online_options_page()
 {
@@ -2671,7 +2801,7 @@ void online_options_page()
         rows.push_back(pp);
         rows.push_back(neoui::choice("PLAYERS IN MY MATCH", { "2", "3", "4" }, []() { return std::clamp(g_cfg.net_players, 2, 4) - 2; },
                                      [](int v) { g_cfg.net_players = v + 2; ngl::save_settings(g_cfg); },
-                                     "3 or 4: for a game made for that many (Cadillacs and Dinosaurs, Alien vs. Predator, Captain Commando ...; a game's options say how many). every friend types the same code and the match starts when all have joined. other games stay at 2. needs the match service, not direct codes"));
+                                     "how many places your lobby opens with; you can open and close places there too. 3 or 4 only for a game made for that many (Cadillacs and Dinosaurs, Alien vs. Predator, Captain Commando ...; a game's options say how many). every friend types the same code. when the lobby is full you start the match. not with direct codes"));
         rows.push_back(neoui::header("CONNECTION"));
         rows.push_back(online_delay_row());
         rows.push_back(online_router_row());
@@ -2755,6 +2885,26 @@ bool lobby_poll()
     return true;
 }
 const char public_notice[] = "Your name and game will be listed. Anyone can join without approval. Direct connections may reveal your IP address.";
+/* Wii and GameCube games: only Dolphin itself plays them online, in its own window. It opens with everything filled in */
+void dolphin_online(const std::string &path)
+{
+    ui.push("ONLINE WITH DOLPHIN", [path]() {
+        std::vector<Row> rows;
+        rows.push_back(neoui::action("OPEN DOLPHIN", [path]() {
+            if (online_name().empty()) { online_name_page(); ui.say("SET YOUR NAME, THEN OPEN DOLPHIN AGAIN"); return; }
+            play(path, false, { "--online-window" });
+        }, "Its own window opens. Your name, your games and your controllers are ready in it."));
+        rows.push_back(neoui::header("HOST A MATCH"));
+        rows.push_back(neoui::info("1. IN DOLPHIN'S MENU", "TOOLS, START NETPLAY, HOST"));
+        rows.push_back(neoui::info("2. CLICK THE GAME", "THEN HOST"));
+        rows.push_back(neoui::info("3. COPY THE ROOM ID", "SEND IT TO YOUR FRIEND"));
+        rows.push_back(neoui::info("4. WHEN YOUR FRIEND IS IN THE LIST", "START"));
+        rows.push_back(neoui::header("JOIN A MATCH"));
+        rows.push_back(neoui::info("1. IN DOLPHIN'S MENU", "TOOLS, START NETPLAY, CONNECT"));
+        rows.push_back(neoui::info("2. PASTE THE CODE AS HOST CODE", "THEN CONNECT"));
+        return rows;
+    });
+}
 void host_choice(const std::string &key)
 {
     ui.push("HOST MATCH",[key](){
@@ -2780,7 +2930,7 @@ void public_page()
             ui.push("CHOOSE PUBLIC GAME",[](){
                 std::vector<Row> games;
                 games.push_back(neoui::choice("PLAYERS",{"2","3","4"},[](){return std::clamp(g_cfg.net_players,2,4)-2;},
-                    [](int v){g_cfg.net_players=v+2;ngl::save_settings(g_cfg);},"Shared match setting. Limited to the number supported by each game."));
+                    [](int v){g_cfg.net_players=v+2;ngl::save_settings(g_cfg);},"How many places your lobby opens with, limited to what each game can take. You can open and close places in the lobby too."));
                 for (auto &game : online_games())
                     games.push_back(neoui::action(game.first,[key=game.second](){online_start_with_service(key,"",true);},public_notice));
                 if (games.size()==1) games.push_back(neoui::header("NO GAME HERE PLAYS ONLINE YET"));
@@ -2852,23 +3002,28 @@ void online_page()
         };
         rows.push_back(gm);
         if(service){
-            int limit=g.sys==Sys::CPS?cps_online_most(g):2;
-            rows.push_back(neoui::number("PLAYERS",[limit](){return std::to_string(std::clamp(g_cfg.net_players,2,limit));},
-                [limit](int d){
-                    int current=std::clamp(g_cfg.net_players,2,limit);
+            int limit=online_most(g);
+            rows.push_back(neoui::number("PLAYERS",[g](){return std::to_string(host_places(g));},
+                [g,limit](int d){
+                    int current=host_places(g);
                     int next=std::clamp(current+d,2,limit);
                     if(next==current){if(limit==2)ui.say("THIS GAME SUPPORTS TWO PLAYERS");return;}
-                    g_cfg.net_players=next;ngl::save_settings(g_cfg);
-                },"Shared player preference, capped by this game."));
+                    g_host_places[g.key()]=next;
+                    if(online_most_known(g)){g_cfg.net_players=next;ngl::save_settings(g_cfg);}
+                },limit==2?"This game plays online with two players."
+                 :online_most_known(g)?"How many places your lobby opens with. You can open and close places there too."
+                 :"3 or 4 only for a game made for that many. You can open and close places in the lobby too."));
         }
         const bool waiting = !g_host_key.empty() && play_after_translation == g_host_key && g_when_ready;
         const bool cannot_ask = g.sys == Sys::CPS && !g.path.empty() && g_cfg.net_door != 1 && !cps_has_our_change(cps_code(g));
+        const bool has_lobby = g.sys != Sys::CPS || cps_program_has(cps_code(g), "ARCADERECOMP_NET_LOBBY");
         Row ho = neoui::action("HOST THIS GAME", []() {
             if (g_host_key.empty()) { ui.say(g_scan.valid() ? "STILL LOOKING FOR YOUR GAMES. TRY AGAIN IN A MOMENT" : "No game here plays online yet. Add one with the button Add games in the Library. Games whose online play is not tested yet cannot be hosted."); return; }
             online_host(g_host_key);
         }, !service ? "Makes a code for your friend. They send one back, and the match starts"
            : g.status != Status::Native && !g.path.empty() ? "the launcher gets the game ready first (a few minutes, only once), then it opens and shows the code for your friend"
            : cannot_ask ? "the game opens and shows a code to give your friend. this game's program cannot ask you first: anyone with the code comes in"
+           : has_lobby ? "Your lobby opens with a short code, like K7Q-M2X, for your friends. You see who wants to join, let them in, and start the match when everyone is there"
            : "the game opens and shows a short code, like K7Q-M2X, to give your friend");
         if (waiting) { ho.value = []() { return std::string("GETTING READY, THEN IT HOSTS"); }; ho.value_col = neoui::COL_ORANGE; }
         if (service)
@@ -2953,12 +3108,20 @@ std::string online_name()
 }
 /* the room for a CPS game (its port/host_say.cpp reads the environment the game is started with): with the match
    service the room's rules; with direct codes, where the two players swapped codes themselves, nobody is asked */
-void online_cps_room(std::vector<std::string> &extra, bool rules)
+void online_cps_room(std::vector<std::string> &extra, bool rules, int lobby)
 {
     static const char *const door[] = { "ask", "open", "known", "only" };
+    SDL_setenv("ARCADERECOMP_NET_LOBBY", std::to_string(lobby).c_str(), 1);   /* hosting: a lobby, for at most this many */
     SDL_setenv("ARCADERECOMP_NET_DOOR", rules ? door[std::clamp(g_cfg.net_door, 0, 3)] : "open", 1);
     SDL_setenv("ARCADERECOMP_NET_KNOWN", online_people_file().c_str(), 1);
     if (!online_name().empty()) extra.insert(extra.end(), { "--net-name", online_name() });
+}
+/* ... and for a game played alone, from whose own menu a match can be hosted */
+void online_cps_alone()
+{
+    std::vector<std::string> no_words;
+    online_cps_room(no_words, true, 0);
+    SDL_setenv("ARCADERECOMP_NET_NAME", online_name().c_str(), 1);
 }
 void online_door_args(std::vector<std::string> &extra, bool listed)
 {
@@ -3043,7 +3206,7 @@ void online_people_page()
                     online_people_write(people);
                     ui.say(upper(g_typed) + " ADDED");
                     ui.pop();
-                }, "their name is in their launcher: Settings > Online options > My name online"));
+                }, "their name is in their launcher: AG Settings > Online options > My name online"));
                 r.push_back(neoui::action("Paste ID",[](){
                     auto id=neoui::trim(clipboard_text());
                     auto hash=id.find('#');
@@ -3262,6 +3425,10 @@ std::string last_played_text(long long t)
     return b;
 }
 
+Row leave_row(const Game &g)
+{
+    return neoui::info("LEAVE IT WITH A CONTROLLER", g.sys != Sys::Other || ag::machines::find(g.engine) ? "START AND SELECT TOGETHER: THE MENU, THEN QUIT" : "HOLD START AND SELECT FOR 2 SECONDS");
+}
 void game_art_page(const Game &g);
 void game_options_page(const std::string &path)
 {
@@ -3282,7 +3449,23 @@ void game_options_page(const std::string &path)
             rows.push_back(neoui::action("CONTINUE", [path]() { play(path, false, { "--continue" }); }, "Goes on from where you were when you closed the game."));
         rows.push_back(neoui::page_row("GAME ARTWORK", [g]() { game_art_page(g); },
                                        "Set a portrait cover and a separate widescreen banner for this game."));
+        const auto online_rows = [&rows, path]() {
+            rows.push_back(neoui::page_row("ONLINE: HOST A MATCH", [path]() { host_choice(path); },
+                                           "Choose a private code or a public listing."));
+            rows.push_back(neoui::page_row("ONLINE: JOIN A MATCH", []() { online_join(); }, "the code the host's game shows"));
+        };
         if (g.sys == Sys::Other) {
+            std::string why;
+            const bool tried = cart(g) && ag::engines::match_tested(g.engine, g.set, why), online = !offline_only(g);
+            if (online) online_rows();
+            if (g.engine == "psp")
+                rows.push_back(neoui::choice("PSPS ON THIS PC", { "1", "2", "3", "4" }, [g]() { return ag::psp::players(g.set) - 1; }, [g](int v) { ag::psp::set_players(g.set, v + 1); },
+                                             "For friends beside you: each player gets a PSP, a window and a controller of their own, and the PSPs see each other. Then choose the game's own wireless mode (Ad Hoc, Multiplayer)."));
+            if (g.engine == "dolphin") rows.push_back(neoui::page_row("ONLINE WITH DOLPHIN", [path]() { dolphin_online(path); }, "Dolphin plays online in its own window, with codes of its own."));
+            if (g.maker == "Wii" && g.engine == "dolphin")
+                rows.push_back(neoui::choice("PLAYED WITH", { "WII REMOTE AND NUNCHUK", "WII REMOTE HELD SIDEWAYS", "CLASSIC CONTROLLER", "GAMECUBE CONTROLLER" },
+                                             [g]() { return ag::engines::wii_controller(g.set); }, [g](int v) { ag::engines::set_wii_controller(g.set, v); },
+                                             "What the game sees when you play with your own controllers. The game's box says which ones it takes."));
             rows.push_back(neoui::header("INFO"));
             rows.push_back(neoui::info("SYSTEM", library_system(g)));
             rows.push_back(neoui::info("PLAYED BY", ag::engines::name(g.engine)));
@@ -3290,23 +3473,24 @@ void game_options_page(const std::string &path)
             if (!g.maker.empty()) rows.push_back(neoui::info("MANUFACTURER", upper(g.maker)));
             rows.push_back(neoui::info("SET", upper(g.set)));
             rows.push_back(neoui::info("SAVE AND LOAD", ag::engines::save_keys(g.engine, g.set)));
+            rows.push_back(leave_row(g));
+            rows.push_back(neoui::info("ONLINE", g.engine == "dolphin" ? "IN DOLPHIN'S OWN WINDOW" : g.engine == "psp" ? "2 TO 4 PLAYERS, IF THE GAME HAS A WIRELESS MODE (AD HOC)" : !online ? "NO" : tried ? online_most_text(g) : online_most_text(g) + ". THE FIRST TIME IT IS TRIED BY ITSELF FOR A MINUTE"));
+            if (tried && !online) rows.push_back(neoui::action("WHY NOT ONLINE", [why]() { ui.say(why, 12000); }, why));
             rows.push_back(neoui::info("PLAY TIME", play_time_text(g.play_seconds)));
             rows.push_back(neoui::info("LAST PLAYED", last_played_text(g.last_played)));
+            return rows;
         }
         if (offline_only(g)) {
             rows.push_back(neoui::info("PLAY MODE", "OFFLINE"));
             return rows;
         }
-        if (cart(g)) {
-            rows.push_back(neoui::page_row("ONLINE: HOST A MATCH", [path]() { host_choice(path); },
-                                           "Choose a private code or a public listing."));
-            rows.push_back(neoui::page_row("ONLINE: JOIN A MATCH", []() { online_join(); }, "the code the host's game shows"));
-        }
+        if (cart(g)) online_rows();
         if (g.sys == Sys::CPS) {
             rows.push_back(neoui::header("INFO"));
             rows.push_back(neoui::info("SYSTEM", "CAPCOM CPS (CPS2RECOMP)"));
             rows.push_back(neoui::info("SET", upper(g.set)));
             rows.push_back(neoui::info("SETTINGS", "IN THE GAME ITSELF"));
+            rows.push_back(leave_row(g));
             /* every program cps2recomp makes plays online for two; more: the tag games, and Cadillacs with our change */
             const std::string tag = g.set.rfind("mvsc", 0) == 0 || g.set.rfind("mshvsf", 0) == 0 || g.set.rfind("xmvsf", 0) == 0 ? "2, OR 4 IN TEAMS" : "";
             rows.push_back(neoui::info("PLAYERS ONLINE", !tag.empty() ? tag : cps_online_most(g) == 4 ? "2 TO 4" : cps_online_most(g) == 3 ? "2 OR 3" : "2"));
@@ -3318,7 +3502,7 @@ void game_options_page(const std::string &path)
             auto settings = std::make_shared<GameSettings>(load_game_settings(g));
             controls::open_game(ui, g_cfg.input, settings->input, [g, settings]() {
                 ngl::save_game_controls(settings_name(g), g.title, settings->input);
-            }, library_pad_name);
+            }, library_pad_name, &g_cfg.devices, devices_changed);
         }, "keyboard and gamepad bindings for this game"));
         rows.push_back(neoui::choice("FAVORITE", { "NO", "YES" }, [g]() { return g.favourite ? 1 : 0; }, [path](int v) {
             Game gg = game_copy(path);
@@ -3366,6 +3550,7 @@ void game_options_page(const std::string &path)
             rows.push_back(er);
         }
         rows.push_back(neoui::info("SYSTEM", g.sys == Sys::CD ? "NEO GEO CD" : g.sys == Sys::CPS ? "CAPCOM CPS (CPS2RECOMP)" : "AES/MVS CARTRIDGE"));
+        rows.push_back(leave_row(g));
         rows.push_back(neoui::info("PLAY TIME", play_time_text(g.play_seconds)));
         rows.push_back(neoui::info("LAST PLAYED", last_played_text(g.last_played)));
         if (!g.year.empty()) rows.push_back(neoui::info("YEAR", g.year));
@@ -3384,6 +3569,49 @@ void library_reset(){
     ui.pages.front().sel=0; ui.pages.front().top=0;
     g_home_scroll=0;g_home_seen_sel=-2;g_home.lines.clear();
 }
+/* the tabs over the games, in their order (the favorites have the same ones, for the favorites of each system) */
+struct LibraryTab{int id;std::string name,brief;};
+static int library_tab(){return g_filter==F_FAVOURITES?favoriteSystem:g_filter;}
+static std::vector<LibraryTab> library_tabs()
+{
+    std::vector<LibraryTab> tabs={{F_ALL,"All games","All"},{F_NEOGEO,"Neo Geo","Neo Geo"},{F_CPS1,"CPS1","CPS1"},{F_CPS2,"CPS2","CPS2"}};
+    const int shown=library_tab();
+    auto there=other_systems();   /* the other machines: once there is a game of them */
+    if(shown>=F_ARCADE&&shown!=F_COUNT)there.emplace(shown,0);
+    for(const auto &f:there)tabs.push_back({f.first,system_name(f.first),system_name(f.first,true)});
+    if(g_filter==F_FAVOURITES)return tabs;
+    int missing=0;
+    {
+        std::lock_guard<std::mutex> lock(g_mx);
+        for(const auto &g:g_games)missing+=!g.need.empty();
+    }
+    const std::string lost="Missing ("+std::to_string(missing)+")";
+    if(missing||g_filter==F_MISSING)tabs.push_back({F_MISSING,lost,lost});
+    if(g_filter==F_CD||g_filter==F_AES||g_filter==F_CPS||g_filter==F_NATIVE||g_filter==F_NOT_NATIVE)
+        tabs.push_back({g_filter,arcade::nice(filter_names[g_filter]),arcade::nice(filter_names[g_filter])});
+    return tabs;
+}
+static void library_show(int id)
+{
+    (g_filter==F_FAVOURITES?favoriteSystem:g_filter)=id;
+    library_reset();
+}
+static void library_dates(int d=1){historyDays=d>0?(historyDays==0?7:historyDays==7?30:0):(historyDays==0?30:historyDays==30?7:0);library_reset();}
+/* the next tab with games in it, or the one before; in the history the next time span */
+static void library_next(int d)
+{
+    if(g_filter==F_RECENT){library_dates(d);return;}
+    const auto tabs=library_tabs();
+    const int n=(int)tabs.size(),was=library_tab();
+    int at=0;
+    for(int i=0;i<n;++i)if(tabs[i].id==was)at=i;
+    for(int k=1;k<n;++k){
+        const int id=tabs[((at+k*d)%n+n)%n].id;
+        library_show(id);
+        if(id==F_ALL||!visible_games().empty())return;
+    }
+    library_show(tabs[((at+d)%n+n)%n].id);   /* (no games at all: the tabs still answer) */
+}
 bool library_input(const SDL_Event &e){
     if(ui.pages.size()!=1||ui.pages.front().title!="GAMES"||ui.capturing()){lib_focus=false;return false;}
     if(e.type==SDL_KEYDOWN && e.key.keysym.sym==SDLK_f && (e.key.keysym.mod&KMOD_CTRL)){
@@ -3397,7 +3625,7 @@ bool library_input(const SDL_Event &e){
     if(e.type!=SDL_KEYDOWN)return false;
     switch(e.key.keysym.sym){
         case SDLK_ESCAPE:lib_query.clear();library_reset();lib_focus=false;break;
-        case SDLK_RETURN:case SDLK_KP_ENTER:lib_focus=false;break;
+        case SDLK_RETURN:case SDLK_KP_ENTER:case SDLK_DOWN:lib_focus=false;ui.pages.front().focus={};break;
         case SDLK_BACKSPACE:
             if(!lib_query.empty()){
                 size_t i=lib_query.size()-1;
@@ -3473,11 +3701,15 @@ void games_page()
         case neoui::K_LEFT: grid_move(0, -1); return true;
         case neoui::K_UP: grid_move(-1, 0); return true;
         case neoui::K_DOWN: grid_move(1, 0); return true;
-        case neoui::K_PGUP: case neoui::K_PGDN: {   /* LB/RB, Page Up/Down: previous/next first letter */
+        case neoui::K_LT: case neoui::K_RT: grid_move(key == neoui::K_LT ? -3 : 3, 0); return true;
+        case neoui::K_FAST_UP: case neoui::K_FAST_DOWN:
+            if (g_filter == F_RECENT) { grid_move(key == neoui::K_FAST_UP ? -3 : 3, 0); return true; }   /* (it is in the order of the days) */
+            [[fallthrough]];
+        case neoui::K_PGUP: case neoui::K_PGDN: {   /* the right stick, Page Up/Down: previous/next first letter */
             if (v.empty() || sel < 0) return true;
             char cur = letter(sel);
             int i = sel;
-            if (key == neoui::K_PGDN) { while (i + 1 < (int)v.size() && letter(i) == cur) i++; }
+            if (key == neoui::K_PGDN || key == neoui::K_FAST_DOWN) { while (i + 1 < (int)v.size() && letter(i) == cur) i++; }
             else {
                 while (i > 0 && letter(i) == cur) i--;
                 char prev = letter(i);
@@ -3487,22 +3719,13 @@ void games_page()
             pg.sel = i;
             return true;
         }
-        case neoui::K_LT: case neoui::K_RT: {
-            if (!g_home.lines.empty()) { grid_move(key == neoui::K_LT ? -3 : 3, 0); return true; }
-            if (v.empty() || sel < 0) return true;
-            int step = key == neoui::K_LT ? -pg.visible : pg.visible;
-            int last = (int)v.size() - 1;
-            pg.sel = std::clamp(sel + step, 0, last);
-            pg.top = std::clamp(pg.top + step, 0, std::max(0, last + 1 - pg.visible));
-            return true;
-        }
-        case neoui::K_SELECT: g_filter = next_filter(); pg.sel = 0; pg.top = 0; g_home_scroll = 0; g_home_seen_sel = -2; return true;
+        case neoui::K_SELECT: library_next(1); return true;
         case neoui::K_Y: { std::string p = selected_path(); if (!p.empty()) game_options_page(p); return true; }
         case neoui::K_START: main_menu_page(); return true;
         case neoui::K_BACK: main_menu_page(); return true;
         default: return false;
         }
-    }, "A:PLAY Y:OPTIONS SEL:FILTER LB/RB:LETTER LT/RT:PAGE", []() {
+    }, "", []() {
         std::vector<int> v = visible_games();
         return filter_name(g_filter) + " " + std::to_string(v.size());
     });
@@ -3864,14 +4087,14 @@ void select_game(const std::string &key, bool missing)
     if (!find()) { g_filter = missing ? F_MISSING : F_ALL; find(); }
     g_home_seen_sel = -2;
 }
-const char PLAYS[] = "This launcher plays Neo Geo, Neo Geo CD and Capcom CPS-1 and CPS-2 games, other arcade games with MAME, the discs of PlayStation, Wii and GameCube, and the games of Nintendo 64, Nintendo DS, NES, Super Nintendo, Game Boy (Color, Advance), Mega Drive, Master System, Game Gear, SG-1000, PC Engine, Neo Geo Pocket, WonderSwan, Atari 2600 and Atari 7800.";
+const char PLAYS[] = "This launcher plays Neo Geo, Neo Geo CD and Capcom CPS-1 and CPS-2 games, other arcade games with MAME, the discs of PlayStation, PSP, Wii and GameCube, and the games of Nintendo 64, Nintendo DS, NES, Super Nintendo, Game Boy (Color, Advance), Mega Drive, Master System, Game Gear, SG-1000, PC Engine, Neo Geo Pocket, WonderSwan, Atari 2600 and Atari 7800.";
 /* what a ZIP without a known game holds, as far as its file names tell: "" or the start of a sentence's end */
 std::string what_it_is(const std::string &path)
 {
     static const std::pair<const char *, const char *> kinds[] = {
         { "appimage", "a program for Linux, not for Windows" }, { "deb", "a program for Linux, not for Windows" }, { "flatpak", "a program for Linux, not for Windows" },
         { "dmg", "a program for the Mac, not for Windows" }, { "apk", "a program for Android, not for Windows" },
-        { "fds", "a Famicom disk game" }, { "vb", "a Virtual Boy game" }, { "32x", "a Sega 32X game" }, { "gdi", "a Dreamcast game" }, { "cdi", "a Dreamcast game" }, { "cso", "a PSP game" },
+        { "fds", "a Famicom disk game" }, { "vb", "a Virtual Boy game" }, { "32x", "a Sega 32X game" }, { "gdi", "a Dreamcast game" }, { "cdi", "a Dreamcast game" },
         { "lnx", "an Atari Lynx game" }, { "j64", "an Atari Jaguar game" }, { "col", "a ColecoVision game" }, { "d64", "a Commodore 64 game" }, { "adf", "an Amiga game" } };
     mz_zip_archive z;
     memset(&z, 0, sizeof z);
@@ -3920,13 +4143,13 @@ void add_paths(const std::vector<std::string> &paths)
         if (x == "zip" && (stem == "neogeo" || stem == "aes" || stem == "neocdz")) also(name + " is the Neo Geo system file, not a game. Just keep it in the same folder as your Neo Geo games.");
         else if (x == "exe" && stem.find("launcher") != std::string::npos) also("Use Add folder to select the game's folder, not another launcher.");
         else if (x == "zip" || x == "neo" || x == "chd" || x == "cue" || x == "iso" || x == "exe" || x == "7z" || x == "rar" ||
-                 x == "gcm" || x == "rvz" || x == "wia" || x == "wbfs" || x == "ciso" || x == "pbp") files.push_back(p);
+                 x == "gcm" || x == "rvz" || x == "wia" || x == "wbfs" || x == "ciso" || x == "pbp" || x == "cso") files.push_back(p);
         else if (ag::engines::Match m; ag::engines::disc(p, m) || (!rom_kind(p) && !cps_part(p) && ag::engines::console(p, m, true))) files.push_back(p);
         else if (const auto *machine = ag::machines::by_ending(x); machine && x != "md") also(name + " is named like a game for the " + machine->name + ", but what is in it is something else, or it is damaged.");
         else if (const std::string is = what_it_is(p); !is.empty()) also(name + " is " + is + ". This launcher does not play those yet.");
         else if (x == "rom") also(name + " does not say which machine it is for. Change its ending: .sms for the Master System, .gg for the Game Gear, .sg for the SG-1000, .pce for the PC Engine.");
         else if (rom_kind(p) || cps_part(p)) also(name + " is one part of a game. Add the whole folder it is in: drop the folder here, or press Add folder.");
-        else also(name + " is not a game file (.zip, .7z, .rar, .neo, .chd, .cue, .iso, .rvz, .wbfs, .gcm, or a console's own: .nes, .sfc, .gb, .gba, .md and others).");
+        else also(name + " is not a game file (.zip, .7z, .rar, .neo, .chd, .cue, .iso, .cso, .pbp, .rvz, .wbfs, .gcm, or a console's own: .nes, .sfc, .gb, .gba, .md and others).");
     }
     if (unsaid) said += "  And " + std::to_string(unsaid) + (unsaid == 1 ? " more file is not a game." : " more files are not games.");
     if (files.empty() && dirs.empty()) { if (!said.empty()) ui.say(said, 14000); return; }
@@ -4030,26 +4253,9 @@ void *window_handle()
 #endif
 }
 /* "+ Add games": one or more game files */
-void add_files_dialog()
-{
-#ifdef _WIN32
-    std::vector<std::string> files;
-    if (arcade::pick_files_native(window_handle(), "Choose your games: one or more files, or \"Add the whole folder\"", 0, files)) add_paths(files);
-#else
-    add_games_dialog();
-#endif
-}
+void add_files_dialog() { pick("Choose your games: one or more files, or \"Add the whole folder\"", PICK_GAMES, add_paths); }
 /* "Add a folder": every game in it and in the folders inside it */
-void add_games_dialog()
-{
-#ifdef _WIN32
-    std::string d;
-    if (arcade::pick_folder_native(window_handle(), d)) add_paths({ d });
-#else
-    size_t depth = ui.pages.size();
-    folder_browser(browser_start(), [depth](const std::string &d) { pop_to(depth); add_paths({ d }); });
-#endif
-}
+void add_games_dialog() { pick("", PICK_GAMES_FOLDER, add_paths); }
 /* the missing half of a CPS game chosen: its ROM set (checked by what is in it), or its program */
 void choose_missing(const Game &g)
 {
@@ -4062,20 +4268,21 @@ void choose_missing(const Game &g)
         return;
     }
     const bool rom = !g.program.empty();
-    std::vector<std::string> files, good;
-    if (!arcade::pick_files_native(window_handle(), rom ? "Choose the ROM set of " + g.title + " (" + g.need + ")" : "Choose the game program " + g.need + "", rom ? 1 : 2, files)) return;
-    for (auto &f : files) {
-        if (ag::discovery::checked(f).empty()) continue;
-        const std::string stem = lower(stem_of(f));
-        if (rom ? ext_of(f) == "zip" && (zip_has_game(f, *n) || stem == lower(n->set) || stem == n->program) : stem == n->program) good.push_back(f);
-    }
-    if (good.empty()) {
-        ui.say(files[0].substr(files[0].rfind('/') + 1) + " is not the " + (rom ? "ROM set" : "program") + " of " + g.title + ". It needs " + g.need + ".", 12000);
-        return;
-    }
-    if (rom) good.push_back(g.program);      /* (kept in the list wherever it is) */
-    else good.push_back(g.path);
-    add_paths(good);
+    pick((rom ? "Choose the ROM set of " + g.title + " (" + g.need + ")" : "Choose the game program " + g.need), rom ? PICK_SET : PICK_PROGRAM, [g, n, rom](const std::vector<std::string> &files) {
+        std::vector<std::string> good;
+        for (auto &f : files) {
+            if (ag::discovery::checked(f).empty()) continue;
+            const std::string stem = lower(stem_of(f));
+            if (rom ? ext_of(f) == "zip" && (zip_has_game(f, *n) || stem == lower(n->set) || stem == n->program) : stem == n->program) good.push_back(f);
+        }
+        if (good.empty()) {
+            ui.say(files[0].substr(files[0].rfind('/') + 1) + " is not the " + (rom ? "ROM set" : "program") + " of " + g.title + ". It needs " + g.need + ".", 12000);
+            return;
+        }
+        if (rom) good.push_back(g.program);      /* (kept in the list wherever it is) */
+        else good.push_back(g.path);
+        add_paths(good);
+    });
 }
 
 struct LocalArt {
@@ -4157,10 +4364,8 @@ void save_art(){
     ui.pop();
     ui.pop();
 }
-bool import_picture(const char *caption,const std::filesystem::path &tmp,LocalArt &picture){
-    std::vector<std::string> files;
-    if(!arcade::pick_files_native(window_handle(),caption,3,files)||files.empty())return false;
-    auto src=std::filesystem::u8path(files.front());
+bool import_picture(const std::string &file,const std::filesystem::path &tmp,LocalArt &picture){
+    auto src=std::filesystem::u8path(file);
     auto ext=lower(src.extension().u8string());
     std::error_code ec;
     if((ext!=".png" && ext!=".jpg" && ext!=".jpeg") || std::filesystem::file_size(src,ec)>16*1024*1024 || ec){
@@ -4178,14 +4383,17 @@ void choose_art(int slot,bool reset,bool adjust=false){
     artSlot=slot; artReset=reset; reposition=adjust;
     draftFrame=adjust?savedFrame:2;
     if(adjust && !art[1].tex){ui.say("CHOOSE A BACKGROUND FIRST");return;}
-    if(!reset && !adjust && !import_picture(slot?"Choose background":"Choose avatar",art_file(slot,true),draftArt))return;
-    ui.push("PROFILE PREVIEW",[](){
+    auto preview=[](){ui.push("PROFILE PREVIEW",[](){
         std::vector<Row> rows{neoui::action("Cancel",[](){discard_art();ui.pop();}),
                               neoui::action(artReset?"Reset":"Save",[](){save_art();})};
         if(artSlot==1 && !artReset)
             rows.push_back(neoui::choice("Framing",{"Start","25%","Center","75%","End","Fit entire image"},
                 [](){return draftFrame;},[](int f){draftFrame=f;},"Position within the frame"));
         return rows;
+    });};
+    if(reset || adjust)preview();
+    else pick(slot?"Choose background":"Choose avatar",PICK_PICTURE,[slot,preview](const std::vector<std::string> &files){
+        if(import_picture(files[0],art_file(slot,true),draftArt))preview();
     });
 }
 
@@ -4214,16 +4422,17 @@ void library_view_page(const Game &g)
     });
 }
 Game artworkGame;
-void set_game_picture(const Game &g,bool banner,bool reset)
+void set_game_picture(const Game &g,bool banner,const std::string &file)   /* no file: the usual one again */
 {
     auto dest=std::filesystem::u8path(custom_game_file(g,banner));
+    const bool reset=file.empty();
     std::error_code ec;
     if(reset)std::filesystem::remove(dest,ec);
     else{
         auto tmp=dest;
         tmp+=".tmp";
         LocalArt check;
-        if(!import_picture(banner?"Choose widescreen banner":"Choose game cover",tmp,check))return;
+        if(!import_picture(file,tmp,check))return;
         check.clear();
         std::filesystem::rename(tmp,dest,ec);
         if(ec){std::error_code ignored;std::filesystem::remove(tmp,ignored);}
@@ -4242,11 +4451,13 @@ void game_art_page(const Game &g)
     ui.push("GAME ARTWORK",[g](){
         std::vector<Row> rows;
         for(bool banner : {false,true}){
-            rows.push_back(neoui::action(banner?"Choose banner":"Choose cover",[g,banner](){set_game_picture(g,banner,false);}));
+            rows.push_back(neoui::action(banner?"Choose banner":"Choose cover",[g,banner](){
+                pick(banner?"Choose widescreen banner":"Choose game cover",PICK_PICTURE,[g,banner](const std::vector<std::string> &files){set_game_picture(g,banner,files[0]);});
+            }));
             rows.push_back(neoui::action("Reset",[g,banner](){
                 ui.push(banner?"RESET BANNER?":"RESET COVER?",[g,banner](){
                     return std::vector<Row>{neoui::action("Cancel",[](){ui.pop();}),
-                        neoui::action("Restore default",[g,banner](){ui.pop();set_game_picture(g,banner,true);},
+                        neoui::action("Restore default",[g,banner](){ui.pop();set_game_picture(g,banner,"");},
                             "Removes only the launcher copy. Your original file stays intact.")};
                 });
             }));
@@ -4293,6 +4504,15 @@ void open_tab(int t)
     else if (t == 4) online_people_page();
     else if (t == 5) profile_page();
     else if (t == 6) public_page();
+}
+static void show_collection(int f)
+{
+    open_tab(0);
+    lib_focus = false;
+    lib_query.clear();
+    favoriteSystem = F_ALL; historyDays = 0; g_filter = f;
+    library_reset();
+    ui.pages.front().focus = {};               /* (into the games) */
 }
 
 // Shared 20-unit line icons. Use the same geometry at every DPI and in both themes.
@@ -4365,6 +4585,37 @@ static void shell_icon(ImDrawList *dl, ImVec2 center, float s, int id, ImU32 col
     }
 }
 
+static bool g_letters=false;   /* the letters for a controller are open (typing_key) */
+/* a controller is there, and it is used and not the mouse or the keyboard: its buttons are shown, at the tabs and in the
+   bar at the foot. Else the launcher looks as it does without one */
+static bool pads_shown()
+{
+    static bool shown=false;
+    if(!g_game)shown=ui.pad_used&&!ngl::open_pads().empty();   /* (while a game has them it stays as it is) */
+    return shown;
+}
+/* The side menu. With the mouse and the keyboard it stands beside the page. While a controller is used the page has the whole
+   width, and the menu slides in over it when it is called, as on a console. */
+struct Panel {
+    static constexpr float kWide=182;
+    bool beside=true;                  /* it has its place beside the page */
+    float menu=1,page=1;               /* how far out it is, and how far the page has made room for it: 0 to 1 */
+    bool moves=false;
+    void step(bool stands,bool open)
+    {
+        static Uint32 last=0;
+        const Uint32 now=SDL_GetTicks(),since=now-last;
+        const float k=1-std::exp(-float(since>100?16:since)/55);   /* most of the way in a tenth of a second, and a soft end */
+        last=now;
+        auto to=[k](float &v,float end){v+=(end-v)*k;if(std::fabs(end-v)<.004f)v=end;return v!=end;};
+        beside=stands;
+        moves=to(menu,stands||open?1.f:0.f);
+        moves|=to(page,stands?1.f:0.f);
+    }
+};
+static Panel g_panel;
+/* the frame is in it: with a controller it is only there then */
+static bool in_side_menu() { return !ui.pages.empty() && ui.pages.back().focus.on && ui.pages.back().focus.part == focus::SIDE; }
 // Arcade Games library. Keep keyboard/controller and pointer actions on the same ordered view.
 void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uint32 *redraw_in_ms, std::function<void()> &after)
 {
@@ -4372,7 +4623,8 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
     auto &io=ImGui::GetIO();
     auto *fr=regular(), *fb=semibold();
     s=std::min({s,size.x/920.f,size.y/590.f});
-    const float w=size.x/s,h=size.y/s,L=182,X=L+20,R=w-20,W=R-X;
+    const float side=Panel::kWide,L=g_panel.beside?side:0;   /* where the page begins */
+    const float w=size.x/s,h=size.y/s,X=L+20,R=w-20,W=R-X;
     ImU32 bg=IM_COL32(14,23,19,255),rail=IM_COL32(21,34,28,255),line=IM_COL32(55,74,65,255),
         ink=IM_COL32(226,235,230,255),muted=IM_COL32(180,198,188,255),ruby=IM_COL32(243,51,64,255),
         active=IM_COL32(42,61,52,255),shade=IM_COL32(8,16,12,255);
@@ -4397,6 +4649,10 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
         text(dl,bold?fb:fr,fs*s,pos.x+x*s,pos.y+y*s,color,t);
     };
     auto hit=[&](float x,float y,float width,float height){return over(p(x,y),p(x+width,y+height));};
+    /* said before each thing that can be pressed is drawn: so a controller and the arrow keys reach it (ag_focus.h) */
+    auto spot=[&](float x,float y,float width,float height,int part,const std::string &name,int row=-1,unsigned is=0,int of=-1){
+        focus::spot(p(x,y),p(x+width,y+height),part,name,row,is,of);
+    };
     auto btn=[&](float x,float y,float width,float height,const std::string &name,bool primary=false){
         bool hot=hit(x,y,width,height);
         box(x,y,width,height,primary?(hot?IM_COL32(255,88,95,255):ruby):(hot?active:rail),4);
@@ -4408,6 +4664,7 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
     };
     auto searchBox=[&](PageSearch &field,float x,float y,float width,const char *hint){
         auto &q=field.query;
+        spot(x,y,width,34,focus::TOP,"search",-1,focus::TYPES);
         if(io.MouseClicked[0]){
             field.editing=hit(x,y,width,34);
             if(field.editing)SDL_StartTextInput();
@@ -4423,71 +4680,79 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
         if(field.editing)box(x+31+text_w(fr,14*s,shown)/s,y+9,1,16,ruby);
         if(!q.empty())shell_icon(dl,p(x+width-15,y+17),s,10,muted);
     };
-    auto filter=[](int f){g_filter=f; library_reset();};
-    box(0,0,w,h,bg); box(0,0,L,h,rail); box(L-1,0,1,h,line);
-    // Slanted AG mark
+    box(0,0,w,h,bg);
+    /* the side menu, over the page (draw_ui) and as far out as it is now */
+    const float edge=pos.x;
+    pos.x=edge-side*(1-g_panel.menu)*s;
+    dl->ChannelsSetCurrent(1);
+    box(0,0,side,h,rail); box(side-1,0,1,h,line);
     auto bar=[&](float x,float y,float bw,float bh,ImU32 c){
         dl->AddQuadFilled(p(x,y),p(x+bw,y),p(x+bw-bh*.2f,y+bh),p(x-bh*.2f,y+bh),c);
     };
-    dl->AddQuadFilled(p(18,49),p(34,22),p(41,22),p(25,49),ruby);
-    bar(36,22,6,27,ruby);bar(29,38,9,5,ruby);
-    bar(45,22,20,6,ruby);bar(45,22,6,27,ruby);bar(41,43,19,6,ruby);bar(51,33,11,5,ruby);bar(56,33,6,16,ruby);
+    arcade::ag_mark(dl,p(18,22),s,ruby);
     box(69,22,1,27,line);
     label(74,19,14,ink,"ARCADE",true);label(74,34,14,ink,"GAMES",true);
     const bool preview=online_page_is("PROFILE PREVIEW");
     if(!preview && draftArt.tex)discard_art();
     for(int i=0;i<2;++i)if(!art[i].checked)art[i].load(art_file(i));
     auto nav=[&](float y,const char *name,int icon,bool on=false){
-        bool hot=!ui.capturing() && hit(8,y,L-16,38);
-        if(on||hot)box(8,y,L-16,38,on?active:line,3);
+        if(!ui.capturing())spot(8,y,side-16,38,focus::SIDE,"menu "+std::to_string(icon),-1,on?focus::HOME:0);
+        bool hot=!ui.capturing() && hit(8,y,side-16,38);
+        if(on||hot)box(8,y,side-16,38,on?active:line,3);
         if(on)box(8,y,3,38,ruby);
         ImU32 c=on?ink:muted;
         float cy=y+19;
         if(icon==7 && art[0].tex)art[0].paint(dl,p(18,cy-13),p(44,cy+13),5*s);
         else shell_icon(dl,p(31,cy),s,icon,c);
         label(51,cy-text_h(on?fb:fr,15*s)/(2*s),15,ink,name,on);
-        return hot&&io.MouseClicked[0];
+        const bool chosen=hot&&io.MouseClicked[0];
+        if(chosen&&focus::now.keys&&g_panel.beside){ui.pages.front().focus=focus::now.place;ui.pages.front().left={};}
+        return chosen;
     };
     const int sidebar_tab=current_tab();
-    auto collection=[&](int f){
-        after=[filter,f](){
-            open_tab(0);
-            lib_focus=false;
-            lib_query.clear();
-            favoriteSystem=F_ALL;historyDays=0;filter(f);
-        };
-    };
+    auto collection=[&](int f){after=[f](){show_collection(f);};};
+    const bool pads=pads_shown();
+    /* the buttons that go through the tabs of a page: shown at both ends of them, and nowhere else */
+    const std::string lb=pad_key(SDL_CONTROLLER_BUTTON_LEFTSHOULDER),rb=pad_key(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+    const float cap=17,capW=arcade::pad_w(lb,cap*s)/s;
+    auto key=[&](float x,float y,const std::string &name){arcade::pad(dl,name,p(x,0).x,p(0,y).y,cap*s);};
     if(nav(90,"Library",0,sidebar_tab==0&&g_filter!=F_FAVOURITES&&g_filter!=F_RECENT))collection(F_ALL);
     if(nav(130,"Favorites",1,sidebar_tab==0&&g_filter==F_FAVOURITES))collection(F_FAVOURITES);
     if(nav(170,"Recently played",2,sidebar_tab==0&&g_filter==F_RECENT))collection(F_RECENT);
-    box(19,226,L-38,1,line); label(23,248,11,muted,"O N L I N E",true);
+    box(19,226,side-38,1,line); label(23,248,11,muted,"O N L I N E",true);
     if(nav(273,"Public rooms",8,sidebar_tab==6))after=[](){open_tab(6);};
     if(nav(313,"Private match",3,sidebar_tab==1))after=[](){open_tab(1);};
     if(nav(353,"Friends",6,sidebar_tab==4))after=[](){open_tab(4);};
     const std::string player=g_cfg.net_name.empty() || g_cfg.net_tag.size()!=4 ? g_cfg.net_name : online_name();
-    const std::string identity=fit_end(fb,15*s,player.empty()?"Profile":player,(L-69)*s);
+    const std::string identity=fit_end(fb,15*s,player.empty()?"Profile":player,(side-69)*s);
     const bool tagged=!g_cfg.net_name.empty() && g_cfg.net_tag.size()==4;
     if(nav(h-52,tagged?"":identity.c_str(),7,sidebar_tab==5))after=[](){open_tab(5);};
     if(tagged){
-        label(51,h-52,15,ink,fit_end(fb,15*s,g_cfg.net_name,(L-69)*s),true);
+        label(51,h-52,15,ink,fit_end(fb,15*s,g_cfg.net_name,(side-69)*s),true);
         label(51,h-32,12,muted,"#"+g_cfg.net_tag);
     }
-    box(19,h-145,L-38,1,line);
-    if(nav(h-136,"Settings",4,sidebar_tab==2))after=[](){open_tab(2);};
+    box(19,h-145,side-38,1,line);
+    if(nav(h-136,"AG Settings",4,sidebar_tab==2))after=[](){open_tab(2);};
     if(nav(h-96,"More",5,sidebar_tab==3))after=[](){open_tab(3);};
-    if(!update_version.empty())dl->AddCircleFilled(p(L-23,h-77),3*s,ruby);
+    if(!update_version.empty())dl->AddCircleFilled(p(side-23,h-77),3*s,ruby);
+    /* the page */
+    dl->ChannelsSetCurrent(0);
+    pos.x=edge+(side*g_panel.page-L)*s;
+    if(!g_panel.beside&&in_side_menu()){io.MousePos=ImVec2(-FLT_MAX,-FLT_MAX);io.MouseClicked[0]=false;}   /* (what is under the menu is not pressed with it) */
     if(!home && !ui.capturing() && online_page_is("QUIT LAUNCHER?")){
         auto &page=ui.pages.back();
         const auto rows=page.build();
-        page.sel=std::clamp(page.sel,0,1);
+        page.sel=focus::now.sel=std::clamp(page.sel,0,1);
+        focus::now.spots.clear();   /* (a question: nothing else is reached before it is answered) */
         float x=X+(W-460)/2,y=(h-176)/2;
         box(x,y,460,176,rail,8);
         label(x+24,y+22,22,ink,"Quit launcher?",true);
         label(x+24,y+63,14,muted,rows[1].desc);
         for(int i=0;i<2;++i){
             float bx=x+196+i*124;
+            spot(bx,y+113,114,36,focus::BODY,rows[i].label,i);
             if(btn(bx,y+113,114,36,rows[i].label,i==1))after=rows[i].activate;
-            if(page.sel==i)box(bx+4,y+151,106,2,ruby);
+            if(page.sel==i&&!focus::now.keys)box(bx+4,y+151,106,2,ruby);
         }
         if(io.MouseClicked[1])after=rows[0].activate;
         return;
@@ -4502,9 +4767,11 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
         if(page.sel<0 || page.sel>=count || !rows[page.sel].enabled){
             page.sel=0;
             while(page.sel<count && !rows[page.sel].enabled)++page.sel;
+            focus::now.sel=page.sel;
         }
         if(page.sel>=count)return;
-        label(X,18,26,ink,more?"More":"Settings",true);
+        label(X,18,26,ink,more?"More":"AG Settings",true);
+        spot(R-70,17,70,32,focus::TOP,"back");
         if(btn(R-70,17,70,32,"Back") || io.MouseClicked[1])after=[](){ui.pop();};
         auto heading=[&](float y,const std::string &name){
             box(X,y+4,3,16,ruby);
@@ -4515,7 +4782,7 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
             page.visible=count;
             heading(69,"Library & maintenance");
             const char *names[]={"Rescan folders","Open games folder","Prepare games","Updates",
-                "Back to games","Public rooms","Private match","My profile","Friends","Settings","Quit launcher"};
+                "Back to games","Public rooms","Private match","My profile","Friends","AG Settings","Quit launcher"};
             const char *details[]={"Look for new games in all folders","Browse local game files",
                 "Queue games that need translation","Check for launcher updates"};
             const int icons[]={9,11,12,13,0,8,3,7,6,4,14};
@@ -4528,9 +4795,10 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
                 float bh=quit?39.f:tool?cardH:55.f;
                 float x=quit?R-bw:tool?X+(i%2)*(bw+12):X+((i-4)%3)*(bw+12);
                 float y=quit?h-58:tool?104+(i/2)*(bh+12):links+35+((i-4)/3)*67;
-                bool hot=hit(x,y,bw,bh),focus=page.sel==i;
-                box(x,y,bw,bh,hot||focus?active:rail,7);
-                if(focus)dl->AddRect(p(x,y),p(x+bw,y+bh),ACCENT,7*s,1.6f*s);
+                spot(x,y,bw,bh,focus::BODY,names[i],i);
+                bool hot=hit(x,y,bw,bh),chosen=page.sel==i&&!focus::elsewhere();
+                box(x,y,bw,bh,hot||chosen?active:rail,7);
+                if(chosen&&!focus::now.keys)dl->AddRect(p(x,y),p(x+bw,y+bh),ACCENT,7*s,1.6f*s);
                 float cy=y+bh/2;
                 if(tool)box(x+14,cy-21,42,42,shade,7);
                 shell_icon(dl,p(x+(tool?35:23),cy),s*(tool?1.2f:1.f),icons[i],quit?ACCENT:muted);
@@ -4554,33 +4822,50 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
             if(i<page.sel)tab=(int)sections.size();
             sections.push_back(i);
         }
-        const float navW=std::clamp(W*.19f,135.f,200.f),panel=X+navW+28,panelW=R-panel;
-        box(X,65,W,1,line);box(panel-16,81,1,h-103,line);
-        for(int j=0;j<(int)sections.size();++j){
+        /* a controller is used: tabs over the rows, as over the games; else a list beside them */
+        const bool over=pads&&sections.size()>1;
+        const float navW=std::clamp(W*.19f,135.f,200.f),panel=pads?X:X+navW+28,panelW=R-panel;
+        auto choose=[&](int j){tab=j;page.sel=sections[j]+1;page.top=0;};
+        box(X,over?102:65,W,1,line);
+        if(over){
+            std::vector<std::string> names;
+            for(int at:sections)names.push_back(nice(rows[at].label));
+            arcade::tab_row(dl,p(X,68),W*s,35*s,14*s,names,tab,false,lb,rb,[&](int j,ImVec2 a,ImVec2 b){
+                focus::spot(a,b,focus::TABS,rows[sections[j]].label,-1,focus::LIVE|(j==tab?focus::HOME:0));
+                const bool hot=arcade::over(a,b);
+                if(hot&&io.MouseClicked[0])choose(j);
+                return hot;
+            });
+        }
+        if(!pads)box(panel-16,81,1,h-103,line);
+        for(int j=0;!pads&&j<(int)sections.size();++j){
             float y=82+j*41;
+            spot(X,y,navW,38,focus::PARTS,rows[sections[j]].label,-1,focus::LIVE|(j==tab?focus::HOME:0));
             bool hot=hit(X,y,navW,38);
             if(hot||j==tab)box(X,y,navW,38,j==tab?active:rail,3);
             if(j==tab)box(X,y,3,38,ruby);
             label(X+15,y+9,16,hot||j==tab?ink:muted,nice(rows[sections[j]].label),j==tab);
-            if(hot&&io.MouseClicked[0]){tab=j;page.sel=sections[j]+1;page.top=0;}
+            if(hot&&io.MouseClicked[0])choose(j);
         }
-        label(panel,81,23,ink,nice(rows[sections[tab]].label),true);
+        if(!over)label(panel,81,23,ink,nice(rows[sections[tab]].label),true);
         sections.push_back(count);
         const int first=sections[tab]+1,end=sections[tab+1];
-        const float top=125,room=h-top-105;
+        page.tabs=(int)sections.size()-1;page.tab_first=first;page.tab_end=end;
+        const float top=over?117:125,room=h-top-105;
         float stride=std::clamp(room/7,49.f,66.f);
         int visible=page.visible=std::max(1,int((room+.1f)/stride));
         int &start=page.top;
         if(page.seen!=page.sel)start=std::clamp(start,page.sel-visible+1,page.sel);
         page.seen=page.sel;
         start=std::clamp(start,first,std::max(first,end-visible));
+        focus::list(p(panel,top),p(R,top+stride*std::min(visible,end-first)),over?first:0,over?end:count);   /* (under a tab only its own rows) */
         if(io.MouseWheel && hit(panel,top,panelW,room) && end-first>visible){
             start=std::clamp(start+(io.MouseWheel<0?1:-1),first,end-visible);
         }
         for(int i=start;i<std::min(end,start+visible);++i){
             const auto &row=rows[i];
             float y=top+(i-start)*stride,bh=stride-5,cy=y+bh/2;
-            bool hot=hit(panel,y,panelW,bh)&&row.enabled,selected=page.sel==i;
+            bool hot=hit(panel,y,panelW,bh)&&row.enabled,selected=page.sel==i&&!focus::elsewhere();
             if(selected||hot)box(panel,y,panelW,bh,hot?active:rail,4);
             box(panel,y+bh+1,panelW,1,line);
             if(selected)box(panel,y+8,3,bh-16,ruby,1);
@@ -4664,7 +4949,7 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
         dl->PushClipRect(p(panel,h-86),p(R,h-32),true);
         dl->AddText(fr,14*s,p(panel,h-83),muted,help.c_str(),nullptr,panelW*s);
         dl->PopClipRect();
-        label(panel,h-26,13,muted,"PgUp / PgDn: category     Left / Right: adjust     Esc: back");
+        if(!ui.pad_used)label(panel,h-26,13,muted,"PgUp / PgDn: category     Left / Right: adjust     Esc: back");
         return;
     }
     auto relativeTime=[](long long stamp)->std::string{
@@ -4743,20 +5028,26 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
             if(pub&&!online_service().empty())searchBox(roomSearch,X,73,W-240,"Search rooms by game or host");
             const auto rows=page.build();
             int count=(int)rows.size();
-            if(page.sel<0 || page.sel>=count || !rows[page.sel].enabled)page.sel=priv?1:(entry||renamePlayer||review)?2:0;
+            if(page.sel<0 || page.sel>=count || !rows[page.sel].enabled)page.sel=focus::now.sel=priv?1:(entry||renamePlayer||review)?2:0;
             page.visible=count;
+            int zone=focus::BODY;   /* the part of the page what follows is in */
+            bool whole=false;       /* (the three parts of a stepper are one thing) */
             auto control=[&](int i,float x,float y,float bw,float bh,std::string caption,bool primary=false,int dir=0){
+                if(!whole && rows[i].enabled)spot(x,y,bw,bh,zone,"row",i);
                 if(btn(x,y,bw,bh,caption,primary)){
                     page.sel=i;
                     if(dir || !rows[i].activate)after=[change=rows[i].change,dir](){if(change)change(dir?dir:1);};
                     else after=rows[i].activate;
                 }
-                if(page.sel==i && !dir)box(x+4,y+bh+2,bw-8,2,ruby,1);
+                if(page.sel==i && !dir && !focus::now.keys)box(x+4,y+bh+2,bw-8,2,ruby,1);
             };
             auto step=[&](int i,float x,float y,float bw,const std::string &caption){
+                if(rows[i].enabled)spot(x,y,bw,36,zone,"row",i,focus::STEPS);
+                whole=true;
                 control(i,x,y,32,36,"<",false,-1);
                 control(i,x+37,y,bw-74,36,fit_end(fb,14*s,caption,(bw-86)*s));
                 control(i,x+bw-32,y,32,36,">",false,1);
+                whole=false;
             };
             auto section=[&](float x,float y,const std::string &name){
                 box(x,y+3,3,16,ruby);
@@ -4767,15 +5058,17 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
             };
             auto back=[](){ui.pop();};
             if(io.MouseClicked[1])after=back;
+            spot(R-70,17,70,32,focus::TOP,"back");
             if(btn(R-70,17,70,32,"Back"))after=back;
             label(X,18,26,ink,edit?"Edit profile":gameArt?"Game artwork":friends?"Friends":
                   priv?"Private match":hosting?"Host a public match":entry?"Add a friend":renamePlayer?"Edit name":
                   removing?"Friends":review?"Review match":picking?"Choose a game":"Public rooms",true);
             if(entry || renamePlayer || removing || review){
-                float width=std::min(600.f,W),left=X+(W-width)/2,top=std::max(80.f,(h-310)/2);
+                float width=std::min(600.f,W),left=X+(W-width)/2,top=g_letters?66.f:std::max(80.f,(h-310)/2);
                 box(left,top,width,270,shade,9);
                 section(left+24,top+22,entry?"Friend's player ID":renamePlayer?"Display name":review?"Match details":"Remove this friend?");
                 if(entry || renamePlayer){
+                    spot(left+24,top+67,width-48,53,focus::BODY,"typed",-1,focus::TYPES);
                     box(left+24,top+67,width-48,53,rail,6);
                     label(left+39,top+78,22,ink,rows[1].value(),true);
                     wrap(left+24,top+137,width-48,entry?"Type the complete ID, including # and the four-character tag. Example: Ali#7K2Q.":
@@ -4787,7 +5080,10 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
                     wrap(left+24,top+139,width-48,rows[review?2:1].desc);
                 }
                 if(removing)control(0,left+width-251,top+205,91,38,"Cancel");
-                else if(btn(left+width-251,top+205,91,38,"Cancel"))after=back;
+                else{
+                    spot(left+width-251,top+205,91,38,focus::BODY,"cancel");
+                    if(btn(left+width-251,top+205,91,38,"Cancel"))after=back;
+                }
                 control(removing?1:2,left+width-150,top+205,126,38,entry?"Add friend":renamePlayer?"Save name":
                         review?(g_looking?"Connecting...":"Join match"):"Remove",true);
             }else if(edit){
@@ -4855,7 +5151,8 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
                 if(!hint.empty())hint[0]=(char)toupper((unsigned char)hint[0]);
                 wrap(X,createY+52,left,hint+".");
                 if(service){
-                    wrap(rx,116,inner,"Enter the 6-character code from your host or paste it from the clipboard.");
+                    wrap(rx,116,inner,ui.pad_used?pad_key(SDL_CONTROLLER_BUTTON_A)+" on the field opens letters: enter the 6-character code from your host.":std::string("Enter the 6-character code from your host or paste it from the clipboard."));
+                    spot(rx,181,inner-78,55,focus::BODY,"code",-1,focus::TYPES);
                     box(rx,181,inner-78,55,shade,5);
                     dl->AddRect(p(rx,181),p(R-78,236),line,5*s);
                     auto code=rows[privateJoinRow-1].value();
@@ -4879,6 +5176,7 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
                 std::vector<const PublicMatch*> rooms;
                 if(pub){
                     for(const auto &m:lobby.matches)if(visible_room(m))rooms.push_back(&m);
+                    zone=focus::TOP;
                     control(1,R-336,17,100,33,lobby_request.valid()?"Checking...":"Refresh");
                     control(0,R-225,17,142,33,"+ Create room",true);
                     std::string gameLabel="All games";
@@ -4886,6 +5184,7 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
                         gameLabel=roomFilter;
                         for(const auto &m:lobby.matches)if(m.game==roomFilter)gameLabel=m.title;
                     }
+                    spot(R-226,73,226,34,focus::TOP,"filter");
                     if(btn(R-226,73,226,34,fit_end(fb,14*s,gameLabel,188*s)+"    v")){
                         after=[](){
                             ui.push("FILTER ROOMS",[snapshot=lobby.matches](){
@@ -4898,9 +5197,11 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
                         };
                     }
                 }else{
+                    zone=focus::TOP;
                     control(0,R-220,17,137,33,"+ Add friend",true);
                     control(1,R-149,73,149,34,"Copy my ID");
                 }
+                zone=focus::LIST;
                 const float top=158,rowH=pub?61:58,foot=pub?106:62;
                 const float hostX=X+W*.44f,waitX=X+W*.63f,pingX=X+W*.75f;
                 if(pub){
@@ -4923,6 +5224,7 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
                     if(page.seen!=page.sel)start=page.sel>=3?std::clamp(start,page.sel-3-visible+1,page.sel-3):0;
                     page.seen=page.sel;
                     start=std::clamp(start,0,std::max(0,n-visible));
+                    focus::list(p(X,top),p(R,top+rowH*std::min(n,visible)),3,count);
                     if(n>visible && io.MouseWheel && hit(X,top,W,rowH*visible)){
                         start=std::clamp(start+(io.MouseWheel<0?1:-1),0,n-visible);
                     }
@@ -4930,8 +5232,7 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
                         Game local;
                         {
                             std::lock_guard<std::mutex> lock(g_mx);
-                            for(const auto &g:g_games)if(counted(g)&&cart(g) &&
-                                (g.sys==Sys::CPS?"":"neogeo-")+code_game(g)==lower(m.game)){local=g;break;}
+                            for(const auto &g:g_games)if(is_match(g,m.game)){local=g;break;}
                         }
                         if(local.path.empty()||!gameBanner(local,x,y,width,height)){
                             box(x,y,width,height,shade,4);
@@ -4963,6 +5264,7 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
                             box(X+12,y+9,40,40,line,6);
                             label(X+25,y+17,17,ink,upper(name.substr(0,1)),true);
                             label(X+66,y+17,16,ink,fit_end(fb,16*s,name,(W-302)*s),true);
+                            spot(R-202,y+12,92,33,focus::LIST,"copy "+name,-1,0,i);
                             if(btn(R-202,y+12,92,33,"Copy ID"))
                                 after=[name](){ui.say(plat_clipboard_set(name.c_str())==0?"PLAYER ID COPIED":"COPY FAILED");};
                             control(i,R-100,y+12,90,33,"Remove");
@@ -4976,6 +5278,7 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
                         matchArt(m,X+10,h-88,136,51);
                         label(X+160,h-89,17,ink,fit_end(fb,17*s,m.title,(W-316)*s),true);
                         label(X+160,h-61,14,muted,fit_end(fr,14*s,"Host: "+m.name,(W-316)*s));
+                        spot(R-136,h-81,123,36,focus::BODY,"review",-1,0,index+3);
                         if(btn(R-136,h-81,123,36,"Review room",true))after=rows[index+3].activate;
                     }
                 }
@@ -4987,10 +5290,12 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
                 int n=first<count&&rows[first].enabled?count-first:0;
                 section(X,81,picking?"Private match":"Open to everyone");
                 if(hosting){
+                    zone=focus::HERO;
                     label(R-210,85,14,muted,"Players");
                     step(0,R-148,76,148,rows[0].value());
                     wrap(X,124,W,public_notice);
                 }else wrap(X,124,W,"Select a game and review your settings before hosting.");
+                zone=focus::LIST;
                 float top=178,stepH=59;
                 int visible=page.visible=std::max(1,int((h-top-14)/stepH));
                 if(!n)label(X,top,16,muted,"No game here plays online yet. Games whose online play is not tested yet cannot be hosted.");
@@ -4999,6 +5304,7 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
                     if(page.seen!=page.sel)start=page.sel>=first?std::clamp(start,page.sel-first-visible+1,page.sel-first):0;
                     page.seen=page.sel;
                     start=std::clamp(start,0,std::max(0,n-visible));
+                    focus::list(p(X,top),p(R,top+stepH*std::min(n,visible)),first,count);
                     if(n>visible && io.MouseWheel && hit(X,top,W,h-top)){
                         start=std::clamp(start+(io.MouseWheel<0?1:-1),0,n-visible);
                     }
@@ -5023,7 +5329,7 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
         auto &profile=ui.pages.back();
         const auto actions=profile.build();
         profile.visible=(int)actions.size();
-        profile.sel=std::clamp(profile.sel,0,profile.visible-1);
+        profile.sel=focus::now.sel=std::clamp(profile.sel,0,profile.visible-1);
         label(X,18,26,ink,preview?(artReset?"Reset to default?":artSlot?"Background preview":"Avatar preview"):"My profile",true);
         const auto &banner=preview && artSlot==1 && !reposition?draftArt:art[1];
         const auto &avatar=preview && artSlot==0?draftArt:art[0];
@@ -5041,16 +5347,18 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
         const float nameX=X+side+41;
         label(nameX,ay+2,29,ink,fit_end(fb,29*s,g_cfg.net_name.empty()?"Local player":g_cfg.net_name,(W-side-220)*s),true);
         label(nameX,ay+43,15,ink,player.empty()?"No online ID":player);
+        if(!preview)spot(nameX,ay+side-31,93,31,focus::BODY,"copy");
         if(!preview && btn(nameX,ay+side-31,93,31,"Copy ID"))after=copy_player_id;
         for(int i=0;i<(preview?2:4);++i){
             float ax=i==0?R-218:i==1?R-261:i==2?R-154:R-70;
             float by=(i==0||i==3)?17:base-50,aw=i==0?136:i==1?95:i==2?137:70;
             if(preview){ax=R-205+i*106;by=17;aw=96;}
+            spot(ax,by,aw,33,by<20?focus::TOP:focus::BODY,"row",i);
             if(btn(ax,by,aw,33,actions[i].label,i==(preview?1:0))){
                 profile.sel=i;
                 after=actions[i].activate;
             }
-            if(profile.sel==i)box(ax+5,by+35,aw-10,2,ruby);
+            if(profile.sel==i&&!focus::now.keys)box(ax+5,by+35,aw-10,2,ruby);
         }
         if(preview){
             if(actions.size()==3){
@@ -5060,13 +5368,14 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
                 label(X,y+36,14,muted,vertical?"Move the crop from top to bottom or fit the entire image.":
                                               "Move the crop from left to right or fit the entire image.");
                 float cw=(W-40)/6;
+                spot(X,y+76,W,38,focus::BODY,"row",2,focus::STEPS);
                 for(int i=0;i<6;++i){
                     const char *captions[]={vertical?"Top":"Left","25%","Center","75%",vertical?"Bottom":"Right","Fit image"};
                     float x=X+i*(cw+8);
                     if(btn(x,y+76,cw,38,captions[i],draftFrame==i)){
                         draftFrame=i;profile.sel=2;
                     }
-                    if(profile.sel==2 && draftFrame==i)box(x+4,y+117,cw-8,2,ruby);
+                    if(profile.sel==2 && draftFrame==i && !focus::now.keys)box(x+4,y+117,cw-8,2,ruby);
                 }
             }else label(X,base+79,15,muted,artReset?"Reset removes the local copy only.":"Check the square crop before saving.");
             return;
@@ -5098,9 +5407,11 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
             dl->AddRect(p(x,y),p(x+half,y+ph),line,6*s);
             label(x+15,y+10,19,ink,x==X?"Favorite games":mostPlayed?"Most played":"Recent activity",true);
         }
+        spot(right+half-118,y+9,104,26,focus::BODY,"most");
         if(btn(right+half-118,y+9,104,26,mostPlayed?"Recent":"Most played"))
             after=[](){mostPlayed=!mostPlayed;};
         auto option=[&](const Game &g,float x,float top,float bw,float bh){
+            spot(x,top,bw,bh,focus::BODY,(x<right?"favorite ":"played ")+g.key());
             if(!hit(x,top,bw,bh))return;
             dl->AddRect(p(x,top),p(x+bw,top+bh),ruby,4*s,1.5f*s);
             if(io.MouseClicked[0])after=[key=g.key()](){game_options_page(key);};
@@ -5137,6 +5448,8 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
     if(!home){
         neoui::Style st;
         st.status=status_line();
+        if(pads)st.pad=pad_key;
+        st.bar=pads;
         st.help="Enter: select    Esc: back    Left / Right: change";
         ui.draw_page(dl,p(L,0),ImVec2(size.x-L*s,size.y),st,s,redraw_in_ms);
         return;
@@ -5145,29 +5458,33 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
     label(X,22,26,ink,g_filter==F_RECENT?"Recently played":g_filter==F_FAVOURITES?"Favorites":"Library",true);
     const bool savedView=g_filter==F_FAVOURITES, historyView=g_filter==F_RECENT;
     const bool imports=!savedView&&!historyView;
-    float qw=std::min(288.f,W-460),q=R-qw-(imports?234.f:historyView?135.f:0.f);
+    const float ends=pads?capW+7:0;   /* (what the buttons take at each end of the tabs) */
+    float qw=std::min(288.f,W-460),q=R-qw-(imports?234.f:historyView?135.f+2*ends:0.f);
+    spot(q,19,qw,34,focus::TOP,"search",-1,focus::TYPES);
     bool inside=hit(q,19,qw,34);
     if(io.MouseClicked[0]){lib_focus=inside;if(inside)SDL_StartTextInput();}
     box(q,19,qw,34,shade,4);dl->AddRect(p(q,19),p(q+qw,53),lib_focus?ruby:line,4*s);
     shell_icon(dl,p(q+16,36),s,9,muted);
     label(q+32,27,15,lib_query.empty()?muted:ink,fit_end(fr,15*s,lib_query.empty()?(savedView?"Search favorites":historyView?"Search history":"Search games"):lib_query,(qw-56)*s));
     if(lib_focus)box(q+31+text_w(fr,15*s,fit_end(fr,15*s,lib_query,(qw-56)*s))/s,27,1,18,ruby);
-    if(historyView&&btn(R-124,19,124,34,historyDays==7?"Last 7 days":historyDays==30?"Last 30 days":"All time"))
-        after=[](){historyDays=historyDays==0?7:historyDays==7?30:0;library_reset();};
+    if(historyView)spot(R-124-ends,19,124,34,focus::TOP,"dates");
+    if(historyView&&pads){key(R-124-2*ends,27.5f,lb);key(R-capW,27.5f,rb);}
+    if(historyView&&btn(R-124-ends,19,124,34,historyDays==7?"Last 7 days":historyDays==30?"Last 30 days":"All time"))
+        after=[](){library_dates();};
     if(!lib_query.empty()){
         shell_icon(dl,p(q+qw-13,36),s,10,ink);
         if(hit(q+qw-24,19,24,34)&&io.MouseClicked[0]){lib_query.clear();library_reset();}
     }
+    if(imports)spot(R-224,19,106,34,focus::TOP,"folder");
     if(imports&&btn(R-224,19,106,34,"Add folder"))after=[](){add_games_dialog();};
+    if(imports)spot(R-109,19,109,34,focus::TOP,"add");
     if(imports&&btn(R-109,19,109,34,"+ Add games",true))after=[](){add_files_dialog();};
 
     std::vector<Game> gs;
-    int missing=0;
     {
         auto v=visible_games();
         std::lock_guard<std::mutex> lock(g_mx);
         for(int i:v)gs.push_back(g_games[i]);
-        for(auto &g:g_games)if(!g.need.empty())++missing;
     }
     int n=(int)gs.size();
     pg.sel=n?std::clamp(pg.sel,0,n-1):-1;
@@ -5241,7 +5558,7 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
             std::string meta=library_system(g);
             if(historyView){
                 meta="Last played: "+relativeTime(g.last_played);
-                if(pg.sel==0)box(X,top+12,3,hero-24,ruby);
+                if(pg.sel==0)box(X,top+12,3,hero-24,focus::elsewhere()?line:ruby);
                 if(hit(X,top,W,hero)&&io.MouseClicked[0])pg.sel=0;
             }
             if(!historyView&&!g.year.empty())meta+="   /   "+g.year;
@@ -5251,6 +5568,7 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
 
             bool bad=g.status==Status::Bad,need=!bad&&lack_of(g)!=Lack::none;
             const bool ready=!need&&!bad&&(g.status==Status::Native||g.checking);   /* (a ZIP-only game is only looked at: nothing is prepared) */
+            spot(tx,by,104,34,focus::HERO,"play",-1,focus::HOME);
             if(btn(tx,by,104,34,need?(lack_of(g)==Lack::runtime?"Retry":"Locate file"):bad?"Replace":g.status==Status::Failed?"Retry":ready?(historyView?"    Play again":"   Play"):"Prepare & play",true)){
                 if(need)after=[g](){choose_missing(g);};
                 else if(bad)after=[](){add_files_dialog();};
@@ -5262,29 +5580,38 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
             }
             float bx=tx+112;
             if(ready&&has_progress(g)){
+                spot(bx,by,104,34,focus::HERO,"continue");
                 if(btn(bx,by,104,34,"Continue"))after=[key](){play(key,false,{"--continue"});};
                 bx+=112;
             }
             if((need&&lack_of(g)!=Lack::runtime)||bad){
+                spot(bx,by,80,34,focus::HERO,"rescan");
                 if(btn(bx,by,80,34,"Rescan"))after=[](){look_again();};
                 bx+=88;
             }
             if(!bad&&!need&&!offline_only(g)&&cart(g)){
+                spot(bx,by,104,34,focus::HERO,"host");
                 if(btn(bx,by,104,34,"Host match"))after=[key](){host_choice(key);};
                 bx+=112;
             }
+            spot(bx,by,36,34,focus::HERO,"heart");
             if(btn(bx,by,36,34,""))after=[toggleFavorite,g](){toggleFavorite(g);};
             shell_icon(dl,p(bx+18,by+17),s,g.favourite?15:1,g.favourite?ruby:ink);
+            spot(bx+44,by,36,34,focus::HERO,"options");
             if(btn(bx+44,by,36,34,""))after=[key](){game_options_page(key);};
             shell_icon(dl,p(bx+62,by+17),s,5,ink);
         }else{
-            const bool fav=g_filter==F_FAVOURITES, recent=g_filter==F_RECENT;
+            const bool fav=g_filter==F_FAVOURITES, recent=g_filter==F_RECENT, none=imports&&g_filter==F_ALL&&lib_query.empty();
             label(X+24,top+30,24,ink,!lib_query.empty()?"No matching games":
-                  fav?(favoriteSystem?"No favorites for this system":"No favorites yet"):recent?(historyDays?"No games in this period":"Nothing played yet"):"No games in this view",true);
+                  fav?(favoriteSystem?"No favorites for this system":"No favorites yet"):recent?(historyDays?"No games in this period":"Nothing played yet"):none?"No games yet":"No games in this view",true);
             label(X+24,top+71,14,muted,!lib_query.empty()?"Try a shorter title or clear your search.":
-                  fav?(favoriteSystem?"Try All games below.":"Select a game and click the heart to save it here."):
-                  recent?(historyDays?"Change the date filter to see older games.":"Launch a game from your library to see it here."):"Add game files or select a different filter.");
-            if(btn(X+24,top+104,129,34,"Show all games"))after=[](){lib_query.clear();g_filter=F_ALL;library_reset();};
+                  fav?(favoriteSystem?"Try All games below.":"Choose the heart of a game to keep it here."):
+                  recent?(historyDays?"Change the date filter to see older games.":"Launch a game from your library to see it here."):
+                  none?"Add game files, or a folder with games in it. They stay where they are.":"Add game files or select a different filter.");
+            spot(X+24,top+104,129,34,focus::HERO,"all",-1,focus::HOME);
+            if(none){
+                if(btn(X+24,top+104,129,34,"+ Add games",true))after=[](){add_files_dialog();};
+            }else if(btn(X+24,top+104,129,34,"Show all games"))after=[](){show_collection(F_ALL);};
         }
     }
     if(historyView){
@@ -5325,6 +5652,7 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
             g_home_seen_sel=pg.sel;
         }
         const float limit=std::max(0.f,used-room);
+        focus::list(p(X,startY),p(R,h-30),0,n);
         if(hit(X,startY,W,room))g_home_scroll-=io.MouseWheel*rowH;
         g_home_scroll=std::clamp(g_home_scroll,0.f,limit);
         dl->PushClipRect(p(X,startY),p(R,h-30),true);
@@ -5338,7 +5666,7 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
             }
             const bool hovered=hit(X,startY,W,room)&&hit(X,y,W,rowH-1);
             if(pg.sel==i||hovered)box(X,y,W,rowH-1,active,3);
-            if(pg.sel==i)box(X,y+8,3,rowH-16,ruby);
+            if(pg.sel==i)box(X,y+8,3,rowH-16,focus::elsewhere()?line:ruby);
             float aw=std::min(302.f,W*.265f),lx=X+aw+26,tw=R-lx-153;
             if(!gameBanner(g,X+10,y+7,aw,59))
                 draw_pic(dl,g,p(X+10,y+7),p(X+10+aw,y+66),4*s,0,true);
@@ -5366,36 +5694,26 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
         if(g_pic_more&&redraw_in_ms)*redraw_in_ms=std::min(*redraw_in_ms,(Uint32)30);
         return;
     }
-    float ty=top+hero+9, tabx=X;
+    float ty=top+hero+9, tabx=X+ends;
     box(X,ty+34,W,1,line);
-    const int system=savedView?favoriteSystem:g_filter;
-    struct Tab{int id;std::string name,brief;};
-    std::vector<Tab> tabs={{F_ALL,"All games","All"},{F_NEOGEO,"Neo Geo","Neo Geo"},{F_CPS1,"CPS1","CPS1"},{F_CPS2,"CPS2","CPS2"}};
+    if(pads)key(X,ty+6.5f,lb);
+    const int system=library_tab();
     const auto there=other_systems();
-    {   /* the other machines: once there is a game of them */
-        auto shown=there;
-        if(system>=F_ARCADE&&system!=F_COUNT)shown.emplace(system,0);
-        for(const auto &f:shown)tabs.push_back({f.first,system_name(f.first),system_name(f.first,true)});
-    }
-    if(!savedView){
-        const std::string lost="Missing ("+std::to_string(missing)+")";
-        if(missing||g_filter==F_MISSING)tabs.push_back({F_MISSING,lost,lost});
-        if(g_filter==F_CD||g_filter==F_AES||g_filter==F_CPS||g_filter==F_NATIVE||g_filter==F_NOT_NATIVE)
-            tabs.push_back({g_filter,nice(filter_names[g_filter]),nice(filter_names[g_filter])});
-    }
+    const auto tabs=library_tabs();
     {   /* all in one row before the View button: with short names when it is narrow; what still has no room is behind "More" */
-        const float room=R-232-12-X,more=text_w(fb,14*s,"More")/s+10;
-        auto wide=[&](const Tab &t,bool brief){return text_w(fb,14*s,brief?t.brief:t.name)/s+10;};
+        const float room=R-232-12-X-2*ends,more=text_w(fb,14*s,"More")/s+10;
+        auto wide=[&](const LibraryTab &t,bool brief){return text_w(fb,14*s,brief?t.brief:t.name)/s+10;};
         auto length=[&](bool brief,float gap){float l=0;for(const auto &t:tabs)l+=wide(t,brief)+gap;return l-gap;};
         const float gap=W<780||length(false,16)>room?8:16;
         const bool brief=length(false,gap)>room,over=length(brief,gap)>room;
-        auto choose=[filter,savedView](int id){if(savedView){favoriteSystem=id;library_reset();}else filter(id);};
+        auto choose=[](int id){library_show(id);};
         float left=room-more;   /* (the one that is shown always has its place) */
         if(over)for(const auto &t:tabs)if(t.id==system)left-=wide(t,brief)+gap;
-        std::vector<Tab> rest;
+        std::vector<LibraryTab> rest;
         for(const auto &t:tabs){
             const float len=wide(t,brief);
             if(over&&t.id!=system){if(!rest.empty()||len+gap>left){rest.push_back(t);continue;}left-=len+gap;}
+            spot(tabx,ty,len,34,focus::TABS,"tab "+std::to_string(t.id),-1,t.id==system?focus::HOME:0);
             const bool hot=hit(tabx,ty,len,34);
             label(tabx+4,ty+7,14,t.id==system||hot?ink:muted,brief?t.brief:t.name,t.id==system);
             if(t.id==system)box(tabx,ty+32,len,3,ruby);
@@ -5403,6 +5721,7 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
             tabx+=len+gap;
         }
         if(!rest.empty()){
+            spot(tabx,ty,more,34,focus::TABS,"more");
             const bool hot=hit(tabx,ty,more,34);
             label(tabx+4,ty+7,14,hot?ink:muted,"More");
             if(hot&&io.MouseClicked[0])after=[choose,rest,there](){
@@ -5412,13 +5731,18 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
                     return rows;
                 });
             };
+            tabx+=more+gap;
         }
+        if(pads)key(tabx-gap+7,ty+6.5f,rb);
     }
+    spot(R-232,ty,54,28,focus::TABS,"view");
     if(btn(R-232,ty,54,28,"View"))after=[selected_game=n?gs[pg.sel]:Game()](){library_view_page(selected_game);};
+    spot(R-170,ty,94,28,focus::TABS,"sort");
     if(btn(R-170,ty,94,28,lib_desc?"Title Z-A":"Title A-Z"))
         after=[](){lib_desc=!lib_desc;library_reset();};
     for(int mode=0;mode<2;++mode){
         float x=R-68+mode*36;
+        spot(x,ty,32,28,focus::TABS,mode?"list":"grid");
         bool selected=g_cfg.library_list==bool(mode),hot=hit(x,ty,32,28);
         if(selected||hot)box(x,ty,32,28,hot?active:rail,4);
         shell_icon(dl,p(x+16,ty+14),s,16+mode,selected?ACCENT:ink);
@@ -5434,6 +5758,7 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
         if(i%cols==0)g_home.lines.emplace_back();
         g_home.lines.back().push_back(i);
     }
+    focus::list(p(X,y),p(R,bottom),0,n);
     float extent=std::max(0.f,step*g_home.lines.size()-9.f-area);
     if(pg.sel>=0&&pg.sel!=g_home_seen_sel){
         float t=step*(pg.sel/cols);
@@ -5459,7 +5784,7 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
                 dl->AddImageRounded((ImTextureID)(intptr_t)cover->tex,p(x,cy),p(x+pw,cy+bh),ImVec2((1-u)/2,y0),ImVec2((1+u)/2,y0+v),IM_COL32(255,255,255,g.need.empty()?255:120),3*s);
             }else draw_pic(dl,g,p(x,cy),p(x+pw,cy+bh),3*s,0,g.need.empty(),true,g_cfg.thumb_style==2);
         }
-        if(sel||hot)dl->AddRect(p(x-1,cy-1),p(x+cw+1,cy+bh+1),sel?ruby:muted,3*s,0,2*s);
+        if(sel||hot)dl->AddRect(p(x-1,cy-1),p(x+cw+1,cy+bh+1),sel&&!focus::elsewhere()?ruby:muted,3*s,0,2*s);
         float lx=lib_list?x+pw+15:x+3,ly=lib_list?cy+7:cy+ph+6;
         bool heart=g.favourite||hot;
         float width=(x+cw-lx-(heart?27:4))*s;
@@ -5491,6 +5816,296 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
     if(g_pic_more&&redraw_in_ms)*redraw_in_ms=std::min(*redraw_in_ms,(Uint32)30);
 }
 
+/* ---------- typing with a controller: X opens letters over the page wherever something can be typed (the searches, a match
+   code, a name). What is chosen goes the same way as a key of the keyboard, so every field keeps its own rules. */
+static int g_letter_row = 1, g_letter_col = 0;
+static const char *const kLetters[4] = { "1234567890", "QWERTYUIOP", "ASDFGHJKL-", "ZXCVBNM.'#" };
+std::string pad_key(int button) { return controls::pad_key(ngl::open_pads(), ui.used_pad, button); }
+/* 0: nothing to type here, 1: a search (it takes text), 2: a code or a name (it takes keys) */
+static int typing_place()
+{
+    if (ui.pages.empty() || ui.capturing()) return 0;
+    if (ui.pages.size() == 1 && ui.pages.front().title == "GAMES") return 1;
+    if (active_search()) return 1;
+    if (online_page_is("ONLINE") && !online_service().empty()) return 2;
+    if (g_type_depth && ui.pages.size() == g_type_depth && (online_page_is("ADD A FRIEND") || online_page_is("MY NAME ONLINE"))) return 2;
+    return 0;
+}
+static void type_key(SDL_Keycode sym, const char *text)
+{
+    SDL_Event e{};
+    const int place = typing_place();
+    if (place == 1) {
+        if (auto *f = active_search()) f->editing = true; else lib_focus = true;
+    }
+    if (place == 1 && text) {
+        e.type = SDL_TEXTINPUT;
+        snprintf(e.text.text, sizeof e.text.text, "%s", text);
+    } else {
+        e.type = SDL_KEYDOWN;
+        e.key.keysym.sym = sym;
+    }
+    if (!search_input(e) && !library_input(e) && !online_code_key(e)) online_type_key(e);
+}
+static void letters_open() { g_letters = true; g_letter_row = 1; g_letter_col = 0; }
+static void letters_close()
+{
+    g_letters = false;
+    lib_focus = false;
+    if (auto *f = active_search()) f->editing = false;
+    if (!ui.pages.empty()) ui.pages.back().focus = {};   /* (on to what was found, or to the button that takes it) */
+}
+bool typing_key(int key)
+{
+    if (!g_letters) {
+        if (key != neoui::K_X || !typing_place()) return false;
+        letters_open();
+        return true;
+    }
+    if (!typing_place()) { g_letters = false; return false; }
+    switch (key) {
+    case neoui::K_UP: g_letter_row = (g_letter_row + 3) % 4; break;
+    case neoui::K_DOWN: g_letter_row = (g_letter_row + 1) % 4; break;
+    case neoui::K_LEFT: g_letter_col = (g_letter_col + 9) % 10; break;
+    case neoui::K_RIGHT: g_letter_col = (g_letter_col + 1) % 10; break;
+    case neoui::K_OK: {
+        const char c = kLetters[g_letter_row][g_letter_col], low = (char)tolower((unsigned char)c);
+        const char text[2] = { low, 0 };
+        type_key((SDL_Keycode)low, text);
+        break;
+    }
+    case neoui::K_X: type_key(SDLK_BACKSPACE, nullptr); break;
+    case neoui::K_Y: if (typing_place() == 1) type_key(SDLK_SPACE, " "); break;
+    case neoui::K_BACK: case neoui::K_START: letters_close(); break;
+    default: break;
+    }
+    return true;
+}
+static void draw_typing(ImDrawList *dl, ImVec2 pos, ImVec2 size, float s)
+{
+    if (g_letters && !typing_place()) g_letters = false;
+    {   /* a page that is only for typing opens with the letters */
+        static std::string seen;
+        const std::string at = ui.pages.empty() ? "" : ui.pages.back().title;
+        if (at != seen && by_pad() && (at == "MY NAME ONLINE" || at == "ADD A FRIEND") && typing_place()) letters_open();
+        seen = at;
+    }
+    if (g_letters && ImGui::GetIO().MouseClicked[0]) letters_close();
+    if (!g_letters) return;
+    ImFont *f = arcade::semibold();
+    const float cell = 44 * s, gap = 6 * s, side = (g_panel.beside ? Panel::kWide : 0) * s, w = 10 * cell + 9 * gap + 40 * s, h = 4 * cell + 3 * gap + 40 * s;
+    const ImVec2 a(std::floor(pos.x + side + (size.x - side - w) / 2), std::floor(pos.y + size.y - h - 26 * s)), b(a.x + w, a.y + h);
+    dl->AddRectFilled(a, b, arcade::SURFACE_HI, 8 * s);
+    dl->AddRect(a, b, arcade::ACCENT, 8 * s, 0, 1.5f * s);
+    for (int r = 0; r < 4; r++)
+        for (int c = 0; c < 10; c++) {
+            const ImVec2 p(a.x + 20 * s + (float)c * (cell + gap), a.y + 20 * s + (float)r * (cell + gap));
+            const bool on = r == g_letter_row && c == g_letter_col;
+            dl->AddRectFilled(p, ImVec2(p.x + cell, p.y + cell), on ? arcade::ACCENT : arcade::SURFACE, 5 * s);
+            const std::string t(1, kLetters[r][c]);
+            arcade::text(dl, f, 18 * s, p.x + (cell - arcade::text_w(f, 18 * s, t)) / 2, p.y + (cell - arcade::text_h(f, 18 * s)) / 2,
+                         on ? IM_COL32(255, 255, 255, 255) : arcade::TEXT, t);
+        }
+}
+
+/* ---- the arrow keys and a controller: to everything that can be clicked (ag_focus.h) ---- */
+static int g_mouse_x = 0, g_mouse_y = 0;       /* where the pointer lies while they are used */
+static Uint32 g_mouse_rests = 0;               /* until then it only moves because a window came or went */
+static bool g_draw_again = false;
+static void keys_used()
+{
+    if (focus::now.keys) return;
+    focus::now.keys = true;
+    SDL_GetMouseState(&g_mouse_x, &g_mouse_y);
+}
+static void pointer_used(const SDL_Event &e)
+{
+    if (!focus::now.keys) return;
+    if (e.type == SDL_MOUSEMOTION) {           /* (a table that is bumped is not somebody using the mouse) */
+        if (!SDL_TICKS_PASSED(SDL_GetTicks(), g_mouse_rests)) { g_mouse_x = e.motion.x; g_mouse_y = e.motion.y; }
+        if (std::abs(e.motion.x - g_mouse_x) + std::abs(e.motion.y - g_mouse_y) <= 6) return;
+    }
+    focus::now.keys = ui.pad_used = false;
+    for (auto &page : ui.pages) page.focus = page.left = {};
+}
+static bool can_choose(const Row &r) { return r.enabled && r.kind != neoui::ROW_HEADER && r.kind != neoui::ROW_INFO; }
+static focus::Edge edge_of(bool home, const std::vector<Row> &rows, int sel)
+{
+    focus::Edge edge;
+    if (home) {                                /* the tiles, by the lines they were drawn in */
+        edge.right = false;                    /* (to the right it goes on along the list) */
+        for (size_t l = 0; l < g_home.lines.size(); l++)
+            for (size_t c = 0; c < g_home.lines[l].size(); c++) if (g_home.lines[l][c] == sel) {
+                edge.first = l == 0; edge.last = l + 1 == g_home.lines.size(); edge.left = c == 0;
+            }
+        return edge;
+    }
+    if (const Page &pg = ui.pages.back(); pg.informs()) {   /* (to its ends, then further as from any list) */
+        edge.first = pg.scroll <= 0; edge.last = pg.scroll >= pg.extent;
+        return edge;
+    }
+    for (int i = focus::now.first; i < focus::now.end && i < (int)rows.size(); i++)
+        if (can_choose(rows[(size_t)i])) { if (i < sel) edge.first = false; if (i > sel) edge.last = false; }
+    if (sel >= 0 && sel < (int)rows.size()) {
+        const Row &r = rows[(size_t)sel];
+        edge.steps = r.change && (r.kind == neoui::ROW_CHOICE || r.kind == neoui::ROW_NUMBER || r.kind == neoui::ROW_PAGE);
+        edge.opens = r.kind == neoui::ROW_PAGE && r.activate;
+    }
+    return edge;
+}
+static void to_side_menu(Page &pg) { pg.left = pg.focus; pg.focus = { true, focus::SIDE, "", ImVec2() }; }   /* on the entry that is open */
+static bool focus_key(int key)
+{
+    if (focus::now.busy || ui.pages.empty() || ui.capturing()) return false;
+    Page &pg = ui.pages.back();
+    if (key == neoui::K_START && ui.pad_used) {   /* a controller's Start: the side menu, from any page, and back again */
+        if (in_side_menu()) pg.focus = pg.left;
+        else if (!online_page_is("QUIT LAUNCHER?")) to_side_menu(pg);
+        return true;
+    }
+    if (focus::now.depth != ui.pages.size() || focus::now.page != pg.title) return false;   /* (it was not drawn yet) */
+    const bool home = ui.pages.size() == 1 && pg.title == "GAMES";
+    if (home && ui.pad_used && (key == neoui::K_PGUP || key == neoui::K_PGDN)) { pg.focus = {}; library_next(key == neoui::K_PGUP ? -1 : 1); return true; }
+    if (!home && pg.tabs > 1 && (key == neoui::K_PGUP || key == neoui::K_PGDN)) { pg.focus = {}; return false; }   /* another category: on its rows */
+    if (key == neoui::K_FAST_UP || key == neoui::K_FAST_DOWN || key == neoui::K_LT || key == neoui::K_RT) {
+        if (focus::now.end <= focus::now.first && pg.extent <= 0) return true;   /* (nothing to go through) */
+        pg.focus = {};
+        return false;
+    }
+    const bool at_games = home && (!pg.focus.on || (pg.sel < 0 && pg.focus.part != focus::SIDE));   /* (or there are none) */
+    if (at_games && key == neoui::K_BACK && !lib_query.empty()) { lib_query.clear(); library_reset(); pg.focus = {}; return true; }
+    if (at_games && ui.pad_used && key == neoui::K_BACK) { to_side_menu(pg); return true; }   /* back from the games: there as well */
+    const int dx = key == neoui::K_LEFT ? -1 : key == neoui::K_RIGHT ? 1 : 0, dy = key == neoui::K_UP ? -1 : key == neoui::K_DOWN ? 1 : 0;
+    if (!dx && !dy) {
+        if (!pg.focus.on) return false;
+        if (key == neoui::K_BACK && pg.focus.part == focus::SIDE) { pg.focus = pg.left; return true; }
+        if (key == neoui::K_BACK && home && pg.sel >= 0) { pg.focus = {}; return true; }
+        if (key != neoui::K_OK) return false;
+        const int at = focus::find(focus::now.spots, pg.focus);
+        if (at < 0) { pg.focus = {}; return true; }
+        const unsigned is = focus::now.spots[(size_t)at].is;
+        if (is & focus::LIVE) pg.focus = {};   /* (it is shown already: on to its rows) */
+        else if ((is & focus::TYPES) && by_pad()) letters_open();
+        else focus::now.press = true;          /* a click, with the next drawing */
+        return true;
+    }
+    const std::vector<Row> rows = home ? std::vector<Row>() : pg.build();
+    const auto went = focus::go(focus::now.spots, pg.focus, pg.left, pg.sel, focus::now.first, focus::now.end, edge_of(home, rows, pg.sel), dx, dy, ui.repeated,
+                                [&](int i) { return home || (i < (int)rows.size() && can_choose(rows[(size_t)i])); });
+    if (went == focus::PRESS) focus::now.press = true;
+    if (const int n = pg.tab_end - pg.tab_first; went == focus::OWN_WAY && dy && !home && pg.tabs > 1 && !pg.informs() && pads_shown()) {
+        for (int k = 1, i; k <= n; k++) {      /* a tab's rows are a list of their own: from its end round to its start */
+            i = pg.tab_first + ((pg.sel - pg.tab_first + dy * k) % n + n) % n;
+            if (i < (int)rows.size() && can_choose(rows[(size_t)i])) { pg.sel = i; break; }
+        }
+        return true;
+    }
+    return went != focus::OWN_WAY;
+}
+/* test: NGL_GUI_TEST_SPOTS=file: what the keys can reach on the page that is shown (scripts/test_focus.cpp reads it) */
+static void write_spots(const char *file, bool home)
+{
+    FILE *f = plat_fopen(file, "wb");
+    if (!f) return;
+    const auto &d = focus::now;
+    const std::vector<Row> rows = home ? std::vector<Row>() : ui.pages.back().build();
+    fprintf(f, "page %s\nlist %d %d %d\n", d.page.c_str(), d.sel, d.first, d.end);
+    for (const auto &s : d.spots) fprintf(f, "spot %g %g %g %g %d %d %d %u %s\n", s.a.x, s.a.y, s.b.x, s.b.y, s.part, s.row, s.of, s.is, s.name.c_str());
+    for (int i = 0; i < (home ? d.end : (int)rows.size()); i++) {
+        const focus::Edge e = edge_of(home, rows, i);
+        fprintf(f, "row %d %d %d %d %d %d %d %d\n", i, home || can_choose(rows[(size_t)i]), e.first, e.last, e.left, e.right, e.steps, e.opens);
+    }
+    if (home) for (const auto &line : g_home.lines) { fprintf(f, "line"); for (int i : line) fprintf(f, " %d", i); fputc('\n', f); }
+    fclose(f);
+}
+static bool launcher_key(int key)
+{
+    if (!focus::now.busy) keys_used();         /* (a click on a row of a page comes as a key as well) */
+    if (ui.pad_used && in_side_menu() && key > neoui::K_BACK && key != neoui::K_START) return true;   /* (the page under the menu hears nothing) */
+    return typing_key(key) || focus_key(key);
+}
+/* what a controller's buttons do now, the most useful first: under the side menu what leads there, or what to do in it,
+   and under the page what to do on it */
+struct Bar { std::vector<std::string> side, page; };
+static Bar bar_items()
+{
+    Bar bar;
+    if (ui.capturing() || ui.pages.empty()) return bar;
+    auto key = [](int button) { return "{" + pad_key(button) + "} "; };
+    const std::string a = key(SDL_CONTROLLER_BUTTON_A), b = key(SDL_CONTROLLER_BUTTON_B), x = key(SDL_CONTROLLER_BUTTON_X), y = key(SDL_CONTROLLER_BUTTON_Y);
+    const int typing = typing_place();
+    auto &t = bar.page;
+    if (g_letters && typing) {
+        t = { a + "type", x + "delete" };
+        if (typing == 1) t.push_back(y + "space");
+        t.push_back(b + "done");
+        return bar;
+    }
+    const Page &pg = ui.pages.back();
+    const bool home = ui.pages.size() == 1 && pg.title == "GAMES";
+    if (online_page_is("QUIT LAUNCHER?")) { t = { a + "choose", b + "cancel" }; return bar; }
+    const int at = pg.focus.on ? focus::find(focus::now.spots, pg.focus) : -1;
+    if (at >= 0 && focus::now.spots[(size_t)at].part == focus::SIDE) { bar.side = { a + "open", b + "close" }; return bar; }
+    bar.side = { key(SDL_CONTROLLER_BUTTON_START) };
+    if (at >= 0) {
+        t.push_back(a + (focus::now.spots[(size_t)at].is & focus::TYPES ? "type" : "choose"));
+        if (!home) t.push_back(b + "back");
+        else if (pg.sel >= 0) t.push_back(b + "back to the games");
+        else if (!lib_query.empty()) t.push_back(b + "end the search");
+    } else if (home) {
+        if (pg.sel >= 0) { t.push_back(a + (g_filter == F_RECENT ? "play again" : "play")); t.push_back(y + "options"); }
+        if (!lib_query.empty()) t.push_back(b + "end the search");
+    } else {
+        const std::vector<Row> rows = pg.build();
+        if (!pg.informs() && pg.sel < (int)rows.size()) {
+            const Row &r = rows[(size_t)pg.sel];
+            if (r.change) t.push_back("{<>} change");
+            if (r.activate) t.push_back(a + (r.kind == neoui::ROW_PAGE ? "open" : pg.help.rfind("A:SET", 0) == 0 ? "set" : "choose"));
+        }
+        if (const std::string own = neoui::pad_hint(pg.help, pad_key, true); !own.empty()) t.push_back(own);
+        t.push_back(b + "back");
+    }
+    if (typing && !(at >= 0 && (focus::now.spots[(size_t)at].is & focus::TYPES))) t.push_back(x + (typing == 1 ? "search" : "type"));
+    if (home && at < 0) { if (g_home.lines.size() > (g_filter == F_RECENT ? 4 : 1)) t.push_back(g_filter == F_RECENT ? "{RS} scroll" : "{RS} next letter"); }
+    else if (at < 0 && pg.informs()) { if (pg.extent > 0) t.push_back("{^v} read on"); }
+    else if (at < 0 && focus::now.end > focus::now.first && (pg.tabs > 1 ? pg.tab_end - pg.tab_first : focus::now.end - focus::now.first) > pg.visible) t.push_back("{RS} scroll");
+    return bar;
+}
+static void draw_bar(ImDrawList *dl, ImVec2 pos, ImVec2 size, float h, float s)
+{
+    const ImVec2 a(pos.x, pos.y + size.y - h), b(pos.x + size.x, pos.y + size.y);
+    dl->AddRectFilled(a, b, arcade::SURFACE);
+    dl->AddRectFilled(a, ImVec2(b.x, a.y + std::max(1.f, s)), arcade::LINE);
+    ImFont *f = arcade::regular();
+    const float fs = 14.5f * s, y = a.y + (h - arcade::text_h(f, fs)) / 2;
+    const float side = Panel::kWide * s;        /* (as wide as the menu that slides in over it) */
+    dl->AddRectFilled(ImVec2(a.x + side - s, a.y), ImVec2(a.x + side, b.y), arcade::LINE);
+    auto show = [&](const std::vector<std::string> &items, float x, float end) {
+        for (const auto &item : items) {
+            const float w = arcade::keys_w(f, fs, item);
+            if (x + w > end) break;
+            arcade::keys(dl, f, fs, x, y, arcade::TEXT, item);
+            x += w + 26 * s;
+        }
+    };
+    const Bar bar = bar_items();
+    show(bar.side, a.x + 19 * s, a.x + side - 4 * s);
+    if (bar.side.size() == 1) {                /* (Start: AG Menu, with the logo as its first word) */
+        const float x = a.x + 19 * s + arcade::keys_w(f, fs, bar.side[0]) + 3 * s;
+        arcade::ag_mark(dl, ImVec2(x, a.y + (h - 16 * s) / 2), .59f * s, arcade::ACCENT);
+        arcade::text(dl, arcade::semibold(), fs, x + 34 * s, y, arcade::TEXT, "Menu");
+    }
+    show(bar.page, a.x + side + 20 * s, b.x - 16 * s);
+}
+/* the frame round what the keys are on; a game's tile and the rows of a list have their own mark */
+static void draw_frame(ImDrawList *dl, float s)
+{
+    if (!focus::now.keys || focus::now.here < 0) return;
+    const focus::Spot &m = focus::now.spots[(size_t)focus::now.here];
+    const float out = m.part == focus::SIDE || m.part == focus::PARTS ? 0 : 3 * s;
+    dl->AddRect(ImVec2(m.a.x - out, m.a.y - out), ImVec2(m.b.x + out, m.b.y + out), arcade::ACCENT, 6 * s, 0, 2 * s);
+}
+
 std::function<void()> draw_ui(Uint32 *redraw_in_ms)
 {
     ImGuiViewport *vp = ImGui::GetMainViewport();
@@ -5502,8 +6117,45 @@ std::function<void()> draw_ui(Uint32 *redraw_in_ms)
     g_pic_more = false;
     std::function<void()> after;   /* what a click does: run when the drawing is done */
     const bool home = ui.pages.size()==1 && ui.pages.front().title=="GAMES" && !ui.capturing();
-    const ImVec2 pos=vp->Pos, size=vp->Size;
-    draw_shell(home,dl,pos,size,s,redraw_in_ms,after);
+    const float bs = std::min({ s, vp->Size.x / 920, vp->Size.y / 626 }), bar = pads_shown() ? std::floor(36 * bs) : 0;
+    const ImVec2 pos=vp->Pos, size(vp->Size.x, vp->Size.y - bar);
+    {
+        const size_t depth = ui.pages.size();
+        const std::string title = ui.pages.back().title;
+        const int sel = ui.pages.back().sel;
+        const bool pressed = focus::now.press;
+        g_panel.step(!pads_shown(), in_side_menu());
+        focus::begin(title, depth, ui.pages.back().focus, sel);
+        dl->ChannelsSplit(2);                  /* the page, and the side menu over it */
+        draw_shell(home,dl,pos,size,s,redraw_in_ms,after);
+        if (!g_panel.beside && g_panel.menu > 0) {
+            const float x = pos.x + Panel::kWide * g_panel.menu * bs, foot = pos.y + size.y;
+            dl->ChannelsSetCurrent(0);
+            dl->AddRectFilled(ImVec2(x, pos.y), ImVec2(pos.x + size.x, foot), IM_COL32(0, 0, 0, (int)(130 * g_panel.menu)));
+            const ImU32 shade = IM_COL32(0, 0, 0, (int)(90 * g_panel.menu)), none = IM_COL32(0, 0, 0, 0);
+            dl->AddRectFilledMultiColor(ImVec2(x, pos.y), ImVec2(x + 22 * bs, foot), shade, none, none, shade);
+        }
+        dl->ChannelsMerge();
+        draw_frame(dl,s);
+        focus::Place place;
+        g_draw_again = focus::finish(place) || pressed || g_panel.moves;
+        if (ui.pages.size() == depth && ui.pages.back().title == title) {
+            if (focus::now.keys && !place.on && focus::now.here < 0 && ui.pages.back().sel < 0)   /* nothing is chosen: the frame goes to what helps first */
+                for (int part : { focus::HERO, focus::BODY, focus::TOP, focus::TABS }) if (const int i = focus::home_of(focus::now.spots, part); i >= 0) {
+                    const focus::Spot &m = focus::now.spots[(size_t)i];
+                    place = { true, m.part, m.name, m.middle() };
+                    g_draw_again = true;
+                    break;
+                }
+            ui.pages.back().focus = place;
+            if (!g_panel.beside && in_side_menu() && pressed && after) ui.pages.back().focus = ui.pages.back().left;   /* an entry was chosen: the menu goes away */
+            g_draw_again |= focus::now.keys && ui.pages.back().sel != sel;
+            static const char *const test = getenv("NGL_GUI_TEST_SPOTS");
+            if (test) write_spots(test, home);
+        }
+    }
+    draw_typing(dl,pos,size,s);
+    if (bar > 0) draw_bar(dl, vp->Pos, vp->Size, bar, bs);
     if (home || online_page_is("SETTINGS") || online_page_is("MAIN MENU") || online_page_is("PROFILE") || online_page_is("PROFILE PREVIEW") ||
         online_page_is("EDIT PROFILE") || online_page_is("GAME ARTWORK") || online_page_is("FRIENDS") ||
         online_page_is("ONLINE") || online_page_is("PUBLIC LOBBY") || online_page_is("CHOOSE PUBLIC GAME") ||
@@ -5513,7 +6165,7 @@ std::function<void()> draw_ui(Uint32 *redraw_in_ms)
         if (ui.note(&note)) {   /* a message: in a box of its own over the foot of the list */
             note = arcade::message(note);
             ImFont *f = arcade::semibold();
-            const float fs = 14.5f * s, side = 182 * s, room = size.x - side,   /* (not over the menu at the left) */
+            const float fs = 14.5f * s, side = (g_panel.beside ? Panel::kWide : 0) * s, room = size.x - side,   /* (not over the menu at the left) */
                         most = std::min(room - 48 * s, 900 * s) - 44 * s;
             ImVec2 ts = f->CalcTextSizeA(fs, FLT_MAX, most, note.c_str(), note.c_str() + note.size());
             ImVec2 b(std::floor(pos.x + side + (room + ts.x) / 2 + 22 * s), pos.y + size.y - 44 * s), a(std::floor(b.x - ts.x - 44 * s), b.y - ts.y - 26 * s);
@@ -5556,6 +6208,14 @@ bool get_ready(const Game &g, std::function<void()> then, const std::string &say
 #endif
 }
 
+/* how a running game is left */
+static std::string way_out(const Game &g, bool pad)
+{
+    const bool our_menu = g.sys != Sys::Other || ag::machines::find(g.engine);
+    if (!pad) return our_menu ? "F1 opens the AG Menu" : g.engine == "mame" || g.engine == "dolphin" ? "Esc closes the game" : g.engine == "psp" ? "Esc opens the PSP's menu" : "Alt+F4 closes the game";
+    const std::string back = pad_key(SDL_CONTROLLER_BUTTON_BACK), both = pad_key(SDL_CONTROLLER_BUTTON_START) + " and " + (back == "Back" ? "Select" : back);
+    return our_menu ? both + " together open the AG Menu" : "Hold " + both + " for 2 seconds to close the game";
+}
 void play(const std::string &path, bool interpreter, const std::vector<std::string> &extra)
 {
     Game g = game_copy(path);
@@ -5588,6 +6248,8 @@ void play(const std::string &path, bool interpreter, const std::vector<std::stri
     if (released) {
         if (const char *message = set_window_fullscreen(g_win, false, false)) { ui.say(message); return; }
     }
+    ui.say("Starting " + g.title + "...  " + way_out(g, ui.pad_used) + ".", 10000);
+    plat_setenv("AG_BY_PAD", pads_shown() ? "1" : "");   /* (the game's menu and cards name the same buttons: neoui::in_use) */
     launch(g, interpreter, extra);
     if (!g_game && released) apply_library_fullscreen();
     if (!g_game) ui.say("COULD NOT START THE GAME");
@@ -5622,6 +6284,7 @@ int gui_main(const char *argv0)
                       "  - Neo Geo CD games: the game's folder or disc image\r\n"
                       "  - Other arcade games: the .zip as MAME names it. PlayStation, Wii and GameCube games: the disc image\r\n"
                       "  - Nintendo 64: .z64, .n64, .v64. Nintendo DS: .nds. Also in a .zip\r\n"
+                      "  - PSP: .iso, .cso, .chd or .pbp\r\n"
                       "  - Games of older consoles (NES, Super Nintendo, Game Boy, Mega Drive, Master System, PC Engine, Atari and others):\r\n"
                       "    the game's file (.nes, .sfc, .gb, .gba, .md, .sms, .pce ...), also in a .zip\r\n\r\n"
                       "The games show up in the launcher's Library by themselves.\r\n"
@@ -5650,6 +6313,9 @@ int gui_main(const char *argv0)
                                        (g_cfg.fullscreen && !g_cfg.exclusive_fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
     if (!win) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return 1; }
     g_win = win;
+    ngl::set_player_devices(g_cfg.devices);
+    ngl_devices_start();
+    ui.grab = launcher_key;
     if (g_cfg.fullscreen) apply_library_fullscreen();
     SDL_Renderer *ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_PRESENTVSYNC | SDL_RENDERER_ACCELERATED);
     if (!ren) { fprintf(stderr, "SDL_CreateRenderer: %s\n", SDL_GetError()); return 1; }
@@ -5720,13 +6386,41 @@ int gui_main(const char *argv0)
     Uint32 drawn_at = shot_t0 - 16, redraw_in_ms = 1000, drawn_revision = 0;
     std::vector<std::string> dropped;
     const char *test_add_files = getenv("NGL_GUI_TEST_ADD_FILES");   /* test: "file|file@ms", as dropped on the launcher */
+    const auto paint = [&](bool shot_ready) {
+        drawn_at = SDL_GetTicks();
+        redraw_in_ms = 1000;
+        drawn_revision = ui.revision();
+        redraw = false;
+        ImGui_ImplSDLRenderer2_NewFrame();
+        ImGui_ImplSDL2_NewFrame();
+        ImGui::NewFrame();
+        auto after=draw_ui(&redraw_in_ms);
+        ImGui::Render();
+        SDL_RenderSetScale(ren, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);
+        SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+        SDL_RenderClear(ren);
+        ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), ren);
+        if (shot_ready) {   /* test: NGL_GUI_SHOT=file.bmp[@ms] */
+            int w, h;
+            SDL_GetRendererOutputSize(ren, &w, &h);
+            SDL_Surface *sf = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ARGB8888);
+            if (sf && SDL_RenderReadPixels(ren, nullptr, SDL_PIXELFORMAT_ARGB8888, sf->pixels, sf->pitch) == 0)
+                SDL_SaveBMP(sf, shot_path.c_str());
+            if (sf) SDL_FreeSurface(sf);
+            done = true;
+        }
+        SDL_RenderPresent(ren);
+        return after;
+    };
     while (!done) {
         SDL_Event e;
-        {   /* ArcadeRecomp: the launcher works with the mouse too, so the pointer stays */
+        {   /* ArcadeRecomp: the launcher works with the mouse too, so the pointer stays; only a controller hides it, until it moves */
             static int shown = -1;
-            if (shown != SDL_ENABLE) { SDL_ShowCursor(SDL_ENABLE); shown = SDL_ENABLE; }
+            const int want = focus::now.keys && ui.pad_used ? SDL_DISABLE : SDL_ENABLE;
+            if (shown != want) { SDL_ShowCursor(want); shown = want; }
         }
         while (SDL_PollEvent(&e)) {
+            if (e.type == SDL_WINDOWEVENT) ngl_devices_event(&e);
             if (e.type == SDL_QUIT && !update_installing) done = true;
             else if (e.type == SDL_RENDER_DEVICE_RESET) {
                 ImGui_ImplSDLRenderer2_DestroyDeviceObjects();
@@ -5736,22 +6430,18 @@ int gui_main(const char *argv0)
                 redraw = true;
             } else if (e.type == SDL_WINDOWEVENT || e.type == SDL_RENDER_TARGETS_RESET) {
                 redraw = true;
-            } else if (e.type == SDL_CONTROLLERDEVICEADDED) {
-                if (SDL_GameController *c = SDL_GameControllerOpen(e.cdevice.which)) {
-                    g_pads.push_back(c);
-                    redraw = true;
-                }
-            } else if (e.type == SDL_CONTROLLERDEVICEREMOVED) {
-                SDL_GameController *c = SDL_GameControllerFromInstanceID(e.cdevice.which);
-                if (c) {
-                    g_pads.erase(std::remove(g_pads.begin(), g_pads.end(), c), g_pads.end());
-                    SDL_GameControllerClose(c);
-                    redraw = true;
-                }
-            } else if (!g_game && !update_installing && (e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN ||
-                                                         e.type == SDL_MOUSEBUTTONUP || e.type == SDL_MOUSEWHEEL)) {
+            } else if (e.type >= SDL_JOYDEVICEADDED && e.type <= SDL_CONTROLLERDEVICEREMOVED &&
+                       (e.type == SDL_JOYDEVICEADDED || e.type == SDL_JOYDEVICEREMOVED ||
+                        e.type == SDL_CONTROLLERDEVICEADDED || e.type == SDL_CONTROLLERDEVICEREMOVED)) {
+                if (ngl_devices_event(&e)) redraw = true;
+            } else if (!update_installing && (e.type == SDL_MOUSEBUTTONUP ||   /* (also when the press has started a game) */
+                                              (!g_game && (e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEWHEEL)))) {
                 static const bool no_mouse = getenv("NGL_GUI_NO_MOUSE") != nullptr;   /* test: pictures taken while the PC is in use */
                 if (no_mouse) continue;
+                const bool unseen = pads_shown() && e.type == SDL_MOUSEBUTTONDOWN;
+                pointer_used(e);
+                redraw = true;
+                if (unseen) continue;              /* (there was no pointer to be seen: this click only brings the mouse back) */
                 ImGui_ImplSDL2_ProcessEvent(&e);   /* the mouse: tiles, tabs, buttons and rows (arcade_look.h) */
                 redraw = true;
             } else if (e.type == SDL_DROPFILE) {   /* game files and folders dropped on the launcher: taken together when all are here */
@@ -5761,6 +6451,7 @@ int gui_main(const char *argv0)
                 if (!g_game && !update_installing && !dropped.empty()) { add_paths(dropped); redraw = true; }
                 dropped.clear();
             } else if (!g_game && !update_installing) {
+                if (e.type == SDL_KEYDOWN) ui.pad_used = false;
                 if (search_input(e) || library_input(e) || online_code_key(e) || online_type_key(e)) redraw = true;   /* Join a match: the code typed; a name typed */
                 else ui.key_event(&e);
             }
@@ -5776,12 +6467,15 @@ int gui_main(const char *argv0)
                 cps_session.finish(code);
                 plat_free(g_game);
                 g_game = nullptr;
+                ngl_devices_lend(NGL_PADS_OURS);
                 if (code == 10) { g_quit = true; continue; }   /* QUIT LAUNCHER in the game (main.c) */
                 Uint32 window_flags = SDL_GetWindowFlags(win);
                 load_settings();                  /* the in-game menu may have changed them */
+                ngl::set_player_devices(g_cfg.devices);
                 refresh_meta();                   /* play time, last start */
                 pictures_look_again();            /* the game's last screen is its picture now */
-                ui.ignore_held();                 /* buttons still held from the game must not act */
+                ui.ignore_held(400);              /* buttons still held from the game must not act */
+                g_mouse_rests = SDL_GetTicks() + 1000;
                 if (window_flags & SDL_WINDOW_HIDDEN) SDL_ShowWindow(win);
                 if (SDL_GetWindowFlags(win) & SDL_WINDOW_MINIMIZED) SDL_RestoreWindow(win);
                 if (window_flags & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED))
@@ -5803,7 +6497,8 @@ int gui_main(const char *argv0)
                 }
                 else if (const Game g = game_copy(g_played_key); g.sys == Sys::Other) {
                     const std::string why = code ? ag::engines::why(g.engine, ag::engines::log(g.engine)) : "";
-                    if (code && !why.empty()) ui.say(why, 15000);
+                    if (g_online_game) {}   /* (said below) */
+                    else if (code && !why.empty()) ui.say(why, 15000);
                     else if (code) ui.say(g.title + " did not start, or it stopped by itself.", 12000);
                 }
                 else if (code == 2 || code == 3) ui.say("GAME STOPPED. CHECK THE TRANSLATION");
@@ -5831,7 +6526,19 @@ int gui_main(const char *argv0)
                     SDL_HideWindow(win);
                     g_library_hidden = true;   /* the game shows the library again before it closes (#40) */
                 }
+                if (!g_game_title.empty()) plat_dress(g_game, g_game_title.c_str());
 #endif
+                const Uint32 t = SDL_GetTicks();
+                if (g_game_watched) {
+                    static Uint32 since = 0;
+                    static const bool test = getenv("AG_PLAY_TEST_FRONT") != nullptr;   /* test: as if the game were in front */
+                    ngl_devices_test_frame(t - shot_t0 < 1000 ? -1 : (long)(t - shot_t0));
+                    if (!ngl_devices_leaving() || !(test || plat_game_in_front(g_game))) since = 0;
+                    else if (!since) since = t;
+                    else if (t - since > 2000) { since = 0; plat_close(g_game); }
+                }
+                if ((redraw || ui.revision() != drawn_revision) && !(SDL_GetWindowFlags(win) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED))) paint(false);   /* "Starting..." */
+                if (shot && t - shot_t0 >= (Uint32)shot_after) { paint(true); plat_stop(g_game); }
                 poll_jobs();
                 SDL_Delay(50);
                 continue;
@@ -5909,7 +6616,8 @@ int gui_main(const char *argv0)
             redraw = true;   /* refresh externally changing library and translation status once per second */
         }
 
-        if (!update_installing) ui.poll(g_pads);
+        ngl_devices_test_frame(now - shot_t0 < 1000 ? -1 : (long)(now - shot_t0));   /* (a test's presses of the first second are for the game that it starts) */
+        if (!update_installing) ui.poll(ngl::open_pads());
         if (g_game) continue;
 
         Uint32 since_draw = now - drawn_at;
@@ -5923,31 +6631,10 @@ int gui_main(const char *argv0)
             continue;
         }
 
-        drawn_at = now;
-        redraw_in_ms = 1000;
-        drawn_revision = ui.revision();
-        redraw = false;
-        ImGui_ImplSDLRenderer2_NewFrame();
-        ImGui_ImplSDL2_NewFrame();
-        ImGui::NewFrame();
-        auto after=draw_ui(&redraw_in_ms);
-        ImGui::Render();
-        SDL_RenderSetScale(ren, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);
-        SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
-        SDL_RenderClear(ren);
-        ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), ren);
-        if (shot_ready) {   /* test: NGL_GUI_SHOT=file.bmp[@ms] */
-            int w, h;
-            SDL_GetRendererOutputSize(ren, &w, &h);
-            SDL_Surface *sf = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ARGB8888);
-            if (sf && SDL_RenderReadPixels(ren, nullptr, SDL_PIXELFORMAT_ARGB8888, sf->pixels, sf->pitch) == 0)
-                SDL_SaveBMP(sf, shot_path.c_str());
-            if (sf) SDL_FreeSurface(sf);
-            done = true;
-        }
-        SDL_RenderPresent(ren);
+        auto after=paint(shot_ready);
         // A save/reset can free the textures referenced by this frame's ImGui commands.
         if (after && !update_installing) { after(); redraw=true; }
+        if (g_draw_again) redraw = true;
         Uint32 spent = SDL_GetTicks() - now;
         if (spent < 8) SDL_Delay(8 - spent);
     }

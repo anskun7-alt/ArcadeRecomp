@@ -57,4 +57,5 @@ void     recomp_set_overshoot(int c);
 uint32_t recomp_hash(const uint8_t *p, size_t n);
 uint64_t recomp_map_gen(void);                 /* ArcadeRecomp, rollback: see recomp_rt.c */
 void     recomp_state_loaded_mem(uint64_t gen);
+void     recomp_hold_page(bool on);             /* ArcadeRecomp, the wider view: see ngl_hold_cell */
 #endif

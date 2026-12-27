@@ -195,9 +195,19 @@ static void act_add(int kind, const char *name, uint32_t addr, uint32_t size, ui
     e->addr = addr; e->size = size; e->hash = hash;
 }
 
+/* ArcadeRecomp, the wider view: while a word of work RAM is held (ngl_hold_cell), its page counts as one with code, so
+   that every write to it is reported here */
+void recomp_hold_page(bool on)
+{
+    static uint8_t was;
+    if (on) { was = ngl_code_page[0x10]; ngl_code_page[0x10] = 1; }
+    else ngl_code_page[0x10] = was;
+}
+
 void ngl_code_write(uint32_t a)
 {
     a &= 0x1FFFFF;
+    if (ngl_hold_cell && (a & ~1u) == ngl_hold_cell) { ngl_hold_hit = true; ngl_seg_request_break(); }
     if (!fnmap || !code_bit(a)) return;
 #ifdef NGL_STATIC_CALLBACKS
     callback_map_version++;

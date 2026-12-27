@@ -3,6 +3,9 @@
 #pragma once
 
 #include "bindings.h"
+#ifdef AG_CPS_MODULE
+#include "../../neogeo-launcher/src/ag_keyboards.h" // (which keyboard a key came from)
+#endif
 #include "../machine/machine.h"
 
 #include <algorithm>
@@ -53,6 +56,21 @@ public:
         std::copy_n(keys, std::min(count, static_cast<int>(filtered.size())), filtered.begin());
         filtered[SDL_SCANCODE_RETURN] = false;
         return filtered.data();
+    }
+
+    // The keys one player plays with, and whose layout they are: with a keyboard of their own (Arcade Games: the
+    // launcher's controls page, AG_PLAYER_KEYBOARDS), that keyboard with player 1's keys; else what is shared.
+    uint16_t ReadPlayer(const bool *keys, int player, bool zoomHeld, bool captured) const {
+#ifdef AG_CPS_MODULE
+        static const ag::keyboards::Owners owners = ag::keyboards::parse_owners(std::getenv("AG_PLAYER_KEYBOARDS"));
+        if (ag::keyboards::any(owners) && player < ag::keyboards::kPlayers) {
+            static_assert(sizeof(bool) == 1 && SDL_SCANCODE_COUNT == ag::keyboards::kKeys);
+            static ag::keyboards::Keys made;
+            const auto *own = ag::keyboards::keys_of(owners, player, reinterpret_cast<const unsigned char *>(keys), made);
+            return Read(reinterpret_cast<const bool *>(own), owners[static_cast<size_t>(player)].empty() ? player : 0, zoomHeld, captured);
+        }
+#endif
+        return Read(keys, player, zoomHeld, captured);
     }
 
     uint16_t Read(const bool *keys, int player, bool zoomHeld, bool captured) const {
