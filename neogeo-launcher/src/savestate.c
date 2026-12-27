@@ -29,6 +29,7 @@ struct ngstate {
     bool saving, err, has_interpreter_context, unsupported_mode;
     uint8_t native;              /* the state was saved with translated code active */
     bool small;                  /* ArcadeRecomp: rollback state of a cartridge, see ng_small() */
+    bool quiet;                  /* ArcadeRecomp: without the sound half, see state_quiet_save() */
     bool mem; uint64_t gen;      /* ArcadeRecomp: kept in memory; recomp_map_gen() when it was saved */
 };
 
@@ -135,7 +136,7 @@ static void ng_small(ngstate_t *s)
     ST_IO(s, ng->prom_bank); ST_IO(s, ng->prom_bank_base); ST_IO(s, ng->z80_bank);
     st_io(s, ng->ram + 0x100, 4);        /* KOF '98's board swaps these two words of the P-ROM's view while it runs */
     st_io(s, ng->ram + 0x100000, 0x10000);
-    ST_IO(s, ng->z80ram);
+    if (!s->quiet) ST_IO(s, ng->z80ram);
     NG_RANGE(s, vram, in_p1);            /* video, interrupts, CD controller latches, sound communication */
     NG_RANGE(s, cdda_track, dip_count);
     ST_IO(s, ng->region);
@@ -245,10 +246,10 @@ static void machine_state(ngstate_t *s)
     main_state(s);
     cart_prot_state(s);
     hle_state(s);
-    sound_state(s);
+    if (!s->quiet) sound_state(s);
     recomp_state(s);
     hle_state_tail(s);   /* optional tail (0.15): BIOS eye-catcher */
-    sound_state_tail(s); /* optional tail (0.16): Z80 NMI gate */
+    if (!s->quiet) sound_state_tail(s); /* optional tail (0.16): Z80 NMI gate */
     if (ng->sys == SYS_CD) cd_dma_state_tail(s);
 #ifdef NGL_STATIC_CALLBACKS
     /* Leave the existing optional Z80 record untouched on legacy saves. */
@@ -257,7 +258,7 @@ static void machine_state(ngstate_t *s)
         memcpy(&next_tag, s->buf + s->pos, sizeof next_tag);
     recomp_callback_state(s, next_tag == NGL_CALLBACK_TAG);
 #endif
-    sound_z80_aot_state(s);
+    if (!s->quiet) sound_z80_aot_state(s);
 }
 
 static bool write_file(const char *path, const FileHeader *h, const void *data, size_t n)
@@ -363,6 +364,7 @@ bool state_load(const char *path)
     }
     free(backup.buf);
     adopt_run_mode(&s);
+    wide_side_lost();
     return true;
 }
 
@@ -407,6 +409,28 @@ bool state_mem_load_other(const uint8_t *buf, size_t len)
 {
     if (len < sizeof(uint64_t) + sizeof(bool)) return false;
     return mem_load(buf, len, true);
+}
+
+/* The wider view (wide_side.c): a cartridge's machine without its sound half, which stands still (ngl_quiet) while the
+   68000 is let run ahead and is then put back. */
+bool state_quiet_save(uint8_t **buf, size_t *len, size_t *cap)
+{
+    ngstate_t s = { .buf = *buf, .cap = *cap, .saving = true, .mem = true, .small = true, .quiet = true };
+    s.gen = recomp_map_gen();
+    ST_IO(&s, s.gen);
+    machine_state(&s);
+    *buf = s.buf; *cap = s.cap; *len = s.pos;
+    return !s.err;
+}
+
+bool state_quiet_load(const uint8_t *buf, size_t len)
+{
+    ngstate_t s = { .buf = (uint8_t *)buf, .cap = len, .saving = false, .mem = true, .small = true, .quiet = true };
+    ST_IO(&s, s.gen);
+    machine_state(&s);
+    if (s.err || s.pos != s.cap) return false;
+    adopt_run_mode(&s);
+    return true;
 }
 
 typedef struct {

@@ -212,6 +212,11 @@ public:
         int people = 0;
         // (tests: each packet sent late by this many ms, give or take `jitter`, and this many in a hundred lost)
         int fakeLag = 0, fakeJitter = 0, fakeLoss = 0;
+        // (ArcadeRecomp, hosting: the lobby. Everyone waits until the host starts the match, StartMatch, which goes once
+        // every place is taken. `most`: the most players it can be for; `newer`: for more than two players only with
+        // copies that know the lobby)
+        bool lobby = false, newer = false;
+        int most = 2;
     };
     explicit Netplay(const Settings &settings) : settings(settings) {}
     ~Netplay();
@@ -269,6 +274,30 @@ public:
     // or to the farthest in a match of more machines (a joining machine's to the host and on to the farthest of the
     // others); and how long since a machine this one plays with was last heard (the longest)
     int Ping() const;
+    // (ArcadeRecomp, a game another program plays: whether every machine's real controls of a frame are here, and then
+    // what every player holds in it. Also says again what the others may still lack; to be asked often, after Ready)
+    bool Arrived(uint64_t at, uint16_t *players);
+    // (ArcadeRecomp, a game with a network of its own in a match of two: a packet of the program's to the other machine,
+    // at most 1400 bytes, which may be lost; and those that came from there)
+    // Of more than two the host has one line to each, and the others only one to the host (`machine` 0)
+    void SendOwn(const uint8_t *data, size_t size, int machine = -1);
+    struct OwnPacket { int machine; std::vector<uint8_t> data; };
+    std::deque<OwnPacket> own;
+    // ---- ArcadeRecomp: the lobby (neogeo-launcher/src/ag_lobby.h), while Waiting ----------------------------------
+    // Who is in it. Hosting: those who joined, in the order of their players (not the host itself). Joining: everyone, as
+    // the host said last, the host first; empty until then
+    struct Guest {
+        std::string key, name;              // (hosting: where they send from, as Admit was told it)
+        bool ready = false, me = false;     // (they have the game as it begins; this machine)
+        int people = 1;                     // (players at that machine)
+    };
+    std::vector<Guest> Guests() const;
+    int Places() const { return settings.hosting ? needed : placesSaid ? placesSaid : needed; }
+    int OwnPeople() const { return people; } // hosting: players at this machine
+    bool Complete() const;                  // hosting: every place is taken, and everyone has the game as it begins
+    void StartMatch() { startAsked = true; }
+    void TurnOut(const std::string &key);   // hosting: one of them is removed, and told so
+    int Asked() const { return asked; }     // joining, not in it yet: 1 the host is being asked, 2 it is full, 0 no word yet
     bool Relayed() const; // (whether a machine in the match is reached through the relay)
     int DirectRtt(int machine) const; // measured direct packet round trip in ms; -1 until sampled or if routed via the host
     // This machine's input delay: the frames its own players' controls are held back (each machine's own choice)
@@ -584,6 +613,7 @@ private:
         std::string name;
         int people = 1;
         uint32_t ticket = 0;
+        uint32_t who = 0;          // (ArcadeRecomp: its own number, 0: a copy that does not know the lobby)
         int delay = kDefaultDelay; // (its input delay, as its hello said)
         int runAhead = -1;         // (... and its run-ahead)
         int early = -1;            // (... and its Early frame)
@@ -666,6 +696,18 @@ private:
     std::vector<std::string> commanded;
     uint64_t eventFrom = UINT64_MAX;
     std::vector<std::pair<int, std::string>> eventNotices;
+
+    // (ArcadeRecomp, the lobby)
+    bool startAsked = false, begun = false;
+    int asked = 0, placesSaid = 0;
+    uint32_t who = 0;               // (this machine: the same number from each of its addresses, in the hello)
+    std::vector<Guest> said;        // (joining: Guests)
+    struct Caller { NetAddress address; uint64_t heard = 0, told = 0; };
+    std::vector<Caller> callers;    // (hosting: at the door, waiting for the host's answer or for a place)
+    std::vector<Caller> removed;    // (hosting: those the host removed, to be told again if they did not hear it)
+    int Told() const;               // (the players the service is told, which lets in as many by the code)
+    void Refuse(const NetAddress &to, const std::string &why, int times = 1);
+    void GiveBack(uint32_t ticket); // (their place at the service is free again)
 
     void SendTo(const NetAddress &to, const std::vector<uint8_t> &packet);
     void SendAll(const std::vector<uint8_t> &packet, const Link *except = nullptr);

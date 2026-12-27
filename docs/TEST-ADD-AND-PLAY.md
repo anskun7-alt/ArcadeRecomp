@@ -1,6 +1,6 @@
 # Add a game and play: test results
 
-25 and 26 December 2026, Windows 11 Pro, build 26300. All runs hidden, on one PC. Where to get the free games: TESTING-GUIDE.md. "Played" means coin, start and play with keys.
+25 to 27 December 2026, Windows 11 Pro, build 26300. All runs hidden, on one PC. Where to get the free games: TESTING-GUIDE.md. "Played" means coin, start and play with keys.
 
 | Game | File | Added with | Played | Saves | Online |
 |---|---|---|---|---|---|
@@ -40,6 +40,45 @@ Library with eight games of six kinds: every tab has room at 760, 900, 1280 and 
 
 No Wii game and no real GameCube or PlayStation disc was tried: we have none.
 
+PSP, controllers and keyboards for each player, and online play of these machines (26 December, launcher built from this
+change; PPSSPP 2.0.1, while the package takes 2.0.2). Controllers and keyboards were simulated, and both launchers of a match
+were on one PC:
+
+| Case | Result |
+|---|---|
+| PSP, a test program of our own as `.iso`, `.cso`, `.chd` and `.pbp`: buttons, stick, keys, F5, F9, Continue, closing in three ways | pass |
+| Two and four PSPs on one PC, each with its own window and controller; they see each other | pass |
+| PSP: our controller library cannot be put beside PPSSPP, or another one is already there | the game starts all the same |
+| Four controllers: a GameCube program in Dolphin, a controller test on the Super Nintendo; there also four keyboards | pass |
+| Two controllers, and two keyboards: Penguin Brothers reaches "1P2P co-op" | pass |
+| 29 console games played twice with the same controls | the same, after one fix (Berta, Atari 2600) |
+| Matches with a code, a line with 40 ms delay and 1 of 100 packets lost: nine games of eight consoles, Penguin Brothers, Tetrade | pass, the memories the same at every check |
+| PSP over the same line: 200,000 bytes each way and messages all the time | pass |
+| Penguin Brothers, Tetrade, Thwaite (NES) and the PSP program through the real match service on the internet | pass |
+| Hosting and joining from the launchers' own pages: a NES game, the PSP program | pass |
+| The friend's game is not in the list: the launcher names it | pass |
+| Dolphin's own window for online play, opened with name and folder filled in | it opens; no match was played |
+
+The launcher with a controller alone, and the lobby (27 December, launcher built from this change). Every controller was
+simulated, and all launchers of a match were on one PC:
+
+| Case | Result |
+|---|---|
+| Only a controller, PS4 and Xbox: find a game, play it, leave it, add another one from a folder, change a setting, quit | pass |
+| 48 pages of the launcher at 780x540, 1280x760 and 1920x1080: everything on them can be reached, and there is a way back | pass |
+| Two themes and three text sizes at the smallest window | pass (by picture) |
+| Names, shapes and colours of the buttons: PS3, PS4, PS5, Xbox 360, Xbox One, Nintendo | pass (by picture) |
+| Leaving with Start and Select: NES, SNES, PlayStation, Neo Geo, a Capcom game, MAME, Dolphin, PSP, Nintendo 64, DS | pass |
+| The button that closes the menu over a game does nothing in the game until it is pressed again | pass, after a fix |
+| DS: the buttons' numbers in melonDS for a PS4, a Nintendo and no controller; a player's own choice | pass, after a fix |
+| A lobby of three and four: let in, turn away, remove, wait for another, change the places, start when full; MAME, Mega Drive, Super Nintendo, PlayStation, Cadillacs, Neo Geo (2) | pass, the same game on every side |
+| The lobby worked with a controller, with keys and with the mouse, in a console's window, over a Capcom and over a Neo Geo game | pass |
+| Hosting from a Capcom game's own menu: the host is asked, a friend who drops out comes back, the own game goes on afterwards | pass |
+| A window or a lobby is closed with its X: the others are told at once | pass, after a fix |
+| A launcher without the lobby plays a match of two, and is told to get the newest version for a bigger one | pass |
+| Two people at one PC in a match of three | pass |
+| Three PSPs in one match | pass |
+
 The other 58 Capcom games were built and load. We have no copy of them, so nobody has played them here; online stays off for them.
 
 ## What was checked
@@ -74,10 +113,23 @@ The other 58 Capcom games were built and load. We have no copy of them, so nobod
 - A `.chd` made from a plain `.iso` was refused with "could not read disc".
 - A file for another machine now gets a message that says what it is.
 - A prepared game keeps only what it needs: a big one takes 150 MB less.
+- Online, one side of a PlayStation or console game could wait a little in nearly every picture, and then sent its controls
+  up to 7 pictures ahead for nothing. In a match of Thwaite 504 waits in 1,200 pictures became 4, and 7 pictures became 2.
+- Atari 2600 games start with a memory filled by chance, so both sides of a match could get another game. The host's goes over.
+- A third player with only a keyboard had no place in Super Nintendo games: the adapter for five came only with a controller.
+- MAME's window was 320x240 on some screens. It now takes up to 1280x960.
+- The launcher's keys for MAME also pressed switches of the game: F1 and F2 changed Penguin Brothers, and in a match the two
+  games came apart. Our menu keys no longer reach the game, its test mode is on F2, and a match has no game switches.
+- Hosting from inside a Capcom game let everybody in without asking.
+- Nintendo DS: on a PS4 controller the buttons were mixed up, because melonDS counts them and every controller counts its own way.
+- On a Nintendo controller A and B, and X and Y, were the wrong way round in games of consoles, MAME, Dolphin and PSP.
+- With Start and Select pressed in the same moment, the menu of a console game opened and closed at once.
+- Quitting a game with a controller took seven presses in the menu. It takes one step and two presses now.
+- Closing the lobby or a match of a console game with the window's X did nothing.
 
 ## Open
 
 - KOF '97 online: a match's recorded controls played back offline give another game from the second frame on. Both players do agree on every frame, and restore and rollback are exact. The build before this change does the same.
 - Warrior Man's other file, WarriorMan_Darksoft.zip, is made for a flash cartridge and does not play. The launcher needs the .neo file.
 - Sea Fighter (free, for Neo Geo) starts with a black picture. Its author's page says it does not work any more.
-- **Not tested:** two PCs on two networks, controllers, sound from speakers.
+- **Not tested:** two PCs on two networks, real controllers, sound from speakers, a real arcade monitor.

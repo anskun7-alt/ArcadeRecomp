@@ -625,6 +625,7 @@ static int ncmdq;
 
 extern "C" void sound_write_cmd_at(uint8_t cmd, int pos68k)
 {
+    if (ngl_quiet) return;
     if (ng->trace) port_log("snd cmd %02x (frame %llu line %d cycle %d)\n", cmd, (unsigned long long)ng->frame, ng->vpos, pos68k);
     snd_stat_cmd++;
     if (ncmdq == 16) { ng->sound_cmd = cmdq[0].cmd; nmi_pending = true; memmove(cmdq, cmdq + 1, sizeof cmdq[0] * 15); ncmdq--; }
@@ -637,6 +638,7 @@ extern "C" void sound_write_cmd_at(uint8_t cmd, int pos68k)
 /* BIOS HLE (no cycle position): at once */
 extern "C" void sound_write_cmd(uint8_t cmd)
 {
+    if (ngl_quiet) return;
     ng->sound_cmd = cmd;
     snd_stat_cmd++;
     if (ng->trace) port_log("snd cmd %02x (frame %llu line %d)\n", cmd, (unsigned long long)ng->frame, ng->vpos);

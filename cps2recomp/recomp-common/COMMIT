@@ -1,15 +1,15 @@
 # A copy of recomp-common's src/ and launcher/, made by tools/sync-common.sh. Do not change it here.
 # ArcadeRecomp changed these for its own in-game menu (jade and red, laid out as the launcher's Settings), so they are
-# no longer recomp-common's: button_panel.h, i18n_es.h, i18n_pt_br.h, menu.cpp, menu.h, menu_look.h, menu_page.inc, menu_sdl.h. Their sums below are of the changed files.
+# no longer recomp-common's: arcade_sdl.h, button_panel.h, i18n_es.h, i18n_pt_br.h, menu.cpp, menu.h, menu_look.h, menu_page.inc, menu_sdl.h, tab_row.h. Their sums below are of the changed files (tab_row.h is new).
 commit 503a7743985bc426031cdb8559cb9aa65c669921
 1643b2ddb384a04bb4f1bdeb616bf7f2c15d35a3625acdf99ab8ab72207f7f60  arcade_screen.cpp
 426a2534e7c94590e4653c2f288149074ff1849b9c48c2f8c2741905cad90a61  arcade_screen.h
-0da4baa8a0ce1568d02e4118ef393e510e8ff1c4986c2065b20e8c6f58999c5b  arcade_sdl.h
+e49e9bb06990390464857c8d8d1151499c0788ab49ea3a4b7b493c047ec6c583  arcade_sdl.h
 20ba401200d4acc5e3760afea063e1989639198b0ad0bfbb26f820c8fbf76e23  archive.cmake
 aaa90bca6d70ac2f6fa5ae0cc0fbb78023d766f07959c156ce31b8fef4f5d82e  archive.cpp
 c4d67181ebb33aec2cb9e5703078360c577e0f3868534b7080ac585ff9b420b7  archive.h
 345e86a075176faa7463fe7b90a5f94f7b9e0c36b3e54f13e3dcf532661b546a  borderless.h
-6918159c81a770c378442d33fc9d5be0a95197b31ac33f1b409cec6c3d61dc25  button_panel.h
+56de31381d5319b7ac6e1d6bc1972901b862fa528b6664537c65a1df3902a20b  button_panel.h
 8d0d3b167d9b6e252e0dd1bc02daf8c77c019f32f8093243e5ff5056758ff600  crt_picture.h
 61b31dcadcf6ba0b099e995d6de7964f2534a5bce00e3e37ec5daf89c581234f  folders.h
 4f6901ee877a2ceba8d046e56d6188d4d624fdf4c5f28d5263c99868014a2461  frame_delay.h
@@ -97,15 +97,15 @@ dbb8572208a5670dd01be9121c3a65870ccc50d82b47dd959f5f811be7f0e459  lzma/Ppmd7.h
 88acadbc12902012872fa29337c86564bb8f9198d6be416aad6119bb537425d1  lzma/Precomp.h
 e8781e9be9097541a75d6638b31f2ad2c74e0580e52e64bdd182098cb3615938  lzma/README.md
 7592940d5dff6d0e0f2003fcd48040909819e2129d401d5aa56811b300b1624d  lzma/RotateDefs.h
-33308e324c5f2b3fe7ca221d5fbbe59fe17ccd204ecf8f36d37f16dd26658d10  menu.cpp
-5c5d7fceca3ad67f6e861c9a0a383c17cf155104231da2c52731649537ac00d9  menu.h
+ea71c0ee87a3a8daeccc9a4aabcab5ccdebd7a8f3c3a37ae16167f1c9e30eab8  menu.cpp
+fcfbb41d08a4d6bb9c80ea8700b0f8f4f4606acd1f8ee39471a1b00376b7df5f  menu.h
 ff2fca8ac747a9129d5a87262a32ece0fbf321160648e77862b6146600f09a57  menu_buttons.h
 e4792ef9ad4ba25b2f68c28ad789619aba6c9ef6756244eef540ca0d25106494  menu_c.cpp
 2a73301a2f6abc041fc6e42401005b241596a56e9011c927f4699cc8a6411da9  menu_c.h
 e18ba63312174f27b4312aa9c399ac1d33f5f64e16731fbb7822c2cfce8b11e0  menu_layout.h
-643f1be547de0e9a103f2aab144eeb7375b45758114e979ef43e15219a04d88c  menu_look.h
-0330bf2f9f1ba4a93cafa57129f7ec60afac123896677968c9dbd34902eed7c4  menu_page.inc
-c5fbabad00f31c530d8c7a9db0b8f18bd67a613dd01269a8566c04ab489ff272  menu_sdl.h
+5964792d49671a5ef224ee88cb173864f7626d5bbbdda2303842302d1450ecb1  menu_look.h
+5db4cf0669f958188a22dcd830964c7e678d7b75395d0553c8c73bd4c661dd8b  menu_page.inc
+f8cd27fdd6f3b7ece203ec07b88e6484ad278a46ef2b3fe18cbecbef3a2a4e12  menu_sdl.h
 87a692219246b637f29b5b190ad5b74fc40540541f1ae8e6d748bf62af19bc26  menu_turn.h
 39d619da8421a6c922bdcee7bce5deedc2120a8f913aea75e5783d7167cf7b33  own_shaders.h
 3d537375f05722f1e12323354f169a70a4220211bb44be555851b7ffb1fce0f5  pad_setup.h
@@ -120,4 +120,5 @@ bb408aef50af30cbfe76504fbf3834321d18a408a1d55769948816acc60559a2  settings.h
 3cdef8df5721e4b8fecab2e760a0334b6a56506c1cb460ec506edd2a80f9f7d1  settings_c.cpp
 7b5e34e40712e1b8d7617267c1e9752f66426ef3dfeb02264d8869d01be4b608  settings_c.h
 9d05472e6d944bb857c2a85940fe5d8593d49d94af6b914891f8419a3342c20e  switchres.cmake
+bd19d43f40063f872925e48678c52d4af65a7b1c06038a80b4e6730805cce4b9  tab_row.h
 c95713181525e99e63f89073f93f61bbe81f0b587eaf725adeb13d793ec1db0d  text.h

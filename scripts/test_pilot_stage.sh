@@ -42,7 +42,8 @@ fi
 FAKE
 for f in m68krecomp.exe python/python.exe tcc/tcc.exe; do printf '%s\n' '#!/bin/bash' '[[ $PATH != *tools* ]] || exit 126' > "$pilot/$f"; chmod +x "$pilot/$f"; done
 more=(tcc/libtcc.dll src/recomp_rt.h engines/mame/arcade-games.tsv engines/dolphin/{Dolphin.exe,Qt6Core.dll,QtPlugins/platforms/qwindows.dll,Sys/a.ini,msvcp140.dll,vcruntime140.dll,vcruntime140_1.dll}
-    engines/n64/{RMG.exe,portable.txt,Core/mupen64plus.dll,Plugin/GFX/mupen64plus-video-GLideN64.dll,Plugin/Input/RMG-Input.dll,platforms/qwindows.dll} engines/nds/melonDS.exe)
+    engines/n64/{RMG.exe,portable.txt,Core/mupen64plus.dll,Plugin/GFX/mupen64plus-video-GLideN64.dll,Plugin/Input/RMG-Input.dll,platforms/qwindows.dll} engines/nds/melonDS.exe
+    engines/psp/{PPSSPPWindows64.exe,assets/flash0/a.pgf,assets/lang/a.ini,assets/ppge_atlas.zim})
 for f in "${more[@]}"; do mkdir -p "$(dirname "$pilot/$f")"; echo stand-in > "$pilot/$f"; done
 printf '%s\n' '#!/bin/bash' '[[ $PATH != *tools* ]] || exit 126' 'echo "pacman \"${MAME_SAYS:-Pac-Man (Midway)}\""' > "$pilot/engines/mame/mame.exe"; chmod +x "$pilot/engines/mame/mame.exe"
 mkdir -p "$pilot/python/inside/__pycache__"; echo "$HOME" > "$pilot/python/inside/__pycache__/file.pyc"   # written while it ran: never goes along
@@ -86,6 +87,9 @@ mv "$pilot/python/python.exe" "$t/"; stops 'Missing file:'; printf '%s\n' '#!/bi
 mv "$pilot/SDL3.dll" "$t/"; stops 'Missing file:'; mv "$t/SDL3.dll" "$pilot/"
 export MAME_SAYS=nothing; stops 'The packed MAME does not start'; unset MAME_SAYS
 mv "$pilot/engines/nds/melonDS.exe" "$t/"; stops 'No engines/nds/melonDS.exe in the package'; mv "$t/melonDS.exe" "$pilot/engines/nds/"
+mv "$pilot/engines/psp/assets/ppge_atlas.zim" "$t/"; stops 'The packed PPSSPP has no assets/ppge_atlas.zim'; mv "$t/ppge_atlas.zim" "$pilot/engines/psp/assets/"
+echo here > "$pilot/engines/psp/installed.txt"; stops "The packed PPSSPP would save in the player's Documents"; rm "$pilot/engines/psp/installed.txt"
+mv "$pilot/cores/psp_pads.dll" "$t/"; stops 'Missing file:'; mv "$t/psp_pads.dll" "$pilot/cores/"
 export AG_PACKAGE_MB=0; stops 'The ZIP is too big'; export AG_PACKAGE_MB=big; stops 'is a number of MB'; unset AG_PACKAGE_MB
 export CORE=NO; stops 'An engine in cores does not load from the package'; unset CORE
 mv "$pilot/cores/mesen_libretro.dll" "$t/"; stops 'Missing file:'; mv "$t/mesen_libretro.dll" "$pilot/cores/"

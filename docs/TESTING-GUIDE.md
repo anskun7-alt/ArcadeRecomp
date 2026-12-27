@@ -57,14 +57,42 @@ Note pass, fail or not tested for each.
 
 1. **Add:** press "+ Add games", or put the file in the folder `games`. The game appears with the right name. The same
    window has "Add the whole folder": it adds every game in it, also from folders inside it (three deep).
-2. **Play:** double-click the game, or press Play. Picture, sound, keyboard and a controller. Coin is 5, start is 1, F1 opens the menu.
+2. **Play:** double-click the game, or press Play. Picture, sound, keyboard and a controller. Coin is 5, start is 1, F1 opens
+   the menu.
 3. **Keep:** close the launcher and open it again. The game is still there and does not need adding again.
 4. **Save:** F5 saves, F9 loads, F6 and F7 change the slot.
 5. **Continue:** close a game in the middle, then press Continue. It goes on where you were.
 6. **Two at one keyboard:** player 2 has I J K L to move, F G H and V B N to attack, 6 coin, 2 start (Neo Geo: 7 8 9 0
    to attack).
-7. **Three or four at one PC:** players 3 and 4 need controllers. Cadillacs seats three; for four, set Players on its
-   board page (F1).
+7. **Three or four at one PC:** players 3 and 4 need a controller or a keyboard of their own. Cadillacs seats three; for
+   four, set Players on its board page (F1).
+8. **Who has what:** controllers go to the players in the order they are connected. In AG Settings, "Keys and gamepads", each
+   player can choose their controller, and get a keyboard of their own (choose "Which keyboard", then press a key on it).
+   Please try two real controllers, and two keyboards if you have them: we had only simulated ones.
+9. **With a controller alone:** put the mouse and the keyboard away. Find a game, play it, leave it, add another one, change a
+   setting and close the launcher. Note what you could not do, and which controller you used, by cable or Bluetooth.
+
+## The buttons of a controller
+
+The buttons on the screen are those of the controller you use. Move the mouse or press a key, and they are gone.
+
+| In the launcher | Xbox | PlayStation |
+|---|---|---|
+| Move | D-pad or left stick | the same |
+| Choose, play | A | Cross |
+| Back | B | Circle |
+| The game's options | Y | Triangle |
+| Search | X | Square |
+| The tabs of a page | LB, RB | L1, R1 |
+| To the next letter, or scroll | right stick | the same |
+| AG Menu: library, online, friends, settings, and More, which has Quit | Start (Menu) | Options |
+
+**To leave a game:** Start and Back together (PS4: Options and Share). In Capcom, Neo Geo, PlayStation and older console
+games the AG Menu opens, on Resume. One step to the left is Quit: choose it twice. In MAME, Dolphin, PSP, Nintendo 64 and DS
+hold the two buttons for 2 seconds; the game closes.
+
+A PS4 controller works by cable and over Bluetooth without another program. Close DS4Windows and programs like it first.
+Connect the controller before you start a Nintendo DS game: its buttons are set at the start.
 
 ## Games of other machines
 
@@ -83,7 +111,10 @@ Everything that plays them is in the package. Nothing is downloaded: you only ad
   Neo Geo Pocket, WonderSwan, PC Engine, Atari 2600 and 7800): add the game's file, also in a ZIP. No BIOS. F1, F5, F9 and
   Continue are the same as in our own games, and F1, Controls, names every button. We had free games only, so **your own
   cartridge games tell us most**: please note the game, whether picture and sound are right, and whether it saves.
-- The keys of each are in `READ ME FIRST.txt`. None of these machines is online here.
+- **PSP** games (`.iso`, `.cso`, `.chd`, `.pbp`) are played by PPSSPP. No BIOS. F5 saves, F9 loads, Esc opens its menu. For
+  friends at one PC, "PSPs on this PC" on the game's page gives each player a PSP and a window; then choose the game's own
+  wireless mode (Ad Hoc). We had no PSP game, only a test program of our own, so **any PSP game tells us a lot**.
+- The keys of each are in `READ ME FIRST.txt`.
 
 ## Online, with two PCs
 
@@ -91,15 +122,27 @@ Everything that plays them is in the package. Nothing is downloaded: you only ad
 launcher was on one PC. A test between two homes is the one we miss most.
 
 1. Both PCs use the same package and the same game file.
-2. On one PC choose the game and press "Host match". Send the short code it shows. For 3 or 4 players, set the number
-   first.
+2. On one PC choose the game and press "Host match". Send the short code it shows; it is copied already. For 3 or 4 players,
+   set the number first, or open more places in the lobby.
 3. On the other PCs open "Private match", paste the code and press Join.
+4. The host sees the name of everyone who asks. Let them in or turn them away, one by one; remove somebody again and wait
+   for another friend. When every place is taken, the host starts the match. Who comes in without being asked about is a
+   choice in AG Settings, Online.
 
 - Capcom games that can host: `dino` (2 to 4 players), `ffight`, `punisher`, `sfa` and `sfa3` (2). For all others it is
   switched off until they are tested.
+- New: arcade games that MAME plays, PlayStation, the older consoles with two controllers, and PSP games with a wireless
+  mode. The first time you host one, the launcher plays it twice by itself, for up to a minute, and compares. If the two
+  differ, the game stays offline and its page says why. Saving is off during such a match. We played Penguin Brothers,
+  Tetrade (PlayStation) and nine console games, over a line made bad on purpose; no commercial game.
+- Up to 4 can play a MAME game made for it, a Super Nintendo or PlayStation game made for a multitap, and PSP. Those start
+  with two places, because the game's file does not say how many it is for: open the others in the lobby.
+- You can also host from inside a Capcom game: F1, Online, "Host a match". Your game goes on until somebody asks to join.
+- Wii and GameCube: "Online with Dolphin" on the game's page opens Dolphin's own window for it, with codes of its own. No
+  match was played there yet. Nintendo 64 and DS are not online.
 - The package has the address of a match service in `online_service.txt`: cps2recomp's own, run by its author. It gives
   the short codes and helps when two networks cannot reach each other. The file is not in Git. Without it the launcher
-  uses direct codes, for two people.
+  uses direct codes, for two people; such a match starts by itself when the other one is there.
 
 ## What to send back
 

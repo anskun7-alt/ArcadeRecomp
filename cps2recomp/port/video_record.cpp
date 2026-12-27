@@ -248,6 +248,7 @@ bool VideoRecorder::Start(const std::string &path, int width, int height, double
     m_ending = false;
     m_failed = false;
     m_jobs.clear();
+    m_written.reset();
     m_running = true;
     m_thread = std::thread([this] { Run(); });
     return true;
@@ -343,6 +344,7 @@ void VideoRecorder::Picture(const uint32_t *pixels, int columns, int rows, float
             job.rows = rows;
             job.shape = shape;
             job.frames = frames;
+            job.written = m_written;
             job.sound = std::move(sound);
             m_jobs.push_back(std::move(job));
         }
@@ -369,16 +371,22 @@ void VideoRecorder::Run() {
     }
 }
 
+// (the picture fitted in the video's size, in its shape)
+void VideoRecorder::Fit(float shape, int &width, int &height) const {
+    height = m_height, width = static_cast<int>(std::lround(m_height * shape));
+    if (width > m_width) {
+        width = m_width;
+        height = std::min(m_height, static_cast<int>(std::lround(m_width / shape)));
+    }
+    width = std::max(width, 1);
+    height = std::max(height, 1);
+}
+
 void VideoRecorder::Encode(Job &job) {
     State &s = *m_state;
     // The picture fitted in the video's size, in its shape, black round it
-    int fitHeight = m_height, fitWidth = static_cast<int>(std::lround(m_height * job.shape));
-    if (fitWidth > m_width) {
-        fitWidth = m_width;
-        fitHeight = std::min(m_height, static_cast<int>(std::lround(m_width / job.shape)));
-    }
-    fitWidth = std::max(fitWidth, 1);
-    fitHeight = std::max(fitHeight, 1);
+    int fitHeight = 0, fitWidth = 0;
+    Fit(job.shape, fitWidth, fitHeight);
     const int left = (m_width - fitWidth) / 2, top = (m_height - fitHeight) / 2;
     if (job.columns != s.tapsColumns || fitWidth != s.tapsWidth) {
         s.across.Make(job.columns, fitWidth);
@@ -412,6 +420,15 @@ void VideoRecorder::Encode(Job &job) {
         uint32_t *to = &s.rgb[static_cast<size_t>(top + y) * m_width + left];
         for (int x = 0; x < fitWidth; x++) {
             to[x] = Blend(line[static_cast<size_t>(x)], lineNext[static_cast<size_t>(x)], weight);
+        }
+        if (const Written *over = job.written.get(); over && y >= over->y && y < over->y + over->height) {
+            const uint32_t *from = &over->pixels[static_cast<size_t>(y - over->y) * over->width];
+            for (int x = 0; x < over->width && over->x + x < fitWidth; x++) {
+                if (const uint32_t c = from[x], clear = 255 - (c >> 24); clear < 255) {
+                    const auto mix = [&, under = to[over->x + x]](int shift) { return std::min(255u, ((under >> shift & 255) * clear + 127) / 255 + (c >> shift & 255)) << shift; };
+                    to[over->x + x] = 0xFF000000u | mix(0) | mix(8) | mix(16);
+                }
+            }
         }
     }
     // As the H.264 takes it: BT.709 in the limited range (as its colour description says, minih264e.h), the colours'

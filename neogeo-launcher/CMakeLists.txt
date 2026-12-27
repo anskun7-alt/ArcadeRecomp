@@ -78,9 +78,9 @@ target_compile_options(imgui PRIVATE -w)
 
 # --- Port ------------------------------------------------------------------
 add_executable(neogeo-launcher
-  src/main.c src/bus68k.c src/hle_bios.c src/video.c src/disc.c src/cart.c src/cart_prot.c src/sound.cpp
-  src/recomp_rt.c src/savestate.c src/gui.cpp src/online_code.cpp src/datfile.cpp src/settings.cpp src/neoui.cpp src/arcade_look.cpp src/controls_ui.cpp src/present.cpp src/fullscreen.cpp
-  src/ag_engines.cpp src/ag_machines.cpp src/ag_core.cpp
+  src/main.c src/bus68k.c src/hle_bios.c src/video.c src/wide_side.c src/disc.c src/cart.c src/cart_prot.c src/sound.cpp
+  src/recomp_rt.c src/savestate.c src/gui.cpp src/online_code.cpp src/datfile.cpp src/settings.cpp src/neoui.cpp src/arcade_look.cpp src/lobby_ui.cpp src/controls_ui.cpp src/devices.cpp src/present.cpp src/fullscreen.cpp
+  src/ag_engines.cpp src/ag_machines.cpp src/ag_core.cpp src/ag_online.cpp src/ag_pads.cpp src/ag_play.cpp src/ag_psp.cpp src/ag_adhoc.cpp
   src/platform.c third_party/neogeorecomp/src/cpu.c)
 target_compile_definitions(neogeo-launcher PRIVATE NGL_VERSION="${NGL_VERSION}")
 option(AG_CPS_PILOT "Enable the isolated Windows ZIP-only pilot" OFF)
@@ -142,6 +142,12 @@ if(WIN32)
   find_library(NGL_SDL2_IMPLIB NAMES libSDL2.dll.a REQUIRED)       # import library: SDL2.dll ships next to the .exe
   target_link_libraries(neogeo-launcher PRIVATE ymfm chdr-static miniz imgui OpenGL::GL ${NGL_SDL2_IMPLIB} winmm windowscodecs ole32 uuid urlmon)
   target_link_options(neogeo-launcher PRIVATE -mwindows -static)   # only SDL2.dll and system DLLs stay dynamic
+  # the controllers of each PSP window (src/pad_link.c): goes into the package as cores/psp_pads.dll and beside PPSSPP as XInput1_4.dll
+  add_library(psp_pads SHARED src/pad_link.c src/pad_link.def)
+  target_compile_options(psp_pads PRIVATE -Wall -Wextra)
+  target_link_options(psp_pads PRIVATE -static)
+  set_target_properties(psp_pads PROPERTIES PREFIX "" OUTPUT_NAME psp_pads)
+  add_dependencies(neogeo-launcher psp_pads)
 else()
   target_link_libraries(neogeo-launcher PRIVATE ymfm chdr-static miniz imgui OpenGL::GL ${CMAKE_DL_LIBS} ${SDL2_LIBRARIES} m)
 endif()

@@ -40,6 +40,8 @@ int      recomp_learned_new(void);                   /* new entries in this run 
 void     recomp_on_load(const char *name, uint32_t offset, const uint8_t *data, size_t size);
 int      recomp_run_to(int pos);
 void     recomp_line_begin(void);
+bool     recomp_waits(bool anew);                /* ArcadeRecomp, the wider view: see there */
+void     recomp_skip_line(void);
 int      recomp_line_now(void);
 void     recomp_stats(void);
 void     recomp_enable_verify(void);
@@ -57,4 +59,5 @@ void     recomp_set_overshoot(int c);
 uint32_t recomp_hash(const uint8_t *p, size_t n);
 uint64_t recomp_map_gen(void);                 /* ArcadeRecomp, rollback: see recomp_rt.c */
 void     recomp_state_loaded_mem(uint64_t gen);
+void     recomp_hold_page(bool on);             /* ArcadeRecomp, the wider view: see ngl_hold_cell */
 #endif

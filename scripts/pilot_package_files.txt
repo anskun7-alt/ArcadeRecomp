@@ -41,7 +41,9 @@ pilot | cores/mednafen_wswan_libretro.dll | cores/mednafen_wswan_libretro.dll
 pilot | cores/mednafen_pce_libretro.dll | cores/mednafen_pce_libretro.dll
 pilot | cores/stella_libretro.dll | cores/stella_libretro.dll
 pilot | cores/prosystem_libretro.dll | cores/prosystem_libretro.dll
-# What plays other arcade games, Wii, GameCube, Nintendo 64 and Nintendo DS: programs of their own, each with its licence in its folder
+# Our own part that gives each PPSSPP window the controllers of its player
+pilot | cores/psp_pads.dll | cores/psp_pads.dll
+# What plays other arcade games, Wii, GameCube, Nintendo 64, Nintendo DS and PSP: programs of their own, each with its licence in its folder
 tree | engines | engines
 # For the tester
 repo | scripts/PILOT-TESTER.txt | READ ME FIRST.txt

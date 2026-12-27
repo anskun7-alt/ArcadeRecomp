@@ -29,8 +29,79 @@ are built unchanged, with one exception: the extra sound chip of the Japanese Ma
 plays it may not be used commercially and our licence allows that to everybody. Master System games have their normal sound;
 the few Japanese ones with extra music play without that part.
 
-Neo Geo, Capcom and the separate programs (MAME, Dolphin, RMG, melonDS) are described in [STATUS.md](STATUS.md) and
+A game is known by what is in its file, or by the ending. Atari 2600 games say nothing about themselves, and many other files
+end in `.bin` too: such a file is taken when you add it with "+ Add games", not when it only lies in the games folder. With the
+ending `.a26` both ways work.
+
+Neo Geo, Capcom and the separate programs (MAME, Dolphin, RMG, melonDS, PPSSPP) are described in [STATUS.md](STATUS.md) and
 [PILOT-04A1.md](../scripts/PILOT-04A1.md).
+
+## Who plays with what
+
+`neogeo-launcher/src/ag_pads.h` reads all controllers and keyboards once, for every engine, and knows whose is whose: as
+chosen in the launcher under AG Settings, "Keys and gamepads", else in the order they were connected. A player with a keyboard of
+their own has player 1's keys on it. The engines get it in their own ways:
+
+| Engine | How it gets the four players' controls |
+|---|---|
+| The libraries in our player | directly. The Super Nintendo's five-player adapter is plugged in when a third player is there; PlayStation's multitap is a choice under F1, Controls |
+| MAME | a small script that the launcher gives it asks for them at a socket that only this PC can reach (`ag_link.h`) |
+| Dolphin | from a controller server of the "DSU" kind on this PC, as it would read a phone (`ag_play.cpp`). A Wii game sees the controller chosen on the game's page |
+| PPSSPP | each window has one player. `cores/psp_pads.dll` lies beside it under the name of Windows' controller library (`pad_link.c`). It is ours; PPSSPP is unchanged. If it cannot be put there, the game still starts, and PPSSPP reads the controllers itself |
+| RMG | reads the first controller itself, in the standard layout, so every controller fits |
+| melonDS | reads the first controller itself, but knows only the numbers of its buttons, and those are not the same on every controller. The launcher writes the right ones into its settings before each start (`nds_buttons` in `ag_engines.cpp`). What a player chose in melonDS stays |
+
+The place of a button counts in a game, as on the original controller. On a Nintendo controller, where A and B are printed the
+other way round, the launcher's own menus go by what is printed.
+
+Start and Back together leave a game. Our player, Neo Geo and Capcom games open the AG Menu, on Resume; for the other programs
+the launcher watches the two buttons and closes the game when they are held for 2 seconds.
+
+## The launcher with a controller, and one look for all
+
+| What | Where |
+|---|---|
+| Where the selection goes from each button on a page, and that it never gets lost | `ag_focus.h`, tested by `scripts/test_focus.sh` |
+| Which names, shapes and colours a controller's buttons have | `controls_ui.cpp` and `arcade_look.cpp`; in Capcom games `cps2recomp/port/pad_look.h` |
+| The categories as tabs between the two shoulder buttons | `cps2recomp/recomp-common/tab_row.h`, one text for the launcher, AG Settings, Game options and every AG Menu |
+| The controllers themselves | `devices.cpp`, tested by `scripts/test_devices.sh` |
+| Font, colours and sizes | `arcade_look.h` in the launcher and our player, `menu_look.h` and `menu_font.h` in Capcom games |
+| MAME's menu in our font and colours, PPSSPP's in our colours | `ag_engines.cpp`, `ag_psp.cpp` |
+| The AG logo and the game's name on the window of every other program | `plat_dress` in `platform.c`, called by `gui.cpp` while a game runs |
+
+The menu over a game is called **AG Menu** and the settings are **AG Settings**, in every engine. For now the AG Menu is drawn
+in two places, `menu_page.inc` (Capcom) and `neoui.cpp` (the rest), and a change belongs in both. **When the engines become
+one there is one AG Menu, one lobby and one page of settings for all of them, and no separate menus.** What is new should be
+written so that all engines can use it. Which programs still have a menu of their own, and what each one needs, is a list in the
+plan: [Engines that still need our menu and look](ALPHA-4-HANDOFF.md#engines-that-still-need-our-menu-and-look).
+
+## Online
+
+`ag_online.cpp` plays a match of two to four over the same rooms, codes and match service as the Neo Geo games. All PCs run the
+same game and only the controls travel. A picture is made when every side's controls for it are there; nothing is taken back. So
+a key acts 2 to 7 pictures later, as the line needs. Every 300 pictures the games' memories are compared, and the match ends
+when they differ.
+
+**The lobby** is one for all engines: who may come in is decided in `ag_lobby.h`. It is drawn by `lobby_ui.cpp`, and over a
+Capcom game by `cps2recomp/port/lobby_card.cpp`. The host is asked about each person by name, can remove somebody and wait for
+another, and starts when every place is taken. A match by a direct code is for two and starts by itself.
+
+**Tried first.** Before a game is hosted the first time, the launcher plays it twice at once, hidden, with the same made-up
+controls, for up to a minute. If the memories differ (some games ask the PC's clock) the game stays offline and its
+page says why. The answer is kept with the checksum of the engine: a new engine asks again.
+
+**In step.** Neither side may run ahead. When a picture had to wait for the other side's controls, that side's clock moves
+back by the same time, so it does not wait in every picture that follows. For the same reason the sound follows the pictures in
+a match: it is made up to half a percent longer or shorter. Alone, a game follows the sound card.
+
+**Memory filled by chance.** Some engines start with it, as the real console did. For Stella (Atari 2600) the host sends its
+starting state over. bsnes (Super Nintendo) has a setting for it, `bsnes_entropy`, which is "None" in a match.
+
+**PSP** is different: each side has a PSP of its own, and the game's own wireless mode (ad hoc) runs between them.
+`ag_adhoc.cpp` is the server that PPSSPP asks for, on an address only this PC can reach, and carries it over the match's line.
+
+**Wii and GameCube** play online only in Dolphin's own window. The launcher opens it with the name, the game's folder and
+joining by code filled in. **Nintendo 64 and DS** are not online.
 
 ## Test results, 26 December 2026
 
@@ -62,8 +133,21 @@ One game of each of the 16 machines was also played through the launcher's own w
 with keys, saved with F5, loaded with F9, menu with F1, closed, Continue. For the first Game Boy and the first Neo Geo Pocket
 those were games that also know the Color model.
 
+**Two players and online,** 26 December, with simulated controllers and keyboards. Both launchers of a match were on one PC,
+with the match service's program beside them, over a line made bad on purpose (40 ms, 15 ms of it uneven, 1 of 100 packets
+lost):
+
+| What | Result |
+|---|---|
+| Super Nintendo: two and four controllers, one of them an arcade stick; two, three and four keyboards | every key arrives at the right player and button |
+| 29 games played twice with the same controls, 3,600 pictures | 28 the same at once, the 29th (Berta, Atari 2600) since the host sends its starting state |
+| Matches: Thwaite (NES), a controller test (Super Nintendo), Miniplanets (Mega Drive), Cracky (Master System, SG-1000, PC Engine, Atari 7800), a sample (PC Engine), Berta (Atari 2600) | 1,200 pictures each, the memories the same every time |
+| The same with Penguin Brothers (MAME) and Tetrade (PlayStation) | 1,800 pictures each, the same every time |
+| PSP: a test program of our own sends 200,000 bytes each way and messages all the time | both arrived whole |
+| Penguin Brothers, Tetrade, Thwaite and the PSP program once more, through the real match service on the internet | the same |
+
 **Not tested:** any commercial game on these ten engines, a real controller, sound from speakers (the runs only measure that
-sound comes, and how much), two players, a second PC, games with extra chips in the cartridge.
+sound comes, and how much), a match between two PCs, games with extra chips in the cartridge.
 
 **Do it again:**
 
@@ -98,4 +182,13 @@ but Windows, and keeps its licences and its source for the package. `pilot_04a1.
 7. **Say what was tested** in [STATUS.md](STATUS.md), and what was not.
 
 What the player cannot do yet, so what makes a machine harder: 3D pictures from the graphics card, a page for the engine's own
-settings, a BIOS of the player, games on several discs, a mouse or a pen, a keyboard on the screen, more than two players.
+settings, a BIOS of the player, games on several discs, a mouse or a pen, a keyboard on the screen.
+
+## The size limit
+
+`stage_pilot.sh` stops when the ZIP is bigger than its limit. When the limit goes up, the reason is written here.
+
+| Limit | Since | For |
+|---|---|---|
+| 400 MB | the older consoles | the package is about 390 MB with them |
+| 420 MB | PSP | PPSSPP needs about 20 MB. Step M3 of the plan makes it a library |

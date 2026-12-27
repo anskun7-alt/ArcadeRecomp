@@ -3,18 +3,21 @@
 #include "arcade_look.h"
 #include "ag_machines.h"
 #include "neoui.h"
+#include "../../cps2recomp/recomp-common/tab_row.h"
 #include "imgui_internal.h"   /* ShadeVertsLinearColorGradientKeepAlpha */
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <sstream>
 #include <strings.h>
 #include <sys/stat.h>
 
 #ifdef _WIN32
 #include <windows.h>
 #include <wincodec.h>
+#include <shlobj.h>
 #include <shobjidl.h>
 #include <urlmon.h>
 #include <SDL_syswm.h>
@@ -85,6 +88,14 @@ void text(ImDrawList *dl, ImFont *f, float size, float x, float y, ImU32 col, co
     dl->AddText(f, size, ImVec2(std::floor(x), std::floor(y)), col, t.c_str(), t.c_str() + t.size());
 }
 
+void ag_mark(ImDrawList *dl, ImVec2 at, float s, ImU32 col)
+{
+    auto p = [&](float x, float y) { return ImVec2(at.x + (x - 18) * s, at.y + (y - 22) * s); };
+    auto bar = [&](float x, float y, float w, float h) { dl->AddQuadFilled(p(x, y), p(x + w, y), p(x + w - h * .2f, y + h), p(x - h * .2f, y + h), col); };
+    dl->AddQuadFilled(p(18, 49), p(34, 22), p(41, 22), p(25, 49), col);
+    bar(36, 22, 6, 27); bar(29, 38, 9, 5);
+    bar(45, 22, 20, 6); bar(45, 22, 6, 27); bar(41, 43, 19, 6); bar(51, 33, 11, 5); bar(56, 33, 6, 16);
+}
 std::string nice(const std::string &label)
 {
     bool has_lower = false, has_upper = false;
@@ -94,14 +105,14 @@ std::string nice(const std::string &label)
         return label;
     if (label.find(' ') == std::string::npos && label.find('-') != std::string::npos) return label;   /* a code */
     static const std::map<std::string, std::string> names = {
-        { "CPS", "CPS" }, { "MAME", "MAME" }, { "DOLPHIN", "Dolphin" }, { "WII", "Wii" }, { "GAMECUBE", "GameCube" }, { "PLAYSTATION", "PlayStation" }, { "PCSX", "PCSX" }, { "RMG", "RMG" }, { "MELONDS", "melonDS" }, { "DS", "DS" }, { "NES", "NES" }, { "SG", "SG" }, { "REARMED", "ReARMed" }, { "CD", "CD" }, { "MVS", "MVS" }, { "AES", "AES" }, { "USA", "USA" }, { "VRR", "VRR" },
+        { "CPS", "CPS" }, { "MAME", "MAME" }, { "DOLPHIN", "Dolphin" }, { "WII", "Wii" }, { "GAMECUBE", "GameCube" }, { "PLAYSTATION", "PlayStation" }, { "PCSX", "PCSX" }, { "RMG", "RMG" }, { "AG", "AG" }, { "PSP", "PSP" }, { "PSPS", "PSPs" }, { "PPSSPP", "PPSSPP" }, { "NETPLAY", "NetPlay" }, { "MELONDS", "melonDS" }, { "DS", "DS" }, { "NES", "NES" }, { "SG", "SG" }, { "REARMED", "ReARMed" }, { "DUALSHOCK", "DualShock" }, { "DUALSENSE", "DualSense" }, { "PS1", "PS1" }, { "PS2", "PS2" }, { "PS3", "PS3" }, { "PS4", "PS4" }, { "PS5", "PS5" }, { "XBOX", "Xbox" }, { "NINTENDO", "Nintendo" }, { "8BITDO", "8BitDo" }, { "USB", "USB" }, { "NUNCHUK", "Nunchuk" }, { "CD", "CD" }, { "MVS", "MVS" }, { "AES", "AES" }, { "USA", "USA" }, { "VRR", "VRR" },
         { "CRT", "CRT" }, { "UDP", "UDP" }, { "LAN", "LAN" }, { "ID", "ID" }, { "PC", "PC" }, { "ROM", "ROM" },
         { "ROMS", "ROMs" }, { "BIOS", "BIOS" }, { "DIP", "DIP" }, { "DIPS", "DIPs" }, { "HZ", "Hz" }, { "FPS", "FPS" },
         { "OK", "OK" }, { "NEO", "Neo" }, { "GEO", "Geo" }, { "CAPCOM", "Capcom" }, { "JAPAN", "Japan" },
         { "EUROPE", "Europe" }, { "UPNP", "UPnP" }, { "WINDOWS", "Windows" }, { "ESC", "Esc" }, { "ENTER", "Enter" },
         { "TAB", "Tab" }, { "LB", "LB" }, { "RB", "RB" }, { "LT", "LT" }, { "RT", "RT" }, { "SEL", "Select" },
         { "I", "I" }, { "II", "II" }, { "III", "III" }, { "IV", "IV" }, { "VI", "VI" }, { "P1", "P1" }, { "P2", "P2" }, { "X", "X" }, { "Y", "Y" },
-        { "A", "A" }, { "B", "B" }, { "CPU", "CPU" }, { "ARH", "ARH" }, { "ARJ", "ARJ" }, { "F1", "F1" }, { "F2", "F2" }, { "VSYNC", "vsync" },
+        { "A", "A" }, { "B", "B" }, { "CPU", "CPU" }, { "ARH", "ARH" }, { "ARJ", "ARJ" }, { "F1", "F1" }, { "F2", "F2" }, { "VSYNC", "vsync" }, { "KB", "KB" }, { "MB", "MB" }, { "GB", "GB" },
     };
     std::string out;
     bool sentence = true;
@@ -129,9 +140,12 @@ std::string nice(const std::string &label)
             }
         }
         auto it = names.find(word);
-        bool single_letter_key = word.size() == 1 && ((j < label.size() && (label[j] == ':' || label[j] == '+')) || (i && label[i - 1] == '+'));   /* "A:OK", "A+B" */
-        if (single_letter_key) out += word;
-        else if (it != names.end() && (word.size() > 1 || word == "I")) out += it->second;
+        /* the names of keys and buttons: "A:OK", "A+B", "A, S, Z", "PRESS Q", "L1", "F9" */
+        const bool ending = i > 1 && label[i - 1] == '\'' && isalpha((unsigned char)label[i - 2]);   /* DOLPHIN'S */
+        const bool key = ending ? false : word.size() == 1 ? isalpha(c) && (!strchr("AI", c) || (j < label.size() && strchr(":+,", label[j])) || (i && label[i - 1] == '+') || (i > 1 && label[i - 2] == ','))
+                                          : word.size() < 4 && isalpha(c) && word.find_first_not_of("0123456789", 1) == std::string::npos;   /* (F9, F11, L1) */
+        if (key) out += word;
+        else if (!ending && it != names.end() && (word.size() > 1 || word == "I")) out += it->second;
         else {
             for (auto &ch : word) ch = (char)tolower((unsigned char)ch);
             if (sentence) word[0] = (char)toupper((unsigned char)word[0]);
@@ -148,6 +162,146 @@ std::string message(const std::string &text)
     int up = 0, low = 0;
     for (unsigned char ch : text) up += isupper(ch) != 0, low += islower(ch) != 0;
     return low > up ? text : nice(neoui::upper(text));
+}
+void note(ImDrawList *dl, ImVec2 at, ImVec2 size, float s, const std::string &t)
+{
+    const float f = 16 * s, most = size.x - 64 * s;
+    std::vector<std::string> lines{ t };
+    while (text_w(regular(), f, lines.back()) > most) {      /* too long for the window: on in a line under it, from a word on */
+        std::string whole = lines.back();
+        size_t cut = whole.rfind(' ');
+        while (cut != std::string::npos && cut && text_w(regular(), f, whole.substr(0, cut)) > most) cut = whole.rfind(' ', cut - 1);
+        if (cut == std::string::npos || !cut) break;
+        lines.back() = whole.substr(0, cut);
+        lines.push_back(whole.substr(cut + 1));
+    }
+    float w = 0;
+    for (const auto &l : lines) w = std::max(w, text_w(regular(), f, l));
+    const float h = (16 + 22 * (float)lines.size()) * s;
+    const ImVec2 a(at.x + (size.x - w) / 2 - 16 * s, at.y + size.y - 32 * s - h), b(a.x + w + 32 * s, a.y + h);
+    dl->AddRectFilled(a, b, SURFACE_HI, 3 * s);
+    dl->AddRectFilled(a, ImVec2(a.x + 3 * s, b.y), ACCENT, 3 * s, ImDrawFlags_RoundCornersLeft);
+    for (size_t i = 0; i < lines.size(); i++) ::arcade::text(dl, regular(), f, a.x + 16 * s, a.y + (9 + 22 * (float)i) * s, TEXT, lines[i]);
+}
+
+/* ---- a controller's buttons ---- */
+static bool round_button(const std::string &n)
+{
+    for (const char *r : { "A", "B", "X", "Y", "Cross", "Circle", "Square", "Triangle", "RS", "LS", "<>", "^v" }) if (n == r) return true;
+    return false;
+}
+bool plain_buttons = false;
+float pad_w(const std::string &name, float h)
+{
+    return round_button(name) ? h : std::max(1.45f * h, text_w(semibold(), .72f * h, name) + .7f * h);
+}
+void pad(ImDrawList *dl, const std::string &name, float x, float y, float h)
+{
+    const float r = h / 2, w = pad_w(name, h);
+    const ImVec2 m(x + r, y + r);
+    auto letter = [&](const std::string &t, float size, ImU32 col) {
+        text(dl, semibold(), size, x + (w - text_w(semibold(), size, t)) / 2, y + (h - text_h(semibold(), size)) / 2, col, t);
+    };
+    if (!round_button(name)) {                 /* a cap: LB and RB rounder at their outer side, LT and RT at the top */
+        const bool left = name == "LB" || name == "L1" || name == "L", right = name == "RB" || name == "R1" || name == "R", trigger = name == "LT" || name == "RT" || name == "L2" || name == "R2";
+        const float tight = .22f * h, outer = .55f * h, top = .42f * h, turn = 1.5707964f;
+        const float r1 = left ? outer : trigger ? top : tight, r2 = right ? outer : trigger ? top : tight;
+        dl->PathArcTo(ImVec2(x + r1, y + r1), r1, 2 * turn, 3 * turn);
+        dl->PathArcTo(ImVec2(x + w - r2, y + r2), r2, 3 * turn, 4 * turn);
+        dl->PathArcTo(ImVec2(x + w - tight, y + h - tight), tight, 0, turn);
+        dl->PathArcTo(ImVec2(x + tight, y + h - tight), tight, turn, 2 * turn);
+        dl->PathFillConvex(TEXT);
+        letter(name, .72f * h, BG);
+        return;
+    }
+    const float line = std::max(1.2f, .11f * h);
+    if (name == "<>" || name == "^v") {        /* the D-pad, with the two directions that count */
+        const float half = .17f * h, reach = .5f * h;
+        const bool across = name == "<>";
+        const ImU32 dim = (SECOND & 0xffffff) | 0x70000000;
+        auto arm = [&](int dx, int dy) {       /* one of its four arms, from the middle outwards */
+            const ImVec2 from(m.x + dx * half, m.y + dy * half), to(m.x + dx * reach, m.y + dy * reach);
+            const ImVec2 a(std::min(from.x, to.x) - (dy ? half : 0), std::min(from.y, to.y) - (dx ? half : 0)), b(std::max(from.x, to.x) + (dy ? half : 0), std::max(from.y, to.y) + (dx ? half : 0));
+            dl->AddRectFilled(a, b, (dx != 0) == across ? TEXT : dim);
+        };
+        for (int d : { -1, 1 }) { arm(d, 0); arm(0, d); }
+        dl->AddRectFilled(ImVec2(m.x - half, m.y - half), ImVec2(m.x + half, m.y + half), dim);
+        return;
+    }
+    if (name == "RS" || name == "LS") {        /* a stick: a ring round its top */
+        dl->AddCircle(m, r - line / 2, SECOND, 32, line);
+        dl->AddCircleFilled(m, .34f * h, TEXT, 32);
+        letter(name.substr(0, 1), .56f * h, BG);
+        return;
+    }
+    if (name.size() == 1 && !plain_buttons) {  /* Xbox: A green, B red, X blue, Y yellow */
+        const ImU32 col = name == "A" ? IM_COL32(34, 145, 46, 255) : name == "B" ? IM_COL32(222, 32, 36, 255) : name == "X" ? IM_COL32(24, 104, 216, 255) : IM_COL32(252, 196, 0, 255);
+        dl->AddCircleFilled(m, r, col, 32);
+        letter(name, .78f * h, name == "Y" ? IM_COL32(24, 20, 8, 255) : IM_COL32_WHITE);
+        return;
+    }
+    dl->AddCircleFilled(m, r, IM_COL32(36, 41, 52, 255), 32);
+    dl->AddCircle(m, r - .5f, IM_COL32(120, 128, 144, 255), 32, 1);
+    if (name.size() == 1) { letter(name, .74f * h, IM_COL32_WHITE); return; }
+    const float q = .23f * h, fine = std::max(1.4f, .09f * h);   /* PlayStation: the cross blue, the circle red, the square pink, the triangle green */
+    if (name == "Cross") for (int d : { -1, 1 }) dl->AddLine(ImVec2(m.x - q, m.y - q * d), ImVec2(m.x + q, m.y + q * d), IM_COL32(64, 138, 255, 255), fine);
+    else if (name == "Circle") dl->AddCircle(m, .27f * h, IM_COL32(244, 38, 38, 255), 28, fine);
+    else if (name == "Square") dl->AddRect(ImVec2(m.x - q, m.y - q), ImVec2(m.x + q, m.y + q), IM_COL32(255, 105, 190, 255), 0, 0, fine);
+    else dl->AddTriangle(ImVec2(m.x, m.y - .33f * h), ImVec2(m.x + .3f * h, m.y + .19f * h), ImVec2(m.x - .3f * h, m.y + .19f * h), IM_COL32(30, 200, 110, 255), fine);
+}
+/* the parts of a line with buttons in it, one after the other */
+template <class Text, class Button> static void key_parts(const std::string &t, Text words, Button button)
+{
+    for (size_t a = 0; a < t.size();) {
+        const size_t open = std::min(t.find('{', a), t.size()), shut = t.find('}', open);
+        if (open > a) words(t.substr(a, open - a));
+        if (open == t.size() || shut == std::string::npos) break;
+        button(t.substr(open + 1, shut - open - 1));
+        a = shut + 1;
+    }
+}
+float keys_w(ImFont *f, float size, const std::string &t)
+{
+    float w = 0;
+    key_parts(t, [&](const std::string &s) { w += text_w(f, size, s); }, [&](const std::string &n) { w += pad_w(n, 1.4f * size) + .25f * size; });
+    return w;
+}
+void keys(ImDrawList *dl, ImFont *f, float size, float x, float y, ImU32 col, const std::string &t)
+{
+    const float h = 1.4f * size, up = (h - text_h(f, size)) / 2;
+    key_parts(t, [&](const std::string &s) { text(dl, f, size, x, y, col, s); x += text_w(f, size, s); },
+              [&](const std::string &n) { pad(dl, n, x, y - up, h); x += pad_w(n, h) + .25f * size; });
+}
+
+float tab_row_w(float size, const std::vector<std::string> &names, const std::string &previous, const std::string &next)
+{
+    const float k = size / 14;                 /* (all of it by the library's measures: 14 is its letters) */
+    float w = pad_w(previous, 17 * k) + pad_w(next, 17 * k) + 14 * k + 16 * k * (float)(names.empty() ? 0 : names.size() - 1);
+    for (auto &n : names) w += text_w(semibold(), size, n) + 10 * k;
+    return w;
+}
+void tab_row(ImDrawList *dl, ImVec2 at, float width, float h, float size, const std::vector<std::string> &names, int shown, bool focused,
+             const std::string &previous, const std::string &next, const std::function<bool(int, ImVec2, ImVec2)> &each)
+{
+    const float k = size / 14, cap = 17 * k, middle = at.y + (h - 3 * k) / 2, before = pad_w(previous, cap) + 7 * k, mark = text_w(semibold(), size, "...");
+    std::vector<float> wide;
+    for (auto &n : names) wide.push_back(text_w(semibold(), size, n) + 10 * k);
+    const recomp::TabRow row = recomp::TabRow::Fit(wide, shown, width - before - pad_w(next, cap) - 7 * k, 16 * k, 8 * k, mark);
+    float x = at.x + before;
+    auto left_out = [&]() { text(dl, semibold(), size, x, middle - text_h(semibold(), size) / 2, SECOND, "..."); x += mark + row.gap; };
+    pad(dl, previous, at.x, middle - cap / 2, cap);
+    if (row.first > 0) left_out();
+    for (int i = row.first; i < row.end; i++) {
+        const ImVec2 a(x, at.y), b(x + wide[(size_t)i], at.y + h);
+        const bool on = i == shown, hot = each(i, a, b);
+        ImFont *f = on ? semibold() : regular();
+        if (on && focused) dl->AddRectFilled(a, b, SURFACE_HI);
+        text(dl, f, size, x + (wide[(size_t)i] - text_w(f, size, names[(size_t)i])) / 2, middle - text_h(f, size) / 2, on || hot ? TEXT : SECOND, names[(size_t)i]);
+        if (on) dl->AddRectFilled(ImVec2(a.x, b.y - 3 * k), b, ACCENT);
+        x = b.x + row.gap;
+    }
+    if (row.end < (int)names.size()) left_out();
+    pad(dl, next, x - row.gap + 7 * k, middle - cap / 2, cap);
 }
 
 bool over(ImVec2 a, ImVec2 b)
@@ -244,8 +398,8 @@ bool button(ImDrawList *dl, ImVec2 a, ImVec2 b, const std::string &label, Button
         fg = hot ? TEXT : SECOND;
     }
     ImFont *f = semibold();
-    std::string t = fit_end(f, size, label, b.x - a.x - 16 * s);
-    text(dl, f, size, a.x + (b.x - a.x - text_w(f, size, t)) / 2, a.y + (h - text_h(f, size)) / 2, fg, t);
+    std::string t = label.find('{') == std::string::npos ? fit_end(f, size, label, b.x - a.x - 16 * s) : label;
+    keys(dl, f, size, a.x + (b.x - a.x - keys_w(f, size, t)) / 2, a.y + (h - text_h(f, size)) / 2, fg, t);
     return hot && ImGui::GetIO().MouseClicked[0];
 }
 
@@ -403,6 +557,23 @@ struct FolderButton : IFileDialogEvents, IFileDialogControlEvents {
     }
 };
 
+std::vector<std::pair<std::string, std::string>> usual_folders(bool pictures)
+{
+    std::vector<std::pair<std::string, std::string>> all;
+    const std::pair<const char *, const KNOWNFOLDERID *> known[] = { { "Downloads", &FOLDERID_Downloads }, { "Desktop", &FOLDERID_Desktop }, { "Documents", &FOLDERID_Documents }, { "Pictures", &FOLDERID_Pictures } };
+    for (const auto &k : known) {
+        wchar_t *at = nullptr;
+        if ((pictures || k.second != &FOLDERID_Pictures) && SUCCEEDED(SHGetKnownFolderPath(*k.second, 0, nullptr, &at)) && at) {
+            char path[1024];
+            if (WideCharToMultiByte(CP_UTF8, 0, at, -1, path, sizeof path, nullptr, nullptr) > 0) {
+                for (char *c = path; *c; c++) if (*c == '\\') *c = '/';
+                all.push_back({ k.first, path });
+            }
+        }
+        CoTaskMemFree(at);
+    }
+    return all;
+}
 bool pick_files_native(void *owner, const std::string &title, int which, std::vector<std::string> &files)
 {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -415,8 +586,8 @@ bool pick_files_native(void *owner, const std::string &title, int which, std::ve
     MultiByteToWideChar(CP_UTF8, 0, title.c_str(), -1, &wt[0], (int)wt.size());
     d->SetTitle(wt.c_str());
     static const std::wstring kinds = []() {
-        std::wstring k = L"*.zip;*.neo;*.chd;*.cue;*.iso;*.exe;*.7z;*.rar;*.rvz;*.wbfs;*.gcm;*.wia;*.ciso;*.dol;*.pbp;*.z64;*.n64;*.v64;*.nds";
-        for (const auto &m : ag::machines::all) for (const char *c = m.endings; *c; c++) if (*c != ' ') k += c[-1] == ' ' ? std::wstring(L";*.") + (wchar_t)*c : std::wstring(1, (wchar_t)*c);
+        std::wstring k;
+        for (const auto &x : file_endings(0)) k += (k.empty() ? L"*." : L";*.") + std::wstring(x.begin(), x.end());
         return k;
     }();
     static const COMDLG_FILTERSPEC games[] = { { L"Games", kinds.c_str() }, { L"All files", L"*.*" } },
@@ -459,9 +630,35 @@ SDL_Surface *picture_load(const char *path)
     size_t n = strlen(path);
     return n > 4 && !strcasecmp(path + n - 4, ".bmp") ? SDL_LoadBMP(path) : nullptr;
 }
+std::vector<std::pair<std::string, std::string>> usual_folders(bool pictures)
+{
+    std::vector<std::pair<std::string, std::string>> all;
+    if (const char *home = getenv("HOME"); home && *home) {
+        for (const char *name : { "Downloads", "Desktop", "Documents", "Pictures" })
+            if (pictures || strcmp(name, "Pictures")) all.push_back({ name, std::string(home) + "/" + name });
+        all.push_back({ "Home folder", home });
+    }
+    return all;
+}
 bool pick_folder_native(void *, std::string &) { return false; }
 bool pick_files_native(void *, const std::string &, int, std::vector<std::string> &) { return false; }
 #endif
+
+const std::vector<std::string> &file_endings(int which)
+{
+    static const auto words = [](const std::string &text) {
+        std::vector<std::string> out;
+        std::istringstream in(text);
+        for (std::string w; in >> w;) out.push_back(w);
+        return out;
+    };
+    static const std::vector<std::string> games = words([]() {
+        std::string k = "zip neo chd cue iso exe 7z rar rvz wbfs gcm wia ciso dol pbp cso z64 n64 v64 nds";
+        for (const auto &m : ag::machines::all) k += std::string(" ") + m.endings;
+        return k;
+    }()), sets = { "zip" }, programs = { "exe" }, images = { "png", "jpg", "jpeg" };
+    return which == 1 ? sets : which == 2 ? programs : which == 3 ? images : games;
+}
 
 int fetch_png(const char *url, const char *file)
 {

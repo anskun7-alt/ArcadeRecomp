@@ -15,23 +15,22 @@ namespace port {
 
 static constexpr uint32_t kPanelColour = 0xFF1E1614u;
 
-std::pair<int, int> DrawSetStrip(uint32_t *px, int W, int H, const HudOpacity &opacity, int leftScore, int target,
+std::pair<int, int> DrawSetStrip(const arcaderecomp::Ink &ink, const HudOpacity &opacity, int leftScore, int target,
                                  int rightScore, const std::string names[2], std::vector<SDL_Rect> *panels) {
-    constexpr int kHeight = 7; // (the names' line: the small letters, clear of the life bars under it)
-    const recomp::text::Canvas canvas{px, W, H};
+    const float kHeight = ink.SmallHeight(); // (the names' line: the small letters, clear of the life bars under it)
+    const int W = ink.width;
     // Keep the score centred even when the players' names have different lengths.
-    constexpr float size = 1;
     // Whole font dots stay sharp; the small letters keep the strip clear of the life bars.
     auto smallText = [&](float x, const std::string &text, recomp::text::Color colour) {
         colour.a = opacity.ink;
-        canvas.SmallText(std::floor(x), 1, size, colour, text.c_str());
+        ink.SmallText(std::floor(x), 1, colour, text);
     };
     const std::string left = std::to_string(leftScore);
     const std::string format = target ? "FT" + std::to_string(target) : "-";
     const std::string right = std::to_string(rightScore);
-    const float leftWidth = recomp::text::SmallTextWidth(left.c_str(), size);
-    const float formatWidth = recomp::text::SmallTextWidth(format.c_str(), size);
-    const float rightWidth = recomp::text::SmallTextWidth(right.c_str(), size);
+    const float leftWidth = ink.SmallTextWidth(left);
+    const float formatWidth = ink.SmallTextWidth(format);
+    const float rightWidth = ink.SmallTextWidth(right);
     const float centre = (W - formatWidth) / 2.0f;
     const float leftAt = centre - 6 - leftWidth;
     const float rightAt = centre + formatWidth + 6;
@@ -42,25 +41,23 @@ std::pair<int, int> DrawSetStrip(uint32_t *px, int W, int H, const HudOpacity &o
         if (names[side].empty()) {
             continue;
         }
-        shown[side] = names[side];
         const float space = side == 0 ? leftAt - 12 : W - rightAt - rightWidth - 12;
-        shown[side].resize(recomp::text::Bytes(shown[side].data(), shown[side].size(),
-                                               static_cast<size_t>(std::max(0.0f, space) / recomp::text::kSmallCharWidth)));
-        const float width = recomp::text::SmallTextWidth(shown[side].c_str(), size);
+        shown[side] = ink.Cut(names[side], space);
+        const float width = ink.SmallTextWidth(shown[side]);
         nameX[side] = side == 0 ? leftAt - 9 - width : rightAt + rightWidth + 9;
         stripLeft = std::min(stripLeft, nameX[side]);
         stripRight = std::max(stripRight, nameX[side] + width);
     }
     const int x0 = std::max(0, static_cast<int>(std::floor(stripLeft)) - 3);
     const int x1 = std::min(W, static_cast<int>(std::ceil(stripRight)) + 3);
-    canvas.Fill(x0, 0, x1 - x0, kHeight, {20, 22, 30, opacity.panel});
+    ink.Box(x0, 0, x1 - x0, kHeight, opacity.panel);
     smallText(leftAt, left, {0, 220, 220, 255});
     smallText(centre, format, {255, 210, 80, 255});
     smallText(rightAt, right, {0, 220, 220, 255});
     for (int side = 0; side < 2; ++side) {
         if (!shown[side].empty()) smallText(nameX[side], shown[side], {255, 255, 255, 255});
     }
-    if (panels) panels->push_back({x0, 0, x1 - x0, kHeight});
+    if (panels) panels->push_back({x0, 0, x1 - x0, static_cast<int>(kHeight)});
     return {x0, x1};
 }
 
@@ -145,6 +142,27 @@ std::vector<HudPanel> HudPanels(int width, int height) {
         panels.push_back(std::move(panel));
     }
     return panels;
+}
+
+void DrawHud(const arcaderecomp::Ink &ink, std::vector<SDL_Rect> *panels, unsigned parts, const HudOpacity &opacity) {
+    if (!ink.over) {
+        DrawHud(ink.pixels, ink.width, ink.height, panels, parts, &opacity);
+        return;
+    }
+    // (each line where HudPanels has it)
+    const float across = static_cast<float>(ink.width), down = static_cast<float>(ink.height);
+    for (const cps2recomp::HudLine &line : parts & kHudText ? cps2recomp::Hud() : std::vector<cps2recomp::HudLine>{}) {
+        const std::string text = arcaderecomp::ReadoutLine(recomp::Tr(line.text.c_str()));
+        if (text.empty()) {
+            continue;
+        }
+        const float w = ink.TextWidth(text) + 6, h = 14, at = line.x * across;
+        if (w <= across) {
+            const float x = std::clamp(line.align < 0 ? at : line.align > 0 ? at - w : at - w / 2, 0.0f, across - w), y = std::clamp(line.y * down, 0.0f, down - h);
+            ink.Box(x, y + 1, w, h - 2, opacity.panel);
+            ink.Text(x + 3, y + 3, {line.r, line.g, line.b, opacity.ink}, text);
+        }
+    }
 }
 
 void DrawHud(uint32_t *pixels, int width, int height, std::vector<SDL_Rect> *panels, unsigned parts, const HudOpacity *opacity) {

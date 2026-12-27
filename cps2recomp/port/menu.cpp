@@ -7,9 +7,11 @@
 #include <cstring>
 
 #include "../recomp-common/menu_layout.h"
+#include "../recomp-common/i18n.h"
 #include "../recomp-common/icon.h"
 #include "../assets/icon/icon_png.h"
 #include "menu_font.h"
+#include "shading.h"
 
 #include "../machine/machine.h"
 #include "../runtime/game.h"
@@ -38,6 +40,9 @@ namespace {
         }
         if (category == "Online") {
             return name == "online_first_to"; // (beside Host a match; the rest: the launcher and the match's menu)
+        }
+        if (name == "display_shader") {
+            return Shading::Beside(); // (a package without librashader draws none: no choice that does nothing)
         }
         for (const char *one : {"socd", "slowdown", "hidden_characters", "skip_intro", "keyboard_only", "export_svg", "window_size",
                                 "display_vsync", "display_borderless", "display_drawn", "video_size", "video_replay", "scene_clip_length",
@@ -79,6 +84,19 @@ bool InGameMenuRow(const cps2recomp::Feature &feature) {
     return InGameMenu(feature);
 }
 
+namespace {
+    // (the hint line's names for the keys; a controller's buttons are shown as they look instead while one is used,
+    // pad_look.h, but by the dot font's menu, which has the names of both)
+    void NameButtons(recomp::MenuConfig &config) {
+        const bool page = menu_font::Text() != nullptr;
+        config.confirmName = page ? "Enter" : recomp::sdl::kConfirmName;
+        config.closeName = recomp::sdl::kCloseName;
+        config.tabsName = page ? "Q / E" : recomp::sdl::kTabsName;
+        config.backName = page ? "Backspace" : recomp::sdl::kBackName;
+        config.hotkeyName = page ? "H" : recomp::sdl::kHotkeyName;
+    }
+} // namespace
+
 // (what a row of the board's settings adds to its description: when it is taken)
 constexpr const char *kBoardWhen = "Taken when the board starts: Reset game (or quitting and starting the game again) puts it in.";
 
@@ -105,14 +123,12 @@ void Menu::OpenOnline(Online online) {
     config.setValue = std::move(online.setValue);
     config.muted = [this] { return muted; };
     config.setMuted = [this](bool to) { muted = to; };
-    config.confirmName = recomp::sdl::kConfirmName;
-    config.closeName = recomp::sdl::kCloseName;
-    config.tabsName = recomp::sdl::kTabsName;
+    NameButtons(config);
     config.title = title;
-    config.backName = recomp::sdl::kBackName;
     m_onlineMenu = recomp::Menu();
     m_onlineMenu.SetFont(menu_font::Text());
     m_onlineMenu.SetCompact(m_menu.Compact()); // (the CRT look on a CRT or where chosen: drawn on the game's own picture then)
+    m_onlineMenu.SetPad(m_pad);
     m_onlineMenu.Configure(std::move(config));
     m_onlineMenu.Open();
     m_online = true;
@@ -373,11 +389,8 @@ void Menu::Configure(bool withStates) {
             return feature < defaults.size() ? defaults[feature] : 0;
         };
     }
-    config.confirmName = recomp::sdl::kConfirmName;
-    config.closeName = recomp::sdl::kCloseName;
-    config.tabsName = recomp::sdl::kTabsName;
+    NameButtons(config);
     config.title = title;
-    config.backName = recomp::sdl::kBackName;
     // (the icon at the command row's left: assets/icon)
     static const recomp::MenuIcon icon = recomp::sdl::MenuIconOf(kIconPng, kIconPngSize);
     config.icon = icon;
@@ -385,7 +398,6 @@ void Menu::Configure(bool withStates) {
     LoadHotkeys();
     if (kHotkeys) {
         config.hotkey = [this](size_t feature) { return feature < m_ids.size() ? m_hotkeys.Of(m_ids[feature]).Name() : std::string(); };
-        config.hotkeyName = recomp::sdl::kHotkeyName;
     }
     m_menu.Configure(std::move(config));
     m_configured = true;
@@ -524,6 +536,15 @@ Menu::Action Menu::Act(const recomp::Menu::Chosen &chosen) {
                                       : Action::None;
     default: return Action::None;
     }
+}
+
+std::string Menu::ButtonName(recomp::MenuPad::Button button) const {
+    if (m_online || m_configured || m_pad) {
+        return Shown().ButtonName(button);
+    }
+    recomp::MenuConfig names; // (the menu was not open yet)
+    NameButtons(names);
+    return recomp::Tr(button == recomp::MenuPad::Back ? names.backName : names.confirmName);
 }
 
 } // namespace port

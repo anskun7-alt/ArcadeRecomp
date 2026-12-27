@@ -68,6 +68,28 @@ inline void Ring(const Canvas &canvas, float x, float y, float w, float h, float
     canvas.Fill(x + w - t, y + t, t, h - 2 * t, c);
 }
 
+// (ArcadeRecomp) Arcade Games' slanted AG, 47 * s wide and 27 * s high from x, y: the launcher's points
+// (neogeo-launcher/src/arcade_look.cpp, ag_mark)
+inline void AgMark(const Canvas &canvas, float x, float y, float s, Color c) {
+    const auto part = [&](float px, float py, float w, float h, float slant) {
+        const float top = y + (py - 22) * s;
+        for (float row = std::round(top); row < std::round(top + h * s); row++) {
+            const float l = x + (px - 18 - slant * std::clamp((row + 0.5f - top) / (h * s), 0.0f, 1.0f)) * s, r = l + w * s;
+            Color edge = c;
+            canvas.Fill(std::floor(l) + 1, row, std::floor(r) - std::floor(l) - 1, 1, edge);
+            edge.a = static_cast<uint8_t>(255 * (std::floor(l) + 1 - l));
+            canvas.Fill(std::floor(l), row, 1, 1, edge);
+            edge.a = static_cast<uint8_t>(255 * (r - std::floor(r)));
+            canvas.Fill(std::floor(r), row, 1, 1, edge);
+        }
+    };
+    part(34, 22, 7, 27, 16);
+    const float bars[][4] = {{36, 22, 6, 27}, {29, 38, 9, 5}, {45, 22, 20, 6}, {45, 22, 6, 27}, {41, 43, 19, 6}, {51, 33, 11, 5}, {56, 33, 6, 16}};
+    for (const auto &bar : bars) {
+        part(bar[0], bar[1], bar[2], bar[3], bar[3] * 0.2f);
+    }
+}
+
 // Text in the host's font or the dot font: sizes are the dot font's dots (a capital is 7 of them)
 struct Type {
     const Canvas &canvas;
@@ -293,19 +315,20 @@ inline Look CrtLook(int width, int height) {
     look.tabsHeight = 16 * u;
     look.footHeight = 13 * u;
     look.shade = {0, 0, 0, 110};
-    look.panel = {16, 24, 74, 255}; // (navy: a white field blooms on a CRT)
-    look.strip = {27, 38, 104, 255};
-    look.line = {44, 58, 150, 255};
-    look.textColor = {244, 244, 244, 255};
-    look.dim = {143, 155, 214, 255};
-    look.accent = {255, 210, 63, 255};
-    look.onAccent = {16, 24, 74, 255};
-    look.value = {127, 227, 255, 255};
-    look.changed = {255, 210, 63, 255};
-    look.danger = {255, 154, 138, 255};
-    look.dangerFill = {150, 40, 32, 255};
-    look.focusFill = {255, 210, 63, 255};
-    look.pane = {16, 24, 74, 255};
+    // (ArcadeRecomp: the window look's jade and red, as in the launcher: dark, since a white field blooms on a CRT)
+    look.panel = {14, 23, 19, 255};
+    look.strip = {21, 34, 28, 255};
+    look.line = {55, 74, 65, 255};
+    look.textColor = {226, 235, 230, 255};
+    look.dim = {160, 180, 169, 255};
+    look.accent = {243, 51, 64, 255};
+    look.onAccent = {0, 0, 0, 255};
+    look.value = {110, 231, 160, 255};
+    look.changed = {243, 51, 64, 255};
+    look.danger = {255, 128, 132, 255};
+    look.dangerFill = {122, 22, 34, 255};
+    look.focusFill = {243, 51, 64, 255};
+    look.pane = {14, 23, 19, 255};
     return look;
 }
 

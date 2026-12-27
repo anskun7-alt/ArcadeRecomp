@@ -15,7 +15,8 @@ small_titles = {  # the red line above a chapter's title
     "Developer setup": "Windows build / UCRT64", "First assignment: repeat play": "Test plan / 04A.1-B",
     "How ZIP-only play works": "Code map / Offline pilot", "Next games and automatic setup": "Implementation / 04A.1-C to H",
     "Launcher and design backlog": "Design / Original task references", "Multiplayer and release gates": "Validation / Approval required",
-    "Every machine in one launcher": "Machines / New in 1.6", "The main goal: one engine for every game": "Direction / M1 to M8 / New in 1.6",
+    "Every machine in one launcher": "Machines / New in 1.6", "Engines that still need our menu and look": "Request / For Yuri / New in 1.8",
+    "The main goal: one engine for every game": "Direction / M1 to M8 / New in 1.6",
     "Speed plan": "Optimization / S1 to S7 / New in 1.6", "Size plan": "Size management / Z1 to Z6 / New in 1.6"}
 
 def anchor(title):

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 namespace port {
@@ -259,7 +260,7 @@ bool Presenter::OpenShaded(SDL_Window *window, const std::string &preset, std::s
 
 bool Presenter::Open(SDL_Window *window, bool gpu, std::string &error) {
     m_window = window;
-    if (gpu && OpenGpu(window, error)) {
+    if (gpu && !getenv("AG_TEST_WINDOW") && OpenGpu(window, error)) { // (tests: KeepShown)
         return true;
     }
     m_renderer = SDL_CreateRenderer(window, nullptr);
@@ -746,6 +747,21 @@ bool Presenter::ShowDrawn(const std::function<SDL_GPUTexture *(SDL_GPUCommandBuf
     return true;
 }
 
+// (ArcadeRecomp, for tests: AG_TEST_WINDOW=NAME@FROM-TO/STEP: what the window shows, its pictures from FROM to TO, one in STEP,
+// kept as NAME_n.bmp; the window is then drawn with SDL's renderer, which can be read)
+static const char *const kKept = getenv("AG_TEST_WINDOW");
+static void KeepShown(SDL_Renderer *renderer) {
+    static int shown = 0, from = 0, to = 0, step = 1;
+    const char *at = kKept ? strrchr(kKept, '@') : nullptr;
+    if (!at || (!shown++ && sscanf(at, "@%d-%d/%d", &from, &to, &step) != 3) || shown < from || shown > to || (shown - from) % std::max(1, step)) {
+        return;
+    }
+    if (SDL_Surface *picture = SDL_RenderReadPixels(renderer, nullptr)) {
+        SDL_SaveBMP(picture, (std::string(kKept, at) + "_" + std::to_string(shown) + ".bmp").c_str());
+        SDL_DestroySurface(picture);
+    }
+}
+
 void Presenter::Show(const uint32_t *pixels, int width, int height, const SDL_FRect &where, const Zoomed *zoomed, bool shade) {
     if (m_shading) {
         // Zoomed, the preset draws the whole picture and the camera closes in on what it drew, scanlines and all,
@@ -824,7 +840,10 @@ void Presenter::Show(const uint32_t *pixels, int width, int height, const SDL_FR
         }
     };
     // (the overlay over all of it: SetOverlay)
-    auto overlay = [&] { RenderLayer(m_overlay); };
+    auto overlay = [&] {
+        RenderLayer(m_overlay);
+        KeepShown(m_renderer);
+    };
     if (m_scaling == Scaling::Smooth) {
         // (blended all over: the picture as it is, fitted smoothly)
         SDL_SetTextureScaleMode(m_texture, SDL_SCALEMODE_LINEAR);

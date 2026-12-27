@@ -195,9 +195,19 @@ static void act_add(int kind, const char *name, uint32_t addr, uint32_t size, ui
     e->addr = addr; e->size = size; e->hash = hash;
 }
 
+/* ArcadeRecomp, the wider view: while a word of work RAM is held (ngl_hold_cell), its page counts as one with code, so
+   that every write to it is reported here */
+void recomp_hold_page(bool on)
+{
+    static uint8_t was;
+    if (on) { was = ngl_code_page[0x10]; ngl_code_page[0x10] = 1; }
+    else ngl_code_page[0x10] = was;
+}
+
 void ngl_code_write(uint32_t a)
 {
     a &= 0x1FFFFF;
+    if (ngl_hold_cell && (a & ~1u) == ngl_hold_cell) { ngl_hold_hit = true; ngl_seg_request_break(); }
     if (!fnmap || !code_bit(a)) return;
 #ifdef NGL_STATIC_CALLBACKS
     callback_map_version++;
@@ -610,6 +620,25 @@ void recomp_line_begin(void)
     reset_deficit = 0;
 }
 void recomp_set_overshoot(int c) { line_target = ng_cycles - c; }
+
+/* ArcadeRecomp, the wider view: is the game only waiting for its next interrupt? Asked at the end of every line of a quiet
+   run (anew: its first). It is if for three lines all registers stayed the same, with the program about the same place */
+bool recomp_waits(bool anew)
+{
+    static ng_cpu_t was; static int same;
+    const bool still = !memcmp(was.d, CPU.d, sizeof was.d) && !memcmp(was.a, CPU.a, sizeof was.a) && was.s == CPU.s
+                       && ((CPU.pc - was.pc + 64) & 0xFFFFFF) <= 128;
+    same = anew || !still ? 0 : same + 1;
+    was = CPU;
+    return enabled && (CPU.stopped || same >= 3);
+}
+/* a line of such waiting is over */
+void recomp_skip_line(void)
+{
+    const int over = recomp_overshoot();
+    recomp_line_begin();
+    ng_cycles = line_target + over;
+}
 
 /* ---------- RAM code modules ---------------------------------------------------
  * Code that games copy into work RAM at runtime (World Heroes 2 / Thrash Rally: hooks at $10E900/$10EA00,
