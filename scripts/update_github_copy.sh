@@ -16,8 +16,7 @@ for p in cps2recomp neogeo-launcher; do
       && tar -cf - -T "$OUT/.list" ) | tar -xf - -C "$OUT/$p"
 done
 rm -f "$OUT/.list"
-cp -r scripts service share_files "$OUT/"
-rm -rf "$OUT"/service/node_modules "$OUT"/service/.wrangler "$OUT"/service/.dev.vars
+cp -r scripts share_files "$OUT/"
 mkdir -p "$OUT/patches"
 cp patches/cps2recomp_arcaderecomp.patch patches/neogeo-launcher_online_play.patch "$OUT/patches/"
 
