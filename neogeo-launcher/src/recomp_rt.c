@@ -377,6 +377,45 @@ static void *lib_sym(void *lib, const char *name)
 static char load_error[256];
 const char *recomp_load_error(void) { return load_error; }
 
+/* the limits of the game itself (recomp_rt.h) */
+static int *lib_limits;
+static uint32_t lib_limits_table;
+static const unsigned *lib_limits_cells;       /* the table's @camera: where it stops, where it is; @hold: group, first object, offset of the next, routine */
+bool ngl_limits_there(void) { return lib_limits != NULL; }
+uint32_t ngl_limits_signature(void) { return lib_limits ? lib_limits_table : 0; }
+static uint32_t work_ram(uint32_t a) { const uint8_t *p = &ng->ram[0x100000 | (a & 0xFFFE)]; return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+bool ngl_limits_camera(int *stop, int *left)
+{
+    if (!lib_limits_cells || !lib_limits_cells[0]) return false;
+    *stop = (int)(work_ram(lib_limits_cells[0]) >> 16);
+    *left = *stop - (int)(work_ram(lib_limits_cells[1]) >> 16);
+    return true;
+}
+/* is an object with this routine in the game's list? (Metal Slug 5's canoe: beside it is only water) */
+static bool limits_held(void)
+{
+    const unsigned *c = lib_limits_cells;
+    if (!c || !c[3]) return false;
+    uint32_t at = c[3];
+    for (int n = 0; n < 256; n++) {
+        if (work_ram(at) == c[5]) return true;
+        at = work_ram(at + c[4]) & 0xFFFFFF;
+        if (at < 0x100000 || at > 0x10FFFC || at == c[3]) break;
+    }
+    return false;
+}
+void ngl_limits_set(const int margin[NGL_LIMITS])
+{
+    if (!lib_limits) return;
+    memcpy(lib_limits, margin, NGL_LIMITS * sizeof *margin);
+    if (limits_held()) lib_limits[2 * lib_limits_cells[2]] = lib_limits[2 * lib_limits_cells[2] + 1] = 0;
+}
+void ngl_limits_get(int margin[NGL_LIMITS])
+{
+    if (lib_limits) memcpy(margin, lib_limits, NGL_LIMITS * sizeof *margin);
+    else memset(margin, 0, NGL_LIMITS * sizeof *margin);
+}
+
 bool recomp_load_library(const char *path)
 {
     snprintf(lib_folder, sizeof lib_folder, "%s", path);
@@ -433,6 +472,10 @@ bool recomp_load_library(const char *path)
     /* static Z80 table of the cartridge (tools/recomp_z80.py), if the library has one */
     sound_set_z80_game((const Z80GameTable *)lib_sym(lib, "ngl_z80_game"));
     modules = m; nmodules = *n;
+    lib_limits = (int *)lib_sym(lib, "ngl_limits");
+    const unsigned *table = lib_sym(lib, "ngl_limits_table");
+    lib_limits_table = table ? *table : 0;
+    lib_limits_cells = lib_sym(lib, "ngl_limits_cells");
 #ifdef NGL_STATIC_CALLBACKS
     callback_map_version++;
 #endif
@@ -620,6 +663,25 @@ void recomp_line_begin(void)
     reset_deficit = 0;
 }
 void recomp_set_overshoot(int c) { line_target = ng_cycles - c; }
+
+/* ArcadeRecomp, the wider view: is the game only waiting for its next interrupt? Asked at the end of every line of a quiet
+   run (anew: its first). It is if for three lines all registers stayed the same, with the program about the same place */
+bool recomp_waits(bool anew)
+{
+    static ng_cpu_t was; static int same;
+    const bool still = !memcmp(was.d, CPU.d, sizeof was.d) && !memcmp(was.a, CPU.a, sizeof was.a) && was.s == CPU.s
+                       && ((CPU.pc - was.pc + 64) & 0xFFFFFF) <= 128;
+    same = anew || !still ? 0 : same + 1;
+    was = CPU;
+    return enabled && (CPU.stopped || same >= 3);
+}
+/* a line of such waiting is over */
+void recomp_skip_line(void)
+{
+    const int over = recomp_overshoot();
+    recomp_line_begin();
+    ng_cycles = line_target + over;
+}
 
 /* ---------- RAM code modules ---------------------------------------------------
  * Code that games copy into work RAM at runtime (World Heroes 2 / Thrash Rally: hooks at $10E900/$10EA00,

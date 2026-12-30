@@ -60,6 +60,7 @@ void Menu::DrawPage(uint32_t *pixels, int width, int height) const {
     const float widest = tabsOver ? std::clamp(need, 780 * u, 960 * u) : 960 * u;
     const float pw = tiny ? static_cast<float>(width) : std::round(std::min(static_cast<float>(width), widest)), ph = static_cast<float>(height), px = 0, py = 0;
     const float in = S(0, 12), over = S(0, 7), right = px + pw - in, bottom = py + ph - over; // (what a monitor may hide)
+    m_panelLeft = px, m_panelRight = px + pw, m_panelTop = py, m_panelBottom = py + ph; // (a click beside it: back to the game)
     canvas.Fill(0, 0, static_cast<float>(width), static_cast<float>(height), look.shade);
     canvas.Fill(px, py, pw, ph, {look.panel.r, look.panel.g, look.panel.b, 255});
     canvas.Fill(px + pw, py, hair, ph, look.line);

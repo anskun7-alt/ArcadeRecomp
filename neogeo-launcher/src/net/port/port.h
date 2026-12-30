@@ -41,6 +41,7 @@ struct Port {
     bool onlineGameChanged = false;
     bool startedAtTitle = false;
     bool foreign = false; // (the next state put back is another machine's: ngl_net.cpp)
+    bool soonShown = false; // (said by netplay.cpp for the wide picture of Capcom games; nobody asks here)
 
     struct ConfirmedFrame {
         const uint16_t *pads;

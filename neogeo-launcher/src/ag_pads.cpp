@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ag_pads.h"
+#include "ag_ways.h"
 #include "ag_keyboards.h"
 #include "devices.h"
 #include <SDL_syswm.h>
@@ -39,7 +40,7 @@ bool event(const SDL_Event &e) { return ngl_devices_event(&e); }
 
 void update()
 {
-    ngl_devices_test_frame((long)(SDL_GetTicks() / 16));
+    ngl_devices_test_frame(test_frame >= 0 ? test_frame : (long)(SDL_GetTicks() / 16));
     if (from_behind) {   /* (SDL knows only the keys of its own windows) */
         all = ag::keyboards::loose();
         for (const auto &d : ag::keyboards::devices()) for (size_t k = 0; k < all.size(); k++) all[k] |= d.down[k];
@@ -89,57 +90,75 @@ void rumble(int player, uint16_t strong, uint16_t weak)
     if (c[player]) SDL_GameControllerRumble(c[player], strong, weak, 1000);
 }
 
-Pad hands(int player, const Keymap (&layout)[2], const unsigned char *typed)
+/* a key of this line is down, and it is this player's */
+static bool pressed(const Controls &all_of, const Control &c, const unsigned char *k, int half, int beside)
 {
-    Pad p = now[player];
+    const SDL_Scancode key = c.key[half];
+    if (!key || !k[key]) return false;
+    if (beside >= 0) for (const auto &o : all_of) if (o.key[beside] == key) return false;
+    return true;
+}
+Pad hands(int player, const Controls &controls, int beside, const unsigned char *typed)
+{
+    const Pad &is = now[player];
+    Pad p = is;
     int half = player;
     const unsigned char *k = typed ? typed : keys(player, half);
-    if (half > 1) return p;
-    const Keymap &m = layout[half];
-    for (int b = 0; b < 16; b++) if (m.button[b] && k[m.button[b]]) p.held |= 1u << b;
-    for (int s = 0; s < 2; s++) {
-        auto on = [&](int way) { return m.stick[s][way] && k[m.stick[s][way]] ? 32767 : 0; };
-        const int y = on(1) - on(0), x = on(3) - on(2);
-        if (x) p.stick[s][0] = (int16_t)x;
-        if (y) p.stick[s][1] = (int16_t)y;
+    uint32_t known = 0;                          /* what the game has, and what does something here */
+    for (const auto &c : controls) {
+        if (c.to < kButtons) known |= 1u << c.to;
+        if (c.pad[player] >= 0) known |= 1u << c.pad[player];
     }
-    for (int t = 0; t < 2; t++) if (p.on(t ? R2 : L2) && !now[player].on(t ? R2 : L2)) p.trigger[t] = 255;
+    p.held &= ~known;
+    int force[2] = {}, way[2][4] = {};
+    for (const auto &c : controls) {
+        const int b = c.pad[player];
+        const bool key = pressed(controls, c, k, half, beside), button = b >= 0 && is.on(b);
+        if (c.to >= STICK) { way[(c.to - STICK) / 4][(c.to - STICK) % 4] |= key || button; continue; }
+        if (key || button) p.held |= 1u << c.to;
+        if (c.to == L2 || c.to == R2) force[c.to == R2] = std::max(force[c.to == R2], key ? 255 : b == L2 ? is.trigger[0] : b == R2 ? is.trigger[1] : button ? 255 : 0);
+    }
+    for (int t = 0; t < 2; t++) if (known >> (t ? R2 : L2) & 1) p.trigger[t] = (uint8_t)force[t];
+    // never two opposite ways at once, the one pressed last counts (ag_ways.h)
+    static AgWays cross[kPlayers], by_keys[kPlayers][2];
+    p.held = ag_ways(&cross[player], p.held, UP);
+    for (int s = 0; s < 2; s++) {
+        const unsigned w = ag_ways(&by_keys[player][s], (unsigned)(way[s][0] | way[s][1] << 1 | way[s][2] << 2 | way[s][3] << 3), 0);
+        const int x = (int)(w >> 3 & 1) - (int)(w >> 2 & 1), y = (int)(w >> 1 & 1) - (int)(w & 1);
+        if (x) p.stick[s][0] = (int16_t)(x * 32767);
+        if (y) p.stick[s][1] = (int16_t)(y * 32767);
+    }
     return p;
 }
+bool uses(const Controls &controls, SDL_Scancode key)
+{
+    for (const auto &c : controls) for (const auto k : c.key) if (k == key) return true;
+    return false;
+}
 
-/* Keys: arrows and A S D / Z X C for player 1, I J K L and F G H / V B N for player 2, on one keyboard; start 1 2 3 4,
-   coin 5 6 7 8. With two sticks the second one is W S A D (T G F H) and the buttons are the lower row. */
-uint16_t cabinet(int player, int has)
+uint16_t cabinet(int player, int has, const Controls &controls)
 {
     uint16_t v = 0;
     auto set = [&v](int bit, bool on) { if (on) v |= (uint16_t)(1u << bit); };
-    // a cabinet's stick cannot be pushed both ways at once, and some games go wrong when it is
-    auto one_way = [&v, has]() {
-        for (int at : { (int)CUP, (int)CLEFT, CB1 + 4, CB1 + 6 }) if ((at < CB1 || has & TWO_STICKS) && (v >> at & 3) == 3) v &= (uint16_t)~(3u << at);
-        return v;
-    };
     const Pad &p = now[player];
-    static const Button four[8] = { SOUTH, EAST, WEST, NORTH, L1, R1, L2, R2 }, six[8] = { WEST, NORTH, R1, SOUTH, EAST, R2, L1, L2 };   /* (six: punches above kicks) */
-    for (int i = 0; i < 4; i++) set(CUP + i, p.way(UP + i));
-    if (has & TWO_STICKS) {
-        for (int i = 0; i < 4; i++) set(CB1 + i, p.on(four[i]) || (i < 2 && p.on(i ? R1 : L1)) || (i > 1 && p.on(i == 3 ? R2 : L2)));
-        set(CB1 + 4, p.stick[1][1] < -16000); set(CB1 + 5, p.stick[1][1] > 16000); set(CB1 + 6, p.stick[1][0] < -16000); set(CB1 + 7, p.stick[1][0] > 16000);
-    } else for (int i = 0; i < 8; i++) set(CB1 + i, p.on((has & SIX_BUTTONS ? six : four)[i]));
-    set(CSTART, p.on(START)); set(CCOIN, p.on(SELECT));
-
     int half = 0;
     const unsigned char *k = keys(player, half);
-    set(CSTART, k[SDL_SCANCODE_1 + half]); set(CCOIN, k[SDL_SCANCODE_5 + half]);
-    if (half > 1) return one_way();
-    static const SDL_Scancode way[2][4] = { { SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT }, { SDL_SCANCODE_I, SDL_SCANCODE_K, SDL_SCANCODE_J, SDL_SCANCODE_L } },
-        second[2][4] = { { SDL_SCANCODE_W, SDL_SCANCODE_S, SDL_SCANCODE_A, SDL_SCANCODE_D }, { SDL_SCANCODE_T, SDL_SCANCODE_G, SDL_SCANCODE_F, SDL_SCANCODE_H } },
-        rows[2][8] = { { SDL_SCANCODE_A, SDL_SCANCODE_S, SDL_SCANCODE_D, SDL_SCANCODE_Z, SDL_SCANCODE_X, SDL_SCANCODE_C, SDL_SCANCODE_Q, SDL_SCANCODE_W },
-                       { SDL_SCANCODE_F, SDL_SCANCODE_G, SDL_SCANCODE_H, SDL_SCANCODE_V, SDL_SCANCODE_B, SDL_SCANCODE_N, SDL_SCANCODE_R, SDL_SCANCODE_T } };
-    for (int i = 0; i < 4; i++) set(CUP + i, k[way[half][i]]);
-    if (has & TWO_STICKS) {
-        for (int i = 0; i < 3; i++) set(CB1 + i, k[rows[half][3 + i]]);
-        for (int i = 0; i < 4; i++) set(CB1 + 4 + i, k[second[half][i]]);
-    } else for (int i = 0; i < 8; i++) set(CB1 + i, k[rows[half][i]]);
-    return one_way();
+    uint32_t busy = 0;
+    for (const auto &c : controls) {
+        const int b = c.pad[player];
+        if (b >= 0) busy |= 1u << b;
+        set(c.to, (b >= 0 && p.on(b)) || pressed(controls, c, k, half, -1));
+    }
+    const int x = p.stick[0][0], y = p.stick[0][1];
+    set(CUP, y < -16000); set(CDOWN, y > 16000); set(CLEFT, x < -16000); set(CRIGHT, x > 16000);
+    if (has & TWO_STICKS) {                      /* (both thumbs are on the sticks: the buttons at the front, and those above do the same) */
+        static const Button also[4] = { SOUTH, EAST, WEST, NORTH };
+        for (int i = 0; i < 4; i++) set(CB1 + i, !(busy >> also[i] & 1) && p.on(also[i]));
+        set(CB1 + 4, p.stick[1][1] < -16000); set(CB1 + 5, p.stick[1][1] > 16000); set(CB1 + 6, p.stick[1][0] < -16000); set(CB1 + 7, p.stick[1][0] > 16000);
+    }
+    // a cabinet's stick cannot be pushed both ways at once, and some games go wrong when it is: the one pressed last counts (ag_ways.h)
+    static AgWays first[kPlayers], second[kPlayers];
+    v = (uint16_t)ag_ways(&first[player], v, CUP);
+    return has & TWO_STICKS ? (uint16_t)ag_ways(&second[player], v, CB1 + 4) : v;
 }
 }

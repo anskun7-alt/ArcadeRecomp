@@ -36,6 +36,26 @@ inline bool reserved(const std::string &name)
            n == "source" || n == "design" || n == ".git";
 }
 
+// The launcher's own folder, for a launcher that has said where it is (a function: it is asked, never kept). A player may well have
+// unpacked it below a folder named Backup or Build: the names on the way to it are not looked at, only those below it.
+inline std::string (*own_folder)() = nullptr;
+inline size_t own_names(const fs::path &path)
+{
+    if (!own_folder) return 0;
+    const auto own = fs::u8path(own_folder()).lexically_normal();
+    if (key(own.root_path().generic_u8string()) != key(path.root_path().generic_u8string())) return 0;
+    size_t names = 0;
+    const auto on = path.relative_path();
+    auto its = on.begin();
+    for (const auto &part : own.relative_path()) {
+        if (part.empty()) continue; // (a slash at the end)
+        if (its == on.end() || key(its->u8string()) != key(part.u8string())) return 0;
+        ++its;
+        ++names;
+    }
+    return names;
+}
+
 // Never descend through a symbolic link or Windows directory junction.
 // Only the final games folder or its welcome file may be missing at startup.
 inline bool plain(const fs::path &p, bool mayCreate = false)
@@ -70,9 +90,11 @@ inline std::string checked(const std::string &raw, bool mayCreate = false)
         while (path != path.root_path() && !path.has_filename()) path = path.parent_path();
         if (path == path.root_path()) return {};
         // Reject traversal before normalizing. Check names before even probing a protected folder.
+        const size_t own = own_names(path);
+        size_t at = 0;
         for (const auto &part : path.relative_path()) {
             const auto n = part.u8string();
-            if (n == ".." || reserved(n)) return {};
+            if (n == ".." || (at++ >= own && reserved(n))) return {};
 #ifdef _WIN32
             if (!n.empty() && n != "." && (n.back() == '.' || n.back() == ' ' || n.find(':') != std::string::npos)) return {};
 #endif
@@ -81,15 +103,17 @@ inline std::string checked(const std::string &raw, bool mayCreate = false)
         while (path != path.root_path() && !path.has_filename()) path = path.parent_path();
         if (path == path.root_path()) return {};
         auto prefix = path.root_path();
+        at = 0;
         for (const auto &part : path.relative_path()) {
             prefix /= part;
+            const bool mine = at++ < own;
             if (!plain(prefix, mayCreate && prefix == path)) return {};
 #ifdef _WIN32
             // An 8.3 alias must not bypass the protected-directory check.
             if (part.native().find(L'~') != std::wstring::npos) {
                 wchar_t full[1024];
                 DWORD count = GetLongPathNameW(prefix.c_str(), full, 1024);
-                if (!count || count >= 1024 || reserved(fs::path(full).filename().u8string())) return {};
+                if (!count || count >= 1024 || (!mine && reserved(fs::path(full).filename().u8string()))) return {};
             }
 #endif
         }

@@ -48,16 +48,20 @@ void ag_mark(ImDrawList *dl, ImVec2 at, float s, ImU32 col);   /* the slanted AG
 std::string nice(const std::string &label);
 /* a message: one written as a sentence stays as it is, one in capitals goes through nice() */
 std::string message(const std::string &text);
-/* a message over a running game: in the middle, near the bottom of the window (at, size), as every engine of ours has it (the
-   Capcom games': cps2recomp/port/over_game.h, Note) */
-void note(ImDrawList *dl, ImVec2 at, ImVec2 size, float s, const std::string &t);
+/* A message, in the launcher and over every running game alike (the Capcom games': cps2recomp/port/over_game.h, Note): a card near
+   the bottom of (at, size), with a round mark for its kind. "What it is. More about it.": the first sentence is its title. Buttons
+   and keys in it are written as in keys(). age, left: the ms since it came, and until it goes. true: it moves, draw it again soon */
+enum class Mark { SAY, GOOD, BUSY, BAD };
+Mark mark_of(const std::string &text);       /* its kind, told by its words */
+Uint32 note_ms(const std::string &text);     /* how long it takes to read */
+bool note(ImDrawList *dl, ImVec2 at, ImVec2 size, float s, const std::string &text, Uint32 age, Uint32 left);
 
 /* a controller's button as it looks: "A" or "Cross" round and in its colour, "LB" or "Start" as a cap, "RS" the right
    stick, "<>" and "^v" the directions of the D-pad. h: how high; its width is pad_w */
 extern bool plain_buttons;               /* the controller used has no colours on its A, B, X and Y (Nintendo's) */
 float pad_w(const std::string &name, float h);
 void pad(ImDrawList *dl, const std::string &name, float x, float y, float h);
-/* a line of text with such buttons in it: "{A} play     {B} back" */
+/* a line of text with such buttons in it: "{A} play     {B} back"; and with a key of the keyboard: "{key:F1} menu" */
 float keys_w(ImFont *f, float size, const std::string &t);
 void keys(ImDrawList *dl, ImFont *f, float size, float x, float y, ImU32 col, const std::string &t);
 /* the categories of a page while a controller is used: tabs in one row between the two buttons that go through them, as over the

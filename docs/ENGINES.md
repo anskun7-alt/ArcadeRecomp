@@ -35,6 +35,7 @@ engine fails.
 | DOS | a ZIP with DOS programs, `.dosz` | DOSBox Pure `9f829672` | GPL-2.0-or-later | 1.80 MB |
 | Sega 32X | `.32x` | BlastEm, as for the Mega Drive | | |
 | PC Engine CD | `.cue` `.chd` | Beetle PCE, as for the PC Engine | | |
+| Nintendo 64 | `.z64` `.n64` `.v64` | mupen64plus with GLideN64, as built for RMG 0.9.1 | GPL-3.0 | in `engines/n64`, see below |
 
 **What a file is.** A game is known by what is in its file, or by the ending. Atari 2600 games say nothing about themselves, and
 many other files end in `.bin` too: such a file is taken when you add it with "+ Add games", not when it only lies in the games
@@ -49,11 +50,20 @@ damaged or with a password gives a message and no game. A BIOS that lies beside 
 game is taken off the list, its unpacked copy goes and the player's file stays.
 
 **System files.** ColecoVision, Vectrex, 32X (three files), PC Engine CD and PlayStation 2 need a BIOS. None is in the package. The
-player adds their own like a game, under any name, also in a ZIP: it is known by its contents (`ag_bios.cpp`), and the tab "Missing" names the
+player adds their own like a game, under any name, also in a ZIP: it is known by its contents (`ag_bios.cpp`), and the tab "Not ready" names the
 file a game waits for. The others need none.
 
+**Nintendo 64.** mupen64plus is no library of the kind the others are: it runs a game until it ends and calls its parts for the
+picture, the sound and the controls. `ag_n64.cpp` is those parts, and gives the whole the plug of the other engines: the game
+runs on a stack of its own and comes back after each picture. GLideN64 draws straight into the window's own OpenGL, in the size
+of the window. GLideN64 can show more of a scene at both sides (PICTURE SHAPE, "Wider view", which a new player has from the
+start). What it leaves out there is done in `ag_n64_sides.cpp`: the sides are cleared before each picture, and a background put
+together from many small pieces goes over the whole width. A split screen gets the same for each player's part. Flat things such as energy and lap times stay in the middle. `ag_edges.cpp`
+finds the black lines that games leave around their picture for the frame of a television; they are not shown, and what was found
+is kept beside the game's saves (`edges.txt`). All this is only for the eye: the game runs the same with and without it, also in a match.
+
 **What was changed in an engine.** They are built as their makers publish them, but for what may not be passed on under our
-licence, and two faults:
+licence, two faults, and one wider picture:
 
 - Gearsystem: the extra sound chip of the Japanese Master System is silent, because the code that plays it may not be used
   commercially and our licence allows that to everybody. The few Japanese games with extra music play without that part.
@@ -62,6 +72,12 @@ licence, and two faults:
 - vecx: the Vectrex system ROM is not built in, the player's file is read. A saved game was written 8 bytes past its end on
   Windows and did not come back exactly: both are put right.
 - Virtual Jaguar: Atari's boot ROMs are empty, its own start is used.
+- PCSX ReARMed: Metal Slug X (the American disc) shows 53 columns more at each side. `ag_wide.c` draws the console's commands a
+  second time for the two sides, into memory of its own, and moves the numbers in the game's program that say where the screen ends,
+  in memory only and while it runs (`ag_wide_games.h`, made by `make_games.py`). What waits for the camera, and the lorries on
+  the train of mission 3, keep numbers of their own: with the wider ones the game waited for ever. Switched off, for every other game and in a match
+  the engine is as its makers built it. And it does not switch the sticks of a DualShock on by itself any more: Metal Slug X hears no
+  button at all with them on. The game does it, or the player (AG Menu, Controls, Controller).
 
 The patches are in `scripts/cores/`.
 
@@ -71,7 +87,6 @@ The patches are in `scripts/cores/`.
 |---|---|---|---|
 | Other arcade games | the ZIP as MAME names it | MAME 0.289 | GPL-2.0-or-later |
 | Wii, GameCube | `.iso` `.rvz` `.wbfs` `.gcm` `.wia` `.ciso` `.dol` | Dolphin 2612 | GPL-2.0-or-later |
-| Nintendo 64 | `.z64` `.n64` `.v64` | RMG 0.9.1 | GPL-3.0 |
 | Nintendo DS | `.nds` | melonDS 1.1 | GPL-3.0-or-later |
 | PSP | `.iso` `.cso` `.chd` `.pbp` | PPSSPP 2.0.2 | GPL-2.0-or-later |
 | Dreamcast | `.cdi` `.gdi` `.chd` | Flycast 2.7 | GPL-2.0-or-later |
@@ -103,11 +118,24 @@ their own has player 1's keys on it. The engines get it in their own ways:
 | Dolphin | from a controller server of the "DSU" kind on this PC, as it would read a phone (`ag_play.cpp`). A Wii game sees the controller chosen on the game's page |
 | PPSSPP | each window has one player. `cores/psp_pads.dll` lies beside it under the name of Windows' controller library (`pad_link.c`). It is ours; PPSSPP is unchanged. If it cannot be put there, the game still starts, and PPSSPP reads the controllers itself |
 | Flycast, PCSX2, ScummVM, openMSX | read the controllers themselves: Flycast the first four, PCSX2 the first two |
-| RMG | reads the first controller itself, in the standard layout, so every controller fits |
 | melonDS | reads the first controller itself, but knows only the numbers of its buttons, and those are not the same on every controller. The launcher writes the right ones into its settings before each start (`nds_buttons` in `ag_engines.cpp`). What a player chose in melonDS stays |
 
 The place of a button counts in a game, as on the original controller. On a Nintendo controller, where A and B are printed the
 other way round, the launcher's own menus go by what is printed.
+
+**Choosing keys and buttons.** AG Settings, Controls, "Keys and gamepads" has a page for every kind of game: Neo Geo, Capcom and the
+machines the player has games of come first, all others below. "Controls" in the options of one game is the same page for that game
+alone. What nobody chose there stays as it always was.
+
+| What | Where |
+|---|---|
+| The kinds of games, their buttons, the usual keys, what was chosen | `ag_buttons.h`; kept in `buttons.ini`, for Capcom games in `cps/`, where the games read it |
+| What melonDS, PCSX2 and Flycast get of it | `ag_program_buttons.h` writes it into their settings before each start. If nothing is chosen in the launcher, what a player set up in the program itself stays |
+| The pages | `controls_ui.cpp`. A page takes only the keys its program knows |
+| The test: all 43 machines, and what is written for the programs | `scripts/test_buttons.sh` |
+
+Not there: adventure games, MSX and DOS, which use the PC's own keyboard, and the buttons of a controller in Flycast, which has a
+page of its own for them (Tab while a game runs).
 
 Start and Back together leave a game. Our player, Neo Geo and Capcom games open the AG Menu, on Resume; for the other programs
 the launcher watches the two buttons and closes the game when they are held for 2 seconds.
@@ -130,6 +158,27 @@ one there is one AG Menu, one lobby and one page of settings for all of them, an
 written so that all engines can use it. Which programs still have a menu of their own, and what each one needs, is a list in the
 plan: [Engines that still need our menu and look](ALPHA-4-HANDOFF.md#engines-that-still-need-our-menu-and-look).
 
+## The settings of every console
+
+AG Settings, Consoles, has a page for each. What was chosen is kept in `consoles.ini`, under the machine's name; a setting nobody chose
+is not in it, and the engine stays as its makers, or we, set it up.
+
+| What | Where |
+|---|---|
+| Engines in our own player | say themselves what they have. The launcher asks them once (`arcade-launcher.exe --ag-core options`); `ag_options.cpp` has our words for them and what is left out |
+| The programs of their own | `ag_program_options.inc`, one line for each setting: the machine, the section and the name in the program's own settings file (or a word of its command line), our name for it, what it does, the usual value, and the values with our words. A line can say that a second setting has to go with it |
+| Writing them | `options::settle` before each start: the chosen ones go into the program's file, and what is no longer chosen goes back to usual. Which ones it wrote is kept beside that file (`.chosen.txt`), so what a player set up in the program itself stays. MAME, Dolphin and openMSX get them on the command line |
+| Shape and look of the picture in our player | `picture.txt` beside the console's saves, the same that the AG Menu writes |
+
+A new line needs the program's own name for the setting, looked up in its source or its settings file: a wrong name does nothing, and no
+program says so.
+
+## The guides
+
+`ag_guide.cpp` has a page for every console, always in the same order: what is needed, how to add it, what happens then (ready, first
+start, play, save, online), and what is good to know. `arcade-launcher.exe --ag-core guide` prints them all, and says which page
+lacks something.
+
 ## Online
 
 `ag_online.cpp` plays a match of two to four over the same rooms, codes and match service as the Neo Geo games. All PCs run the
@@ -149,6 +198,14 @@ page says why. The answer is kept with the checksum of the engine: a new engine 
 back by the same time, so it does not wait in every picture that follows. For the same reason the sound follows the pictures in
 a match: it is made up to half a percent longer or shorter. Alone, a game follows the sound card.
 
+**Nintendo 64** needs more than the 16 bits a player has in each picture: 14 buttons, and a stick with 15. So a side sends either its
+buttons or its stick, whichever has changed (`Wire` in `ag_n64.h`), and the game on that side gets its own player's the same way.
+`kWay` there goes up with every change that makes a game go another way: both sides need the same, and games are tried again.
+In a match nothing that a graphics card drew may come into the console's memory: another card, or a window of another shape, draws it
+a little differently, and the two games go apart. GLideN64 does it for some games whatever its settings say, because its own list
+(`GLideN64.custom.ini`) asks for it. So in a match `from_list` in `ag_n64.cpp` takes over that list without these lines, and `blind`
+in `ag_n64_sides.cpp` lets the engine read black, on every side alike. (Mario Kart 64 with a wide and a 4:3 picture showed it.)
+
 **Memory filled by chance.** Some engines start with it, as the real console did. For Stella (Atari 2600) the host sends its
 starting state over. bsnes (Super Nintendo) has a setting for it, `bsnes_entropy`, which is "None" in a match.
 
@@ -156,7 +213,7 @@ starting state over. bsnes (Super Nintendo) has a setting for it, `bsnes_entropy
 `ag_adhoc.cpp` is the server that PPSSPP asks for, on an address only this PC can reach, and carries it over the match's line.
 
 **Wii and GameCube** play online only in Dolphin's own window. The launcher opens it with the name, the game's folder and
-joining by code filled in. **Nintendo 64, DS, Dreamcast, PlayStation 2, adventure games and MSX** are not online: `match_can` in
+joining by code filled in. **DS, Dreamcast, PlayStation 2, adventure games and MSX** are not online: `match_can` in
 `ag_engines.cpp` says which engines can play a match, and only their games offer "Host match". Computers (DOS) are left out too.
 
 ## Test results: the 16 older consoles, 26 December 2026
@@ -253,25 +310,48 @@ goes up, the reason is written here.
 | Limit | Since | For |
 |---|---|---|
 | 400 MB | the 16 older consoles | the package is about 390 MB with them |
-| 620 MB | 16 newer machines and PSP | the table below. ScummVM alone is more than half of it |
+| 620 MB | 16 newer machines and PSP | their programs came in as they are |
+| 300 MB | the engines and the Capcom parts are packed, the source is a ZIP of its own | it went down from 622 to about 270 MB |
 
-| Part that came | In the ZIP | Unpacked |
+**Packed parts.** `scripts/pack_parts.py` makes one file of every folder below `engines`, `<id>.part`: all its files one after
+another, packed with LZMA, programs through the filter for x86 code first. The lists the launcher itself reads (`*.tsv`) and the
+licences stay beside it, readable for everybody. The 63 Capcom parts have most of their code in common: one is packed whole
+(`runtime/capcom.whole`), of each of the others only what is different (zstd): 368 MB become 21.
+
+`neogeo-launcher/src/ag_parts.cpp` opens a part when a game first needs it, into the launcher's cache folder: a second or two for a
+small one, up to seven for the biggest. It is opened under another name, checked, and gets its name when it is whole, so a power
+cut leaves no half engine. Two programs that want the same part wait for each other. A damaged file, a full or a write-protected
+drive is told to the player. Each part carries a mark of what is in it: a new version of an engine is opened anew, and the old one
+taken away. An engine that is not packed (a build from this checkout) is used where it lies.
+`arcade-launcher.exe --ag-parts` opens them all and says where; `scripts/test_parts.sh` is the test.
+
+**Left out**, because no game needs it: Dolphin's and PCSX2's updaters, PCSX2's menus in other languages than English, MAME's tools
+and documents, everything of RMG but the parts our player loads and what those need, ICU's 33 MB about languages there (an empty one
+of ours is in its place), PPSSPP's pages for developers. ScummVM is 43 MB smaller without its letters for Chinese, Japanese and
+Korean and without the pictures of its own list of games: a few adventures in those languages show no text then.
+
+| Part | In the ZIP | Unpacked |
 |---|---|---|
-| ScummVM 2026.4.0: adventure games | 119 MB | 201 MB |
-| PCSX2 2.8.2: PlayStation 2, without its updater | 40 MB | 113 MB |
-| PPSSPP 2.0.2: PSP | not packed yet | 39 MB |
-| Flycast 2.7: Dreamcast, four arcade boards | 9 MB | 21 MB |
-| openMSX 22.0: MSX | 8 MB | 19 MB |
-| Ten more engines for consoles and DOS, with their sources | 14 MB | 22 MB |
+| ScummVM 2026.4.0: adventure games | 62 MB | 157 MB |
+| MAME 0.289: other arcade games | 57 MB | 312 MB |
+| The 63 Capcom games | 21 MB | 368 MB |
+| PCSX2 2.8.2: PlayStation 2 | 21 MB | 76 MB |
+| Dolphin 2612: Wii, GameCube | 16 MB | 57 MB |
+| PPSSPP 2.0.2: PSP | 14 MB | 37 MB |
+| mupen64plus and GLideN64: Nintendo 64 | 13 MB | 51 MB |
+| melonDS 1.1: Nintendo DS | 13 MB | 42 MB |
+| 21 engines in our own player | 13 MB | 55 MB |
+| Flycast 2.7: Dreamcast, four arcade boards | 7 MB | 20 MB |
+| openMSX 22.0: MSX | 6 MB | 19 MB |
 
-A machine that moves from a program of its own into our player takes its program out of the package again. That, and packing
-the 63 Capcom parts better, is the way down.
+A machine that moves from a program of its own into our player takes its program out of the package again. That is the way
+further down.
 
 ## Add a machine
 
 1. **Licence.** Read the engine's own files. All its parts must fit GPL-3.0, also for commercial use. If not, stop here.
 2. **Build.** One line in `scripts/build_cores.sh`: name, address, commit, what is taken, licences.
-3. **Table.** One line in `ag_machines.cpp`: names, file, endings, players, buttons. Where the game file itself says what it
+3. **Table.** One line in `ag_machines.cpp`: names, file, endings, players, buttons. A page in `ag_guide.cpp`. Where the game file itself says what it
    is, teach `by_contents` to see it: file endings are often wrong.
 4. **Package.** One line in `scripts/pilot_package_files.txt`, the authors in `scripts/PILOT-NOTICES.txt`, the machine in
    `scripts/PILOT-TESTER.txt`.
@@ -279,6 +359,6 @@ the 63 Capcom parts better, is the way down.
 6. **Test.** `test_cores.sh`, then by hand in the launcher from adding it to Continue. Put its line into the table above.
 7. **Say what was tested** in [STATUS.md](STATUS.md), and what was not.
 
-What our player cannot do yet, so what makes a machine harder: 3D pictures from the graphics card, a page for the engine's own
-settings, games on several discs, a pen, a keyboard on the screen. A BIOS of the player, a keyboard and a mouse it can do since
-the ColecoVision and DOS came in.
+What our player cannot do yet, so what makes a machine harder: games on several discs, a pen, a keyboard on the screen. Since 0.8 it can
+show 3D pictures drawn by the graphics card (`ag_3d.h`, OpenGL only) and has a page for the engine's own settings. A BIOS of the player, a
+keyboard and a mouse it can do since the ColecoVision and DOS came in.

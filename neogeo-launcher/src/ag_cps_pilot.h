@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "ag_parts.h"
 #include "ag_paths.h"
 #include "ag_cps_zip.h"
+#include <fstream>
 
 namespace ag::pilot {
 // One release of a game (a ROM set). Its first part is the program file no other game has.
@@ -19,7 +21,9 @@ struct Title {
     size_t count;
     bool program = false;   // the player's own program of this game may be used in its place ("either")
     bool second = false;    // needs the files of another game too: offered only when all are there, in one ZIP made of them
-    bool online = false;    // hosts and joins from its ZIP: only a game that passed scripts/online_ready_test.sh
+    bool online = false;    // hosts and joins from its ZIP: it passed scripts/online_ready_test.sh. The others are tried on the player's PC first (tried)
+    const char *buttons = "";   // what it calls its buttons, "Attack | Jump"; "": a fighting game's six
+    int players = 2;
 };
 #include "ag_cps_titles.inc"
 
@@ -132,11 +136,40 @@ inline bool join(const Set &s, const std::vector<std::string> &from, const std::
     return true;
 }
 
-inline std::string module(const Title &t)
+inline std::string module(const Title &t)   // as it lies in the package: the DLL, or the part it is made from (ag_parts.h)
 {
-    auto file = discovery::checked(paths::runtime() + "/ag-" + t.id + "-v" + std::to_string(t.version) + ".dll");
+    auto file = discovery::checked(parts::capcom(std::string("ag-") + t.id + "-v" + std::to_string(t.version)));
     std::error_code ec;
     return !file.empty() && std::filesystem::is_regular_file(std::filesystem::u8path(file), ec) ? file : "";
+}
+// A game not tested here is tried by itself before its first match (ag_online.cpp): is this copy the same each time it is
+// played the same way? One line in the game's settings folder: the module and the ZIP it was tried with, then why not
+// ("": it plays online). false: this copy was not tried yet, or not with this module
+inline std::string tried_file(const Title &t) { return paths::cps_settings() + "/" + t.id + "/online.txt"; }
+inline std::string tried_key(const Title &t, const std::string &zip)
+{
+    std::string out;
+    for (const auto &file : {module(t), zip}) {
+        std::error_code ec;
+        const auto at = std::filesystem::u8path(file);
+        out += std::to_string(std::filesystem::file_size(at, ec)) + "." + std::to_string(std::filesystem::last_write_time(at, ec).time_since_epoch().count()) + "\t";
+    }
+    return out;
+}
+inline bool tried(const Title &t, const std::string &zip, std::string &why)
+{
+    std::ifstream f(std::filesystem::u8path(tried_file(t)));
+    std::string line;
+    if (!std::getline(f, line)) return false;
+    const std::string key = tried_key(t, zip);
+    if (line.compare(0, key.size(), key)) return false;
+    why = line.substr(key.size());
+    return true;
+}
+inline void tried_note(const Title &t, const std::string &zip, const std::string &why)
+{
+    std::ofstream f(std::filesystem::u8path(tried_file(t)), std::ios::trunc);
+    f << tried_key(t, zip) << why << "\n";
 }
 inline std::string entry(const Title &t) { return std::string("ag_") + t.id + "_run_v" + std::to_string(t.version); }
 

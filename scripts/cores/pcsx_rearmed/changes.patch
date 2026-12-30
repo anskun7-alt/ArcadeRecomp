@@ -1,0 +1,203 @@
+--- a/Makefile
++++ b/Makefile
+@@ -270,7 +270,7 @@
+ endif
+ 
+ # builtin gpu
+-OBJS += plugins/gpulib/gpu.o plugins/gpulib/vout_pl.o plugins/gpulib/prim.o
++OBJS += plugins/gpulib/gpu.o plugins/gpulib/vout_pl.o plugins/gpulib/prim.o plugins/gpulib/ag_wide.o
+ ifeq "$(USE_ASYNC_GPU)" "1"
+ OBJS += plugins/gpulib/gpu_async.o
+ $(OBJDIR)/plugins/gpulib/%.o: CFLAGS += -DUSE_ASYNC_GPU
+--- a/frontend/libretro.c
++++ b/frontend/libretro.c
+@@ -39,6 +39,7 @@
+ #include "../libpcsxcore/gpu.h"
+ #include "../libpcsxcore/sio.h"
+ #include "../libpcsxcore/database.h"
++#include "../plugins/gpulib/ag_wide.h"
+ #include "../plugins/dfsound/out.h"
+ #include "../plugins/dfsound/spu_config.h"
+ #include "cspace.h"
+@@ -1266,14 +1267,17 @@
+    info->geometry.max_width      = VOUT_MAX_WIDTH;
+    info->geometry.max_height     = VOUT_MAX_HEIGHT;
+    info->geometry.aspect_ratio   = 4.0 / 3.0;
++   if (ag_wide_active && vout_width >= 320 + 2 * AG_WIDE_MARGIN && vout_width < 320 + 2 * AG_WIDE_MARGIN + 8)
++      info->geometry.aspect_ratio *= vout_width / 320.0;
+ }
+ 
+ /* savestates */
++#define STATE_SIZE 0x440000               /* (what lies behind it: ag_wide.c) */
+ size_t retro_serialize_size(void)
+ {
+    // it's currently 4380651-4397047 bytes,
+    // but have some reserved for future
+-   return 0x440000;
++   return STATE_SIZE + ag_wide_state_size();
+ }
+ 
+ struct save_fp
+@@ -1345,7 +1349,7 @@
+ static void save_close(void *file)
+ {
+    struct save_fp *fp = file;
+-   size_t r_size = retro_serialize_size();
++   size_t r_size = STATE_SIZE;
+    if (fp == NULL)
+       return;
+ 
+@@ -1366,6 +1370,8 @@
+    int ret;
+    CdromFrontendId = disk_current_index;
+    ret = SaveState(data);
++   if (ret == 0 && ag_wide_state_size() && size >= STATE_SIZE + ag_wide_state_size())
++      ag_wide_save((char *)data + STATE_SIZE);
+ 
+    // old3ds tends to oom here, so log
+    log_mem_usage(1);
+@@ -1381,6 +1387,7 @@
+    ret = LoadState(data);
+    if (ret)
+       return false;
++   ag_wide_load((const char *)data + STATE_SIZE, size > STATE_SIZE ? size - STATE_SIZE : 0);
+    if (CdromFrontendId != -1 && CdromFrontendId != disk_current_index)
+       disk_set_image_index(CdromFrontendId);
+    /* a successful restore overrides any reset requested before this call,
+@@ -2808,6 +2815,11 @@
+    {
+       pl_rearmed_cbs.screen_centering_h_adj = atoi(var.value);
+    }
++
++   var.value = NULL;
++   var.value = NULL;
++   var.key = "pcsx_rearmed_ag_wide";       /* ArcadeRecomp: plugins/gpulib/ag_wide.c */
++   ag_wide_on = environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value && !strcmp(var.value, "enabled");
+ 
+    var.value = NULL;
+    var.key = "pcsx_rearmed_show_overscan";
+@@ -3578,6 +3590,13 @@
+    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated)
+       update_variables(true);
+ 
++   ag_wide_frame();
++   if (ag_wide_known == 1)                 /* (said once: the launcher offers the wider view only where there is one) */
++   {
++      bool yes = true;
++      ag_wide_known = 2;
++      environ_cb(RETRO_ENVIRONMENT_PRIVATE | 0x4147, &yes);
++   }
+    psxRegs.stop = 0;
+    psxCpu->Execute(&psxRegs);
+ 
+--- a/plugins/gpulib/gpu.c
++++ b/plugins/gpulib/gpu.c
+@@ -13,6 +13,7 @@
+ #include <string.h>
+ 
+ #include "gpu.h"
++#include "ag_wide.h"
+ #include "gpu_timing.h"
+ #include "gpu_async.h"
+ #include "../../libpcsxcore/gpu.h" // meh
+@@ -595,6 +596,8 @@
+   // postponed until the actual transfer
+   //sync_renderer(gpu);
+ 
++  if (!is_read)
++    ag_wide_keep(gpu->dma.x, gpu->dma.y, gpu->dma.w, gpu->dma.h);
+   if (is_read) {
+     const uint16_t *mem = VRAM_MEM_XY(gpu->vram, gpu->dma.x, gpu->dma.y);
+     gpu->status |= PSX_GPU_STATUS_IMG;
+@@ -623,6 +626,7 @@
+     log_io(gpu, "dma %3d,%3d %dx%d scr %3d,%3d %3dx%3d -> dirty %d\n",
+       gpu->dma_start.x, gpu->dma_start.y, gpu->dma_start.w, gpu->dma_start.h,
+       gpu->screen.src_x, gpu->screen.src_y, gpu->screen.hres, gpu->screen.vres, intersect);
++    ag_wide_upload(gpu->dma_start.x, gpu->dma_start.y, gpu->dma_start.w, gpu->dma_start.h);
+     gpu->state.fb_dirty_display_area |= intersect;
+     gpu->state.fb_dirty = 1;
+     if (!is_async)
+@@ -837,7 +841,8 @@
+ static noinline int do_cmd_buffer(struct psx_gpu *gpu, uint32_t *data, int count,
+     int *cycles_sum, int *cycles_last)
+ {
+-  int cmd, pos;
++  uint32_t ag_ex[8];
++  int cmd, pos, ag_pos;
+   uint32_t old_e3 = gpu->ex_regs[3];
+   int vram_dirty = 0;
+ 
+@@ -883,8 +888,17 @@
+         break;
+       *cycles_sum += *cycles_last;
+       *cycles_last = 0;
+-      if (do_vram_copy_pre(gpu, data + pos, cycles_last))
++      if (do_vram_copy_pre(gpu, data + pos, cycles_last)) {
++        if (ag_wide_active) {
++          const uint32_t to = LE32TOH(data[pos + 2]), size = LE32TOH(data[pos + 3]);
++          ag_wide_keep(to & 0x3ff, to >> 16 & 0x1ff, ((size - 1) & 0x3ff) + 1, (((size >> 16) - 1) & 0x1ff) + 1);
++        }
+         do_vram_copy(gpu->vram, gpu->ex_regs, data + pos);
++        if (ag_wide_active) {
++          const uint32_t from = LE32TOH(data[pos + 1]), to = LE32TOH(data[pos + 2]), size = LE32TOH(data[pos + 3]);
++          ag_wide_copy(from & 0x3ff, from >> 16 & 0x1ff, to & 0x3ff, to >> 16 & 0x1ff, ((size - 1) & 0x3ff) + 1, (((size >> 16) - 1) & 0x1ff) + 1);
++        }
++      }
+       pos += 4;
+       continue;
+     case 0x00:
+@@ -904,8 +918,13 @@
+                cycles_sum, cycles_last, &cmd, &vram_dirty);
+     }
+     else {
++      ag_pos = pos;
++      if (ag_wide_active)
++        memcpy(ag_ex, gpu->ex_regs, sizeof(ag_ex));
+       pos += renderer_do_cmd_list(data + pos, count - pos, gpu->ex_regs,
+                cycles_sum, cycles_last, &cmd);
++      if (ag_wide_active)
++        ag_wide_list(data + ag_pos, pos - ag_pos, ag_ex, gpu->vram);
+       vram_dirty = 1;
+     }
+ 
+--- a/plugins/gpulib/vout_pl.c
++++ b/plugins/gpulib/vout_pl.c
+@@ -11,6 +11,7 @@
+ 
+ #include <string.h>
+ #include "gpu.h"
++#include "ag_wide.h"
+ #include "../../frontend/plugin_lib.h"
+ 
+ static const struct rearmed_cbs *cbs;
+@@ -51,6 +52,10 @@
+       w_out <<= sx;
+       h_out <<= sy;
+     }
++  }
++  if (ag_wide_shown(gpu)) {
++    w_out = w = 320 + 2 * AG_WIDE_MARGIN;
++    h_out = h = AG_WIDE_LINES;
+   }
+   if (gpu->status & PSX_GPU_STATUS_RGB24) {
+     // some asm relies on this alignment
+@@ -109,6 +114,19 @@
+   if (h > 256 && gpu->state.downscale_enable && (src_y & 1))
+     src_y++;
+ 
++  if (ag_wide_shown(gpu)) {
++    if (gpu->status & PSX_GPU_STATUS_RGB24)
++      x += AG_WIDE_MARGIN;              // (a film: as it is, in the middle)
++    else if (h <= 256) {
++      vram = ag_wide_picture(gpu, src_x, src_y, w, h);
++      src_x = src_y = 0;
++      w = 320 + 2 * AG_WIDE_MARGIN - x;
++    }
++    y -= (240 - AG_WIDE_LINES) / 2;     // (the black lines at the top and at the bottom are not shown)
++    if (y < 0) { h += y; src_y -= y; y = 0; }
++    if (h > AG_WIDE_LINES - y) h = AG_WIDE_LINES - y;
++  }
++
+   offset = (src_y * 1024 + src_x) * 2;
+   offset += src_x2 * bpp / 8;
+ 

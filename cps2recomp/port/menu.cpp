@@ -15,6 +15,7 @@
 
 #include "../machine/machine.h"
 #include "../runtime/game.h"
+#include "../runtime/launcher_says.h"
 
 #include <algorithm>
 #include <functional>
@@ -378,12 +379,9 @@ void Menu::Configure(bool withStates) {
     config.muted = [this] { return muted; };
     config.setMuted = [this](bool to) { muted = to; };
     // (an option's default, which X puts back and against which a row shows as changed: as the launcher's Enhanced
-    // preset has it, as Reset all options puts it)
+    // preset has it, as Reset all options puts it; the wide picture and the sides as the launcher says)
     {
-        const std::vector<recomp::FeatureInfo> list = cps2recomp::FeatureList();
-        recomp::Ini preset("");
-        recomp::SetPreset(preset, list, "enhanced");
-        std::vector<int> defaults = recomp::FeatureValues(preset, list);
+        std::vector<int> defaults = cps2recomp::DefaultFeatureValues();
         config.defaultValue = [defaults = std::move(defaults), featureOf](size_t row) {
             const size_t feature = featureOf(row);
             return feature < defaults.size() ? defaults[feature] : 0;

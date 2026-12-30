@@ -69,6 +69,7 @@ cp "$MINGW/bin/SDL2.dll" "$PKG/"
 [ -f "$MINGW/bin/SDL3.dll" ] && cp "$MINGW/bin/SDL3.dll" "$PKG/"      # Fedora's SDL2 is sdl2-compat on SDL3
 [ -n "$LIBRA" ] && [ -f "$LIBRA" ] && cp "$LIBRA" "$PKG/librashader.dll"   # C++ runtime linked in statically
 cp "$ROOT/tools/recomp_ngcd.py" "$ROOT/tools/recomp_z80.py" "$ROOT/tools/update_launcher.py" "$PKG/tools/"
+cp -r "$ROOT/tools/limits" "$PKG/tools/limits"
 cp "$ROOT/src/recomp_rt.h" "$ROOT/src/z80_game.h" "$PKG/src/" && cp -r "$ROOT/src/rt" "$PKG/src/rt"
 cp -r "$ROOT/third_party/neogeorecomp/include" "$PKG/third_party/neogeorecomp/include"
 cp -r "$ROOT/third_party/shaders" "$PKG/shaders"

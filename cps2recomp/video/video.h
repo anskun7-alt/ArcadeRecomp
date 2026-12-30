@@ -105,6 +105,8 @@ public:
     // list, with the copy the picture is made from, to change. `list` is 1024 entries of four words;
     // `last` is where the last entry in use starts in it (-4: none), and is to be kept right.
     void (*objectsTaken)(uint16_t *list, int &last) = nullptr;
+    // The same, called before it: what stands beside the board's picture put into the list (runtime/beside.h)
+    void (*fuller)(uint16_t *list, int &last) = nullptr;
 
     // A wider picture, for a game's own sources (a widescreen feature). The board draws 384 of the 512
     // columns its raster counts; the scroll screens and the object list reach further, and `side` more
@@ -136,10 +138,21 @@ public:
         // the backdrop shows, in the added columns or where a scroll screen is drawn moved: with this set, a
         // run of such pixels no wider than `side` is the line's own picture mirrored at the nearest drawn pixel)
         bool fillHoles = false;
+        // (the text screen, 8-pixel tiles, as it is to be drawn: given a copy of its map to change, 0x4000 bytes, as a frame's first
+        // line is drawn, and the map's column and row at the corner of the board's picture (they wrap at 64). Its 64 columns are
+        // the whole wide picture's: bars and scores can go to its edges)
+        void (*text)(uint8_t *map, int column, int row) = nullptr;
+        // (the bars that are drawn longer, so that they go from the picture's edge to the clock: records.h, PanelShape)
+        const native_video::PanelShape *panel = nullptr;
         bool signedCps1X = false; // keep software sprite positions beyond the edges of the 512-column raster
     } wide;
     int Width() const {
         return kWidth + 2 * wide.side;
+    }
+    // Called as a frame's first line is drawn: the text screen's changed map made (wide.text)
+    void MakeText();
+    const uint8_t *TextMap() const {
+        return wide.text ? m_text : nullptr;
     }
     // What the game's sources have set on the picture, for the picture drawn from the native records (native_render.h)
     native_video::PictureOptions Options() const {
@@ -152,9 +165,12 @@ public:
         o.object = wide.object;
         o.tile = wide.tile;
         o.fillHoles = wide.fillHoles;
+        o.textMap = TextMap();
+        o.panel = wide.panel;
         o.signedCps1X = wide.signedCps1X;
         o.hideObject = hideObject;
         o.objectsTaken = objectsTaken;
+        o.fuller = fuller;
         o.markObjects = markObjects;
         o.markLayers = markLayers;
         o.layerMask = layerMask;
@@ -178,6 +194,7 @@ private:
     const uint8_t *m_extraGraphics = nullptr;
     const uint8_t *m_scrollFromExtra = nullptr;
     size_t m_extraGraphicsSize = 0;
+    uint8_t m_text[0x4000] = {}; // (MakeText)
     uint16_t m_priorityControl = 0;
     int m_lastObject = -4;
 

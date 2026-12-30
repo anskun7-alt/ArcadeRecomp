@@ -20,10 +20,13 @@
 // the left, keeps it inside its ends: words at A5+D98 and A5+D9A, 0x100 and 0x280) and keeping a player inside the
 // picture (006BAC, which also lets the ring out's player over an end: battle.h).
 #include "battle.h"
+#include "beside.h"
 #include "alternative.h"
 #include "nwarr.h"
 #include "state.h"
 #include "wide_ends.h"
+#include "wide_tests.h"
+#include "wide_text.h"
 
 #include <algorithm>
 #include <iterator>
@@ -192,9 +195,9 @@ namespace {
         return CameraRightEnd() >= CameraLeftEnd() + 2 * kSide && camera >= CameraLeftEnd() && camera <= CameraRightEnd();
     }
 
-    // An object's place: the panel's stay in the middle, the stage's and the fighters' go with the view
+    // An object's place: the panel's stay in the middle or go to the edges, the stage's and the fighters' go with the view
     int MoveObject(uint32_t tile, uint16_t attributes, int) {
-        return ThePanel(tile, attributes) ? 0 : g_shift;
+        return ThePanel(tile, attributes) ? wide::PanelPlace(false) : g_shift;
     }
 
     // 00559C, 005600, 005638, 005672 (family::kNearPicture1 to 4), from where each tests the object's place across (A6
@@ -202,17 +205,19 @@ namespace {
     // only while it is within the routine's margin (0x40, 0x60, 0x80 or 0x100) of the board's picture across (its 384
     // columns) and of 256 lines down. A stage's pieces go through these (Talbain's barrels, Sasquatch's signs), so in
     // the wide picture they were left out in its added columns: played wide the margin across is that much more on each
-    // side. (With invisible walls the game stays the board's: the margin is 0 and the game's code runs.)
+    // side. (With invisible walls the game stays the board's: the margin is 0 and the game's code runs, but in the copy
+    // of the frame that is run for the picture: beside.h.)
     bool NearPicture(M68K &c, int which, uint16_t margin) {
-        if (!Margin()) {
+        const int reach = beside::Reach(Margin());
+        if (!reach) {
             return false;
         }
         const uint32_t object = c.a[6] & 0xFFFFFF, layer = c.a[0] & 0xFFFFFF;
         const uint16_t across = static_cast<uint16_t>(Video::kWidth + 2 * margin), down = static_cast<uint16_t>(0x100 + 2 * margin);
         const auto low = [](uint32_t reg) { return static_cast<uint16_t>(reg); };
-        SetLow16(c.d[0], static_cast<uint16_t>(low(c.d[0]) - Ram16(layer + kX) + margin + Margin()));
+        SetLow16(c.d[0], static_cast<uint16_t>(low(c.d[0]) - Ram16(layer + kX) + margin + reach));
         SetLow16(c.d[1], static_cast<uint16_t>(low(c.d[1]) - Ram16(layer + kY) + margin));
-        if (low(c.d[0]) > across + 2 * Margin() || low(c.d[1]) > down) {
+        if (low(c.d[0]) > across + 2 * reach || low(c.d[1]) > down) {
             SetRam8(object + 1, 0); // (not drawn)
             Return(c);
             return true;
@@ -281,7 +286,9 @@ void WidescreenBeforeFrame(Machine &machine) {
     // (fights only; the stage viewer keeps the board's picture. With invisible walls the rules stay the board's)
     g_shown = FeatureOn("widescreen") && InFight() && !modes::StageViewer();
     g_play = g_shown && !FeatureOn("widescreen_walls");
+    wide::TestsReach(WideMargin(), WideMargin()); // (shots and the rest count its columns too: wide_tests.h)
     SetWide(machine, camera, shown);
+    beside::Want(g_shown && !g_play, g_shift); // (what stands beside the board's picture, with invisible walls: beside.h)
 }
 
 // A spare machine's frame (the modes' other machines) is drawn as wide as the port's picture is, so that the two can

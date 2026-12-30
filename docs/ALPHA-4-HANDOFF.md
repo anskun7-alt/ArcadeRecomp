@@ -256,7 +256,7 @@ Review the branch, merge into `main` after approval and retest the exact release
 | DOS | DOSBox Pure | a library in our player, new in 1.9 |
 | Other arcade games | MAME | a separate program |
 | Wii, GameCube | Dolphin | a separate program |
-| Nintendo 64 | RMG | a separate program |
+| Nintendo 64 | mupen64plus and GLideN64, the parts of RMG that play | libraries in our own player (since 0.8) |
 | Nintendo DS | melonDS | a separate program |
 | PSP | PPSSPP | a separate program, new in 1.8 |
 | Dreamcast | Flycast | a separate program, new in 1.9 |
@@ -312,7 +312,7 @@ No BIOS is in the package. Where one is needed the launcher names the file, and 
 | MAME | other arcade games | logo and name, lobby, controllers, font and colours of its menu | the menu itself, its settings, short notices at the start |
 | PPSSPP | PSP | logo and name, lobby, controllers, colours of its menu | the menu itself, its settings, the font |
 | Dolphin | Wii, GameCube | logo and name, controllers | no menu over the game; own windows for settings and online |
-| RMG | Nintendo 64 | logo and name, our keys | the menu bar and the settings; it reads the controllers itself |
+| (RMG) | Nintendo 64 | **done in 0.8:** plays in our own player, with our menu, our settings and our controllers | |
 | melonDS | Nintendo DS | logo and name, our keys, the buttons of each controller | the menu bar and the settings; it reads the controllers itself |
 | Flycast | Dreamcast, and four arcade boards | logo and name, our keys | the menu (Tab), its settings, the font; it reads the controllers itself |
 | PCSX2 | PlayStation 2 | logo and name, our keys | the menu (Esc), its settings, the font; it reads the controllers itself |
@@ -327,7 +327,7 @@ The last four came with revision 1.9. `plat_dress` in `platform.c` gives them ou
 
 **The real answer is the plug.** An engine that becomes a library in our player has our menu, controls, saving and look at once, and nothing of its own menu is left. That is M2 to M5 of [the steps](#the-steps-m1-to-m8). Dreamcast is in M3; PlayStation 2, adventure games and MSX need a step of their own there. So please do not build our menu into a foreign program.
 
-**Until then, the small things.** Several programs take a look from outside: Dolphin and RMG read style sheets (`.qss`), PCSX2 and ScummVM have themes, PPSSPP's fonts are files in its folder `assets`. The launcher can write such a file at the first start, as `mame_look` in `ag_engines.cpp` does for MAME. What the player changed there stays.
+**Until then, the small things.** Several programs take a look from outside: Dolphin reads style sheets (`.qss`), PCSX2 and ScummVM have themes, PPSSPP's fonts are files in its folder `assets`. The launcher can write such a file at the first start, as `mame_look` in `ag_engines.cpp` does for MAME. What the player changed there stays.
 
 ### How to check one
 
@@ -359,7 +359,7 @@ Each step is one pull request. After each one everything that worked still works
 |---|---|---|
 | M1, done | Older consoles in our player | nothing: they came straight into it |
 | M2 | Nintendo DS as a library; the mouse is the pen | the program melonDS |
-| M3 | 3D pictures (OpenGL) in the player and a page for engine settings; then PSP, Dreamcast and Nintendo 64 as libraries | the program RMG |
+| M3 | 3D pictures (OpenGL) in the player and a page for engine settings; then PSP, Dreamcast and Nintendo 64 as libraries. **Nintendo 64 and the page are done (0.8)** | the program RMG |
 | M4 | MAME as a library, built with only the arcade machines | the program MAME |
 | M5 | Dolphin as a library | the last separate program |
 | M6 | Neo Geo and Capcom behind the same plug; the 63 Capcom parts share their common code | two of the three players, two copies of the menu |
@@ -394,7 +394,7 @@ Measured on 26 December, one thing at a time, on an Intel Core i7-10850H with it
 | The launcher when nobody touches it | 1 to 3% of one processor core, about 45 MB of memory |
 | The ten new engines | 5.7 times as fast as needed (Super Nintendo) to 79 times (Game Boy Color), each with its slowest game; no single picture took over 8 ms, and 16 are allowed |
 | Going back for online play | 7 pictures or more on every new machine but the Super Nintendo, which reaches 0 to 2 |
-| MAME, Dolphin, RMG, melonDS | not measured: they are programs of their own |
+| MAME, Dolphin, melonDS | not measured: they are programs of their own |
 
 The launcher and the small engines are fast enough today. But the free games we measured with are simple: real ones can ask more.
 
@@ -422,7 +422,7 @@ The launcher and the small engines are fast enough today. But the free games we 
 |---|---|---|
 | 63 Capcom parts, each with the same common code | 156 MB | 342 MB |
 | MAME | 89 MB | 312 MB |
-| Nintendo 64 (RMG) | 48 MB | 121 MB |
+| Nintendo 64 (RMG; in 0.8 only the parts that play: 15 MB, 51 MB) | 48 MB | 121 MB |
 | Wii and GameCube (Dolphin) | 24 MB | 57 MB |
 | Source code, which the licences ask for | 27 MB | 29 MB |
 | Nintendo DS (melonDS) | 18 MB | 42 MB |

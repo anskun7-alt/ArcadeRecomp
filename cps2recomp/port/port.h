@@ -495,6 +495,7 @@ struct Port {
     // Online play (netplay.h): the other side found before the first frame, and each frame run through it
     std::unique_ptr<Netplay> net;
     bool connecting = false; // (the other side not found yet: a window shows the wait)
+    uint64_t namesFrom = 0;  // (ArcadeRecomp: the tick the match began at, for the names over a game played together)
     bool leaving = false;    // (online, watching or waiting: Esc asked whether to leave; said on the screen until answered)
     // (this side's player, and the other side's, have pressed Start in the match: "PRESS START TO JOIN" is said until then)
     bool cameIn = false;
@@ -651,6 +652,11 @@ struct Port {
     void LobbyDo(const ag::lobby::Choice &choice);
     void LobbyReady(Netplay::Settings &settings); // (before a match is hosted or joined)
     void RunAhead();
+    // Widescreen with invisible walls: before a frame, a copy of it for what stands beside the board's picture
+    // (runtime/beside.h). Only for a frame that is drawn, or whose list the picture shown will be made from: online play
+    // says so of the last frames it runs again (soonShown)
+    void LookBeside();
+    bool soonShown = false;
     int RunsAhead() const; // (the frames run-ahead runs now: 0 when it does not)
     // Run-ahead's choice, Auto's level, and the game's own lag as the cap (auto_ahead.h): AheadChosen is the frames the
     // setting asks for now, whether or not run-ahead may run; AutoAheadFrame, once a frame, says how long the frame's work

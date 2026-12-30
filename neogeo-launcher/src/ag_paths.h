@@ -60,6 +60,24 @@ inline std::string roms() { return package() + "/roms"; }
 inline std::string cps() { return package() + "/cps"; }
 inline std::string runtime() { return package() + "/runtime"; }
 inline std::string service() { return package() + "/online_service.txt"; }
+// A line of that file: the address as it is, or "ag:" and the address mixed up (scripts/service_line.py). That keeps no
+// secret: whoever takes the launcher apart finds the address, since the launcher has to call it. It only does not lie about
+// in plain words, for anybody's program to copy. What protects the service is the key in the address, which can be changed.
+inline std::string service_line(const std::string &line)
+{
+    if (line.rfind("ag:", 0)) return line;
+    auto digit = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : 16; };
+    std::string plain;
+    unsigned before = 0x5a;
+    for (size_t i = 3; i + 1 < line.size(); i += 2) {
+        const int a = digit(line[i]), b = digit(line[i + 1]);
+        if (a > 15 || b > 15) return "";
+        const unsigned v = (unsigned)(a * 16 + b);
+        plain += (char)(v ^ before ^ ((i * 29 + 7) & 0xff));
+        before = v;
+    }
+    return plain;
+}
 inline std::string python() { return package() + AG_PYTHON; }
 inline std::string updater() {
 #ifdef _WIN32
@@ -85,6 +103,7 @@ inline std::string states() { return data() + AG_STATES; }
 inline std::string pictures() { return cache() + "/pictures"; }
 inline std::string unpacked() { return cache() + "/unpacked"; }
 inline std::string library_ids() { return cache() + "/library_ids.tsv"; }
+inline std::string stopped_list() { return cache() + "/stopped.txt"; }
 inline std::string library_ready() { return cache() + "/library_ready.tsv"; }
 inline std::string recomp() { return cache() + AG_RECOMP; }
 inline std::string log() { return cache() + "/launcher.log"; }

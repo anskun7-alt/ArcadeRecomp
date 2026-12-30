@@ -20,13 +20,17 @@
 // screens and its pieces go with the view.
 #include "alternative.h"
 #include "battle.h"
+#include "beside.h"
 #include "court.h"
 #include "ssf2t.h"
 #include "state.h"
 #include "wide_ends.h"
+#include "wide_tests.h"
+#include "wide_text.h"
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <iterator>
 
 namespace cps2recomp {
@@ -98,8 +102,83 @@ namespace {
     constexpr int kCammys = 12;
     constexpr wide::Ends kCammysEnds = {6, 6};
     constexpr int16_t kCammysPlanes[2][2] = {{324, 571}, {383, 512}};
+#ifdef SSF2T_FAMILY_FAR_PLANES // (a classic game's own: its family.h)
+    struct FarPlanes {
+        int stage;
+        int16_t places[3][2];
+    };
+    constexpr FarPlanes kFarPlanes[] = SSF2T_FAMILY_FAR_PLANES;
+#endif
+#ifdef SSF2T_FAMILY_FAR_OBJECTS // (objects that are part of such a wall: they go with its scroll screen)
+    struct FarObjects {
+        int stage;
+        uint32_t first, last;
+        int palette, plane;
+    };
+    constexpr FarObjects kFarObjects[] = SSF2T_FAMILY_FAR_OBJECTS;
+    int g_farShift[3] = {}, g_farKept[3] = {}; // (the scroll screens' own, of the picture being drawn; the port's, kept)
+#endif
+#ifdef SSF2T_FAMILY_FAR_ROWS
+    struct FarRow {
+        int stage, floor;
+        int16_t places[2];
+    };
+    constexpr FarRow kFarRows[] = SSF2T_FAMILY_FAR_ROWS;
+    // The wall's rows drawn moved by `more` than the floor's (a few tables in turn: a picture may still be being drawn from
+    // the last one)
+    const int16_t *FarRows(int floor, int more) {
+        static int16_t tables[8][1024];
+        static unsigned turn = 0;
+        int16_t *const rows = tables[++turn % 8];
+        for (int n = 0; n < 1024; n++) {
+            rows[n] = static_cast<int16_t>(n < floor ? more : 0);
+        }
+        return rows;
+    }
+#endif
+#ifdef SSF2T_FAMILY_SKY_HOLES
+    constexpr struct {
+        int stage;
+        uint16_t blank;
+    } kSkyHoles = SSF2T_FAMILY_SKY_HOLES;
+    // Blank tiles beside the board's picture: the sky mirrored at the next tile to the right that has some
+    void FillSky(uint8_t *map, int column, int row) {
+        constexpr int kColumns = 48, kAll = 64, kReach = 8; // (the board's columns, the map's, the widest hole)
+        constexpr uint8_t kFlipped = 0x20;
+        const auto at = [map](int c, int r) { return map + ((r & 0x1F) + ((c & 0x3F) << 5) + ((r & 0x20) << 6)) * 4; };
+        const auto blank = [](const uint8_t *tile) { return (tile[0] << 8 | tile[1]) == kSkyHoles.blank; };
+        for (int r = row; r <= row + Video::kHeight / 8; r++) {
+            for (int c = column + kAll - 1; c > column + kColumns; c--) {
+                if (!blank(at(c, r)) || blank(at(c + 1, r))) {
+                    continue;
+                }
+                for (int n = 0; n < kReach && c - n > column + kColumns && blank(at(c - n, r)) && !blank(at(c + 1 + n, r)); n++) {
+                    memcpy(at(c - n, r), at(c + 1 + n, r), 4);
+                    at(c - n, r)[3] ^= kFlipped;
+                }
+            }
+        }
+    }
+#endif
+#ifdef SSF2T_FAMILY_ENDS // (stages whose wall behind ends a few columns before the wide picture does, by its row scroll)
+    struct StageEnd {
+        int stage;
+        wide::Ends ends;
+    };
+    constexpr StageEnd kStageEnds[] = SSF2T_FAMILY_ENDS;
+#endif
     wide::Ends StageEnds() {
-        return Ram16(kStage) == kCammys && !court::On() ? kCammysEnds : wide::Ends{}; // (the court's sides are its own)
+        if (court::On()) {
+            return {}; // (the court's sides are its own)
+        }
+#ifdef SSF2T_FAMILY_ENDS
+        for (const StageEnd &end : kStageEnds) {
+            if (Ram16(kStage) == end.stage) {
+                return end.ends;
+            }
+        }
+#endif
+        return Ram16(kStage) == kCammys ? kCammysEnds : wide::Ends{};
     }
     // How far short of the board's ends the camera stops, at each end, in the picture played in
     int LeftMargin() {
@@ -369,9 +448,28 @@ namespace {
         return CameraRightEnd() >= CameraLeftEnd() + 2 * kSide && camera >= CameraLeftEnd() && camera <= CameraRightEnd();
     }
 
-    // An object's place: the panel's stay in the middle, the stage's and the fighters' go with the view
+    // (a CPS-1's objects are counted the other way: Video::DrawObjectsCps1. Without this the fighters were drawn beside
+    // where they stand, up to 128 columns, wherever the view is moved: near a corner with the invisible walls)
+#ifdef SSF2T_FAMILY_COURT_MOST
+    constexpr int kObjectsWay = -1;
+#else
+    constexpr int kObjectsWay = 1;
+#endif
+
+    // An object's place: the panel's stay in the middle or go to the edges, the stage's and the fighters' go with the view
+    // The two bars, from the picture's edges to the KO
+    constexpr native_video::PanelBar kBars[] = {{20, 32, -64, 128, -32, 112, -32, 176}, {20, 32, 256, 448, 272, 416, 208, 416}};
+    constexpr native_video::PanelShape kPanel = {kBars, 2};
+
     int MoveObject(uint32_t tile, uint16_t attributes, int) {
-        return ThePanel(tile, attributes) ? 0 : g_shift;
+#ifdef SSF2T_FAMILY_FAR_OBJECTS
+        for (const FarObjects &far : kFarObjects) {
+            if (tile >= far.first && tile <= far.last && (attributes & 0x1F) == far.palette && Ram16(kStage) == far.stage) {
+                return kObjectsWay * g_farShift[far.plane];
+            }
+        }
+#endif
+        return ThePanel(tile, attributes) ? wide::PanelToEdges(true) ? native_video::kToEdgesHigh : 0 : kObjectsWay * g_shift;
     }
 
     // 003036, 00306E, 0030A6 (and a fourth in the World Warrior's line: family::kNearPicture1 to 4), from where each tests
@@ -386,13 +484,14 @@ namespace {
     constexpr Room kRooms[4] = {{0x200, 0x40, 0x180}, {0x240, 0x40, 0x1C0}, {0x280, 0x40, 0x200}, {0x280, 0x60, 0x280}};
 
     bool NearPicture(M68K &c, const Room &room) {
-        if (!Margin()) {
+        const int reach = beside::Reach(Margin());
+        if (!reach) {
             return false;
         }
         const uint32_t object = c.a[6] & 0xFFFFFF, layer = c.a[0] & 0xFFFFFF;
-        SetLow16(c.d[0], static_cast<uint16_t>(Low(c.d[0]) - Ram16(layer + kPlaceX) + 0x40 + Margin()));
+        SetLow16(c.d[0], static_cast<uint16_t>(Low(c.d[0]) - Ram16(layer + kPlaceX) + 0x40 + reach));
         SetLow16(c.d[1], static_cast<uint16_t>(Low(c.d[1]) - Ram16(layer + kPlaceY) + room.above));
-        if (Low(c.d[0]) > room.across + 2 * Margin() || Low(c.d[1]) > room.down) {
+        if (Low(c.d[0]) > room.across + 2 * reach || Low(c.d[1]) > room.down) {
             Return(c); // (not drawn)
             return true;
         }
@@ -425,7 +524,35 @@ namespace {
                 wide.scroll[n == 0 ? 0 : 2] = wide::FarScroll(places[1] - places[0], end1 - end0, shown, end0, end1, from, to, g_side, ends);
             }
         }
+#ifdef SSF2T_FAMILY_FAR_PLANES
+        if (g_side && !court::On()) {
+            for (const FarPlanes &planes : kFarPlanes) {
+                if (Ram16(kStage) == planes.stage) {
+                    wide::FarPlanes(wide.scroll, planes.places, shown, CameraLeftEnd(), CameraRightEnd(), g_play, g_side, StageEnds());
+                }
+            }
+        }
+#endif
+        wide.rows = nullptr;
+#ifdef SSF2T_FAMILY_FAR_ROWS
+        for (const FarRow &far : kFarRows) {
+            if (!g_side || court::On() || Ram16(kStage) != far.stage) {
+                continue;
+            }
+            int scroll[3] = {};
+            const int16_t places[3][2] = {{0, 0}, {far.places[0], far.places[1]}, {0, 0}};
+            wide::FarPlanes(scroll, places, shown, CameraLeftEnd(), CameraRightEnd(), g_play, g_side, StageEnds());
+            wide.rows = FarRows(far.floor, scroll[1] - wide.scroll[1]);
+        }
+#endif
+#ifdef SSF2T_FAMILY_SKY_HOLES
+        wide.text = g_side && !court::On() && Ram16(kStage) == kSkyHoles.stage ? FillSky : nullptr;
+#endif
+#ifdef SSF2T_FAMILY_FAR_OBJECTS
+        std::copy(std::begin(wide.scroll), std::end(wide.scroll), g_farShift);
+#endif
         wide.object = g_side ? MoveObject : nullptr;
+        wide.panel = g_side ? wide::PanelBars(kPanel) : nullptr;
         wide.tile = nullptr;
         wide.fillHoles = g_side != 0;
     }
@@ -468,13 +595,18 @@ void WidescreenBeforeFrame(Machine &machine) {
     const bool court = court::On();
     g_shown = (FeatureOn("widescreen") || court) && InFight() && !modes::StageViewer();
     g_play = g_shown && (!FeatureOn("widescreen_walls") || court);
+    wide::TestsReach(WideMargin(), WideMargin()); // (shots and the rest count its columns too: wide_tests.h)
     SetWide(machine, camera, shown);
+    beside::Want(g_shown && !g_play, g_shift); // (what stands beside the board's picture, with invisible walls: beside.h)
 }
 
 // A spare machine's frame (the modes' other machines) is drawn as wide as the port's picture is, so that the two can
 // be put together: from the spare's own camera (where it is now, for want of where it was)
 void WideForSpare(Machine &machine) {
     g_kept = {g_side, g_shift};
+#ifdef SSF2T_FAMILY_FAR_OBJECTS
+    std::copy(std::begin(g_farShift), std::end(g_farShift), g_farKept);
+#endif
     const int camera = static_cast<int16_t>(Ram16(kCameraX));
     SetWide(machine, camera, camera);
     // (exactly as wide as the port's picture, even where the spare is not on its stage yet)
@@ -483,12 +615,18 @@ void WideForSpare(Machine &machine) {
         g_side = wide.side = g_kept.side;
         g_shift = 0;
         wide.scroll[0] = wide.scroll[1] = wide.scroll[2] = 0;
+#ifdef SSF2T_FAMILY_FAR_OBJECTS
+        std::fill(std::begin(g_farShift), std::end(g_farShift), 0);
+#endif
         wide.object = g_side ? MoveObject : nullptr;
     }
 }
 void WideForPort(Machine &) {
     g_side = g_kept.side;
     g_shift = g_kept.shift;
+#ifdef SSF2T_FAMILY_FAR_OBJECTS
+    std::copy(std::begin(g_farKept), std::end(g_farKept), g_farShift);
+#endif
 }
 
 namespace {

@@ -20,11 +20,14 @@
 // as a line in it: the camera's place across and up (its ends 64 nearer the middle; a mode's wanted place: battle.h),
 // and keeping the players inside the picture (64 further out on each side; the ring out lets one over an end).
 #include "battle.h"
+#include "beside.h"
 #include "alternative.h"
 #include "pocket.h"
 #include "state.h"
 #include "wide_ends.h"
 #include "wide_near.h"
+#include "wide_tests.h"
+#include "wide_text.h"
 
 #include <algorithm>
 
@@ -327,9 +330,9 @@ namespace {
         {{0, 128}, {0, 0}, {32, 224}}, // 8
     };
 
-    // An object's place: the panel's stay in the middle, the stage's and the fighters' go with the view
+    // An object's place: the panel's stay in the middle or go to the edges, the stage's and the fighters' go with the view
     int MoveObject(uint32_t tile, uint16_t attributes, int) {
-        return ThePanel(tile, attributes) ? 0 : g_shift;
+        return ThePanel(tile, attributes) ? wide::PanelPlace(false) : g_shift;
     }
 
     // The wide picture's switches for the frame about to run (the port's, or a spare's): the camera's place now and
@@ -387,7 +390,9 @@ void WidescreenBeforeFrame(Machine &machine) {
     // (fights only; the stage viewer keeps the board's picture. With invisible walls the rules stay the board's)
     g_shown = FeatureOn("widescreen") && InFight() && !modes::StageViewer();
     g_play = g_shown && !FeatureOn("widescreen_walls");
+    wide::TestsReach(WideMargin(), WideMargin()); // (shots and the rest count its columns too: wide_tests.h)
     SetWide(machine, camera, shown);
+    beside::Want(g_shown && !g_play, g_shift); // (what stands beside the board's picture, with invisible walls: beside.h)
 }
 
 // A spare machine's frame (the modes' other machines) is drawn as wide as the port's picture is, so that the two can
@@ -432,7 +437,8 @@ void RegisterWidescreen() {
     // (01AA14: A6 the object, A3 the scroll screen it rides on; drawn at 01AA2A, not at 01AA40)
     AddHook(0x01AA18, "NearPicture", [](M68K &c) {
         const int across = static_cast<int16_t>(Ram16((c.a[6] & 0xFFFFFF) + 0x10) - Ram16((c.a[3] & 0xFFFFFF) + 0x10));
-        return Margin() && wide::NearPicture(c, across, 0x40, 0x200, Margin(), 0x01AA2A, 0x01AA40);
+        const int reach = beside::Reach(Margin());
+        return reach && wide::NearPicture(c, across, 0x40, 0x200, reach, 0x01AA2A, 0x01AA40);
     });
     // (not in the Enhanced preset: it shows more of the stage than the board does, and a player who wants the game as
     // it is played in competition must not get that without asking)

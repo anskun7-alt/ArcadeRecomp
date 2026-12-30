@@ -83,10 +83,14 @@ notices and the source of that commit. It stops when the source changed since
 the build, a listed file is missing, a needed DLL is not listed, or a private
 path is in a file. The ZIP is unpacked and run again before it gets its name.
 The same input gives the same ZIP. It is for testers only: never commit it.
+The source comes out as a second ZIP, `...-source.zip`: whoever offers the
+package offers that one at the same place, as the GPL asks.
+The engines and the 63 Capcom parts are packed small by `scripts/pack_parts.py`
+(about ten minutes); the launcher opens one when a game first needs it.
+`scripts/test_parts.sh` tests that with small stand-ins, in a minute.
 At the end it prints how big each part is, and stops when the ZIP is over the
-limit written at its top (620 MB; it was 400 before PSP and the 16 newer
-machines came in: docs/ENGINES.md has the table). Raise that only on purpose:
-the plan wants it to go down.
+limit written at its top (300 MB: docs/ENGINES.md has the table). Raise that
+only on purpose: the plan wants it to go down.
 
 Then unpack it and run the repeat-play and bad-input tests. They need only
 Windows PowerShell, so they also run on the clean PC (about seven minutes for

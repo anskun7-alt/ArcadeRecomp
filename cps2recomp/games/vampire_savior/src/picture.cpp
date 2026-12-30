@@ -9,6 +9,7 @@
 //
 // In a wide picture (widescreen.h) the same is asked of the wide one: its 64 columns more on each side.
 #include "stage.h"
+#include "beside.h"
 #include "widescreen.h"
 
 namespace cps2recomp {
@@ -123,7 +124,7 @@ namespace {
     // edge... as the game reckons: plus a margin, so that one comparison says "outside"
     bool Outside(M68K &c, int marginLeft, int across) {
         const uint32_t object = c.a[6] & 0xFFFFFF, plane = c.a[3];
-        const int side = WideMargin(); // (the wide picture is that much more on each side: widescreen.h)
+        const int side = beside::Reach(WideMargin()); // (the wide picture is that much more on each side: widescreen.h, beside.h)
         SetLow16(c.d[1], Ram16(object + kX) - Mem16(c, plane + kLayerShownX) + c.d[0] + marginLeft);
         if (static_cast<uint16_t>(c.d[1] + side) > across + 2 * side) {
             return true;
@@ -177,24 +178,24 @@ namespace {
             return;
         }
         const uint16_t camera = Ram16(kCameraX);
-        const int side = WideMargin(); // (asked of the wide picture's edges: widescreen.h)
+        const int margin = WideMargin(), left = beside::ReachLeft(margin), right = beside::ReachRight(margin); // (asked of the wide picture's edges: widescreen.h, beside.h)
         const uint32_t places = Ram32(object + kWhile);
         const uint16_t leftOf = static_cast<uint16_t>(places >> 16), rightOf = static_cast<uint16_t>(places);
         bool drawn;
         if (!(places & 0x80000000)) {
             c.d[1] = (places << 16) | leftOf;
-            drawn = leftOf >= static_cast<uint16_t>(camera - side);
+            drawn = leftOf >= static_cast<uint16_t>(camera - left);
         } else if (rightOf & 0x8000) {
             c.d[1] = (places << 16) | leftOf;
             drawn = true;
         } else {
             c.d[1] = places;
-            drawn = rightOf < static_cast<uint16_t>(camera + side);
+            drawn = rightOf < static_cast<uint16_t>(camera + right);
         }
         // (the places are for the board's picture and take a piece to go by as the camera does. One that
         // rides a plane or a row going more slowly is still in a wide picture when they say it has left:
         // there, a piece is drawn too while it is itself anywhere near the picture)
-        if (!drawn && side && NearPicture(c, object)) {
+        if (!drawn && (left || right) && NearPicture(c, object)) {
             drawn = true;
         }
         if (drawn) {

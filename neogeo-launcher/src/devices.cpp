@@ -1,5 +1,6 @@
 /* The controllers and keyboards at this PC (see devices.h) */
 #include "devices.h"
+#include "ag_pads.h"
 #include "ag_keyboards.h"
 #include "ag_paths.h"
 #include "input.h"
@@ -160,7 +161,7 @@ std::string keyboard_name(const std::string &id)
     return "";
 }
 
-PlainPad plain_pad()
+PlainPad plain_pad(const int (&places)[12])
 {
     PlainPad is;
     SDL_GameController *pads[NGI_PLAYERS];
@@ -169,13 +170,21 @@ PlainPad plain_pad()
     SDL_Joystick *j = c ? SDL_GameControllerGetJoystick(c) : nullptr;
     for (int i = 0; j && i < SDL_NumJoysticks(); i++) if (SDL_JoystickGetDeviceInstanceID(i) == SDL_JoystickInstanceID(j)) is.place = i;
     if (is.place < 0) return is;
-    /* a DS has its letters where Nintendo has them; on any other controller the button in the same place is it */
+    /* the button at that place; SDL calls Nintendo's by the letter that is printed on them */
+    using namespace ag::pads;
     const bool n = ngl_devices_letters(c);
-    const SDL_GameControllerButton buttons[12] = {
-        n ? SDL_CONTROLLER_BUTTON_A : SDL_CONTROLLER_BUTTON_B, n ? SDL_CONTROLLER_BUTTON_B : SDL_CONTROLLER_BUTTON_A,
-        n ? SDL_CONTROLLER_BUTTON_X : SDL_CONTROLLER_BUTTON_Y, n ? SDL_CONTROLLER_BUTTON_Y : SDL_CONTROLLER_BUTTON_X,
-        SDL_CONTROLLER_BUTTON_LEFTSHOULDER, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, SDL_CONTROLLER_BUTTON_BACK, SDL_CONTROLLER_BUTTON_START,
-        SDL_CONTROLLER_BUTTON_DPAD_UP, SDL_CONTROLLER_BUTTON_DPAD_DOWN, SDL_CONTROLLER_BUTTON_DPAD_LEFT, SDL_CONTROLLER_BUTTON_DPAD_RIGHT };
+    auto button = [n](int place) {
+        static const struct { int place; SDL_GameControllerButton is, letters; } all[] = {
+            { SOUTH, SDL_CONTROLLER_BUTTON_A, SDL_CONTROLLER_BUTTON_B }, { EAST, SDL_CONTROLLER_BUTTON_B, SDL_CONTROLLER_BUTTON_A }, { WEST, SDL_CONTROLLER_BUTTON_X, SDL_CONTROLLER_BUTTON_Y }, { NORTH, SDL_CONTROLLER_BUTTON_Y, SDL_CONTROLLER_BUTTON_X },
+            { L1, SDL_CONTROLLER_BUTTON_LEFTSHOULDER, SDL_CONTROLLER_BUTTON_LEFTSHOULDER }, { R1, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER },
+            { L3, SDL_CONTROLLER_BUTTON_LEFTSTICK, SDL_CONTROLLER_BUTTON_LEFTSTICK }, { R3, SDL_CONTROLLER_BUTTON_RIGHTSTICK, SDL_CONTROLLER_BUTTON_RIGHTSTICK },
+            { SELECT, SDL_CONTROLLER_BUTTON_BACK, SDL_CONTROLLER_BUTTON_BACK }, { START, SDL_CONTROLLER_BUTTON_START, SDL_CONTROLLER_BUTTON_START }, { GUIDE, SDL_CONTROLLER_BUTTON_GUIDE, SDL_CONTROLLER_BUTTON_GUIDE },
+            { UP, SDL_CONTROLLER_BUTTON_DPAD_UP, SDL_CONTROLLER_BUTTON_DPAD_UP }, { DOWN, SDL_CONTROLLER_BUTTON_DPAD_DOWN, SDL_CONTROLLER_BUTTON_DPAD_DOWN },
+            { LEFT, SDL_CONTROLLER_BUTTON_DPAD_LEFT, SDL_CONTROLLER_BUTTON_DPAD_LEFT }, { RIGHT, SDL_CONTROLLER_BUTTON_DPAD_RIGHT, SDL_CONTROLLER_BUTTON_DPAD_RIGHT } };
+        for (const auto &b : all) if (b.place == place) return n ? b.letters : b.is;
+        return SDL_CONTROLLER_BUTTON_INVALID;
+    };
+    auto unused = [&places](int place) { return std::find(places, places + 12, place) == places + 12; };
     char *mapping = SDL_GameControllerMapping(c);
     const bool turned = mapping && strchr(mapping, '~');             /* (a stick that says up for down: left alone) */
     SDL_free(mapping);
@@ -183,7 +192,7 @@ PlainPad plain_pad()
     const bool triggers = l2.bindType == SDL_CONTROLLER_BINDTYPE_AXIS && r2.bindType == SDL_CONTROLLER_BINDTYPE_AXIS && l2.value.axis != r2.value.axis;
     for (int i = 0; i < 12; i++) {
         enum { MORE, LESS, TRIGGER };
-        const auto b = SDL_GameControllerGetBindForButton(c, buttons[i]);
+        const auto b = SDL_GameControllerGetBindForButton(c, button(places[i]));
         int way = i < 8 ? TRIGGER : i & 1 ? MORE : LESS, axis = -1;   /* (up and left are less) */
         is.code[i] = b.bindType == SDL_CONTROLLER_BINDTYPE_BUTTON && b.value.button < 0x100 ? b.value.button
                    : b.bindType == SDL_CONTROLLER_BINDTYPE_HAT ? 0x100 | b.value.hat.hat << 4 | b.value.hat.hat_mask : 0xffff;
@@ -191,7 +200,8 @@ PlainPad plain_pad()
         else if (i >= 8 && !turned) {                                /* the left stick is the cross too */
             const auto s = SDL_GameControllerGetBindForAxis(c, i < 10 ? SDL_CONTROLLER_AXIS_LEFTY : SDL_CONTROLLER_AXIS_LEFTX);
             if (s.bindType == SDL_CONTROLLER_BINDTYPE_AXIS) axis = s.value.axis;
-        } else if ((i == 4 || i == 5) && triggers) axis = (i == 4 ? l2 : r2).value.axis;   /* L2 is L too, R2 is R */
+        } else if (triggers && (places[i] == L2 || places[i] == R2)) axis = (places[i] == L2 ? l2 : r2).value.axis;
+        else if (triggers && ((places[i] == L1 && unused(L2)) || (places[i] == R1 && unused(R2)))) axis = (places[i] == L1 ? l2 : r2).value.axis;   /* L2 is what L1 is, as long as it is nothing else */
         if (axis >= 0 && axis < 16) is.code[i] |= 0x10000 | way << 20 | axis << 24;
     }
     return is;

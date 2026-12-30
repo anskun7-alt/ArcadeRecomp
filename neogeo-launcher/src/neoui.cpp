@@ -544,10 +544,13 @@ void Menu::draw(ImDrawList *dl, ImVec2 pos, ImVec2 size, const Style &st, Uint32
    The same pages and rows as draw(), as cards of rows in a normal font, and with the mouse: the pointer picks a row,
    a click opens or changes it (the left arrow of a choice steps back), the wheel moves, the right button or "Back"
    goes back. What a click does is run after the drawing, through input(), exactly as the key would. */
-bool Menu::note(std::string *text) const
+bool Menu::note(std::string *text, Uint32 *age, Uint32 *left) const
 {
-    if (note_.empty() || SDL_TICKS_PASSED(SDL_GetTicks(), note_until_)) return false;
+    const Uint32 now = SDL_GetTicks();
+    if (note_.empty() || SDL_TICKS_PASSED(now, note_until_)) return false;
     if (text) *text = note_;
+    if (age) *age = now - note_since_;
+    if (left) *left = note_until_ - now;
     return true;
 }
 
@@ -983,9 +986,14 @@ void Menu::draw_page(ImDrawList *dl, ImVec2 pos, ImVec2 size, const Style &st, f
 
     /* the foot: a message, or what the chosen row does; then the keys */
     box(left, h - 93, width, 1, LINE);
+    foot_room = 93;
     std::string foot;
     ImU32 colour = SECOND;
-    if (note(&foot)) {
+    Uint32 age = 0, stays = 0;
+    if (in_card && note(&foot, &age, &stays)) {  /* over a game: the message as everywhere, in this place */
+        arcade::note(dl, p(left, 0), ImVec2(width * s, (h - 8) * s), s, message(foot), age, stays);
+        foot.clear();
+    } else if (!st.quiet && note(&foot)) {
         foot = message(foot);
         colour = TEXT;
         box(left, h - 82, 3, 16, ACCENT);
@@ -1120,6 +1128,9 @@ void Menu::draw_game(ImDrawList *dl, ImVec2 pos, ImVec2 size, const Style &st, U
     in.inside = true;
     in.titled = !tabs_over_ || pages.size() > 1;
     draw_page(dl, ImVec2(left, under), ImVec2(end.x - left, end.y - under), in, u, redraw_in_ms);
+    /* a click on the game beside the menu: what "Resume" does */
+    if (click && !act && ImGui::GetIO().MousePos.x > end.x && ImGui::GetIO().MousePos.x < pos.x + size.x)
+        for (int i = 0; i < (int)commands.size(); i++) if (commands[(size_t)i].primary) act = [this, i]() { run_command(i, 0); };
     if (act) { act(); ++revision_; }
 }
 

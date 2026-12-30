@@ -1792,6 +1792,39 @@ static uint8_t flags_at(uint32_t a) {
     return r ? r->flags[(a - r->base) >> 1] : 0;
 }
 
+/* NGL: --limits FILE: a line for each instruction, "ADDRESS KIND GROUP": hexadecimal, a letter (emit.c), 0-3 */
+static rc_limit_t s_limits[4096];
+static int s_nlimits;
+rc_limit_t *rc_limit(uint32_t addr)
+{
+    for (int i = 0; i < s_nlimits; i++) if (s_limits[i].addr == addr) return &s_limits[i];
+    return NULL;
+}
+static int load_limits(const char *path)
+{
+    FILE *f = fopen(path, "r");
+    if (!f) { fprintf(stderr, "error: cannot open %s\n", path); return 1; }
+    char line[256];
+    while (fgets(line, sizeof line, f)) {
+        unsigned a, number = 0; char k; int g;
+        const int n = sscanf(line, "%x %c %d %x", &a, &k, &g, &number);
+        if (n < 3 || !strchr("RLSWrlszfmn", k) || (n == 4) != (k == 'm' || k == 'n') || g < 0 || g > 3 || s_nlimits == 4096) {
+            fprintf(stderr, "error: limits: %s", line); fclose(f); return 1;
+        }
+        s_limits[s_nlimits++] = (rc_limit_t){ a, k, g, 0, number };
+    }
+    fclose(f);
+    return 0;
+}
+/* a line that changed nothing is a mistake in the table: not a word is left out silently */
+static int limits_unused(void)
+{
+    int bad = 0;
+    for (int i = 0; i < s_nlimits; i++)
+        if (!s_limits[i].used) { fprintf(stderr, "error: limits: %06X %c fits no instruction there\n", s_limits[i].addr, s_limits[i].kind); bad = 1; }
+    return bad;
+}
+
 /* ---- output ---- */
 
 static void emit_routine(FILE *o, int idx) {
@@ -1980,6 +2013,7 @@ static int write_output(const char *dir, int nfiles, const char *game) {
                "#ifdef _MSC_VER\n#pragma warning(disable: 4102 4189 4244 4146 4018)\n#endif\n"
                "#if defined(__GNUC__)\n#pragma GCC diagnostic ignored \"-Wunused-label\"\n"
                "#pragma GCC diagnostic ignored \"-Wunused-variable\"\n#endif\n", k_banner);
+    if (s_nlimits) fprintf(h, "extern int ngl_limits[8];   /* the game's limits moved by so much (tools/limits) */\n");
 #ifdef NGL_STATIC_CALLBACKS
     fprintf(h, "#define NGL_CALLBACK_ABI 6\n");
 #endif
@@ -2477,6 +2511,7 @@ int rc_raw_main(int argc, char **argv) {
             s_block_limit = (int)limit;
             i++;
         }
+        else if (!strcmp(a, "--limits") && next) { if (load_limits(next)) return 1; i++; }   /* NGL: the game's own limits */
         else if (!strcmp(a, "--split-writable")) s_split_writable = 1;
         else if (!strcmp(a, "--patched-list") && next) { s_patched_list = next; i++; }   /* NGL: RAM code */
         else if (!strcmp(a, "--sweep")) s_sweep = 1;                                 /* NGL: linear sweep */
@@ -2574,5 +2609,6 @@ int rc_raw_main(int argc, char **argv) {
     }
     if (xseeds) fprintf(stderr, "[m68krecomp] pointers from other modules: %zu entries\n", xseeds);
     if (nfiles < 1) nfiles = 1;
-    return generate(out, nfiles, raw, !s_ram);
+    int failed = generate(out, nfiles, raw, !s_ram);
+    return failed ? failed : limits_unused();
 }

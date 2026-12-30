@@ -177,6 +177,26 @@ int main(int argc, char **argv)
         press(p, h, 0, 1); CHECK(h.sel == 1);                                                  // the end: round to the start
         bad += walk(p) > 0;
     }
+    {   // the guide: a list, and beside it the buttons of its chosen row
+        Sheet p;
+        p.title = "guide";
+        p.spots = { at(0, 50, 100, 36, SIDE, "guides", -1, HOME), at(700, 10, 80, 30, TOP, "back"), at(120, 60, 200, 400, LIST, "", -1, AREA), at(350, 120, 100, 34, BODY, "add", -1, HOME), at(460, 120, 100, 34, BODY, "keys") };
+        p.sel = 1; p.first = 0; p.end = 4;
+        p.rows = { { false, {} }, { true, { true, false, true, true, false, false } }, { true, { false, false, true, true, false, false } }, { true, { false, true, true, true, false, false } } };
+        Here h{ {}, {}, 2 };
+        press(p, h, 1, 0); CHECK(h.focus.on && h.focus.name == "add" && h.sel == 2);
+        press(p, h, 1, 0); CHECK(h.focus.name == "keys");
+        press(p, h, -1, 0); CHECK(h.focus.name == "add");
+        press(p, h, -1, 0); CHECK(!h.focus.on && h.sel == 2);                                  // back in the list, on the same row
+        press(p, h, -1, 0); CHECK(h.focus.part == SIDE);
+        press(p, h, 1, 0); CHECK(!h.focus.on && h.sel == 2);
+        h = { {}, {}, 1 };
+        press(p, h, 0, -1); CHECK(h.focus.name == "back");
+        press(p, h, 0, 1); CHECK(h.focus.on ? h.focus.part == BODY : h.sel == 1);
+        h = { {}, {}, 2 };
+        press(p, h, 1, 0, true); CHECK(!h.focus.on);                                           // not while the key is held
+        bad += walk(p) > 0;
+    }
     {   // a page with buttons that are rows, one of them with a value
         Sheet p;
         p.title = "buttons";

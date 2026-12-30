@@ -88,6 +88,19 @@ namespace {
         return screen;
     }
 
+    // The screen the game opens on: the Arcade monitor page's; for the first of its choices, the one Arcade Games' own window is
+    // on (AG_SCREEN, "x,y": a point of it)
+    SDL_DisplayID GameDisplay() {
+        SDL_Point at{};
+        const char *launcher = DisplayScreen() == 0 ? getenv("AG_SCREEN") : nullptr;
+        if (launcher && sscanf(launcher, "%d,%d", &at.x, &at.y) == 2) {
+            if (const SDL_DisplayID display = SDL_GetDisplayForPoint(&at)) {
+                return display;
+            }
+        }
+        return recomp::sdl::ChosenDisplay(DisplayScreen());
+    }
+
     // Full screen as the Display page's "Full screen as" says (BorderlessFullScreen, recomp-common's borderless.h): SDL's
     // full screen (given the Arcade monitor's mode first), or a window with no edges as large as the screen. Every way
     // into full screen and out goes through GoFullScreen, and every question whether the window is full screen asks
@@ -97,7 +110,7 @@ namespace {
         return g_borderless.IsFullScreen(window);
     }
     void GoFullScreen(SDL_Window *window, bool full) {
-        g_borderless.Go(window, full, BorderlessFullScreen(), recomp::sdl::ChosenDisplay(DisplayScreen()),
+        g_borderless.Go(window, full, BorderlessFullScreen(), GameDisplay(),
                         [](SDL_Window *w, bool on) { Arcade().SetFullscreen(w, ArcadeChosen(), on); });
     }
 
@@ -310,8 +323,14 @@ static int AudioFrames() {
 int RunWindowed(Port &port) {
     const int audioFrames = AudioFrames();
     SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, std::to_string(audioFrames).c_str());
-    if (!port.opt.settingsPath.empty()) {
-        g_bindings = LoadBindings(port.opt.settingsPath, Table());
+    std::string sharedButtons; // (ArcadeRecomp: what the player chose for all Capcom games, neogeo-launcher/src/ag_buttons.h)
+#ifdef AG_CPS_MODULE
+    if (const char *files = getenv("AG_CPS_BUTTONS"); files && *files) {
+        sharedButtons = std::string(files) + (*GameButtons() ? "-others.ini" : "-fighters.ini");
+    }
+#endif
+    if (!port.opt.settingsPath.empty() || !sharedButtons.empty()) {
+        g_bindings = LoadBindings(port.opt.settingsPath, Table(), sharedButtons);
     }
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
@@ -391,7 +410,7 @@ int RunWindowed(Port &port) {
         } else {
 #ifndef __ANDROID__
             // (on the Arcade monitor page's screen)
-            const SDL_DisplayID display = recomp::sdl::ChosenDisplay(DisplayScreen());
+            const SDL_DisplayID display = GameDisplay();
             SDL_SetNumberProperty(properties, SDL_PROP_WINDOW_CREATE_X_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(display));
             SDL_SetNumberProperty(properties, SDL_PROP_WINDOW_CREATE_Y_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(display));
 #endif
@@ -417,7 +436,7 @@ int RunWindowed(Port &port) {
             if (borderless) {
                 // (made again, for or without a shader: as large as the screen again, where it was before kept)
                 if (g_borderless.On()) {
-                    recomp::sdl::BorderlessWindow::Cover(made, recomp::sdl::ChosenDisplay(DisplayScreen()));
+                    recomp::sdl::BorderlessWindow::Cover(made, GameDisplay());
                 } else {
                     GoFullScreen(made, true);
                 }
@@ -880,6 +899,21 @@ int RunWindowed(Port &port) {
             chatOpen(false); // (the match over, or waited for again)
         }
         port.byPad = padUsed.now;
+        // (ArcadeRecomp, for tests: AG_TEST_CLICK=X,Y@MS, a click there so long after the start; the mouse itself is somebody's)
+        if (static const char *click = getenv("AG_TEST_CLICK"); click) {
+            int cx = 0, cy = 0, ms = 0;
+            if (sscanf(click, "%d,%d@%d", &cx, &cy, &ms) != 3) {
+                click = nullptr;
+            } else if (SDL_GetTicks() >= static_cast<Uint64>(ms)) {
+                SDL_Event made{};
+                made.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+                made.button.windowID = SDL_GetWindowID(window);
+                made.button.which = 1, made.button.button = SDL_BUTTON_LEFT, made.button.down = true, made.button.clicks = 1;
+                made.button.x = static_cast<float>(cx), made.button.y = static_cast<float>(cy);
+                SDL_PushEvent(&made);
+                click = nullptr;
+            }
+        }
         while (SDL_PollEvent(&ev)) {
             if ((ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || ev.type == SDL_EVENT_GAMEPAD_BUTTON_UP) &&
                 !controllers.Has(ev.gbutton.which)) {
@@ -1071,6 +1105,7 @@ int RunWindowed(Port &port) {
                         SDL_SetWindowFullscreen(window, !IsFullScreen(window));
 #else
                         GoFullScreen(window, !IsFullScreen(window));
+                        SDL_setenv_unsafe("AG_CPS_FULL_NOW", IsFullScreen(window) ? "1" : "0", 1); // (Arcade Games keeps it: ag_cps_worker.cpp)
 #endif
                         break;
                     case Shortcut::Screenshot: port.Screenshot(); break;
@@ -1289,7 +1324,7 @@ int RunWindowed(Port &port) {
                 port.Key('o');
             }
             // (opposite directions held together, as the SOCD cleaner says: port/socd.h)
-            const auto socd = static_cast<Socd>(std::clamp(FeatureValue("socd"), 0, 3));
+            const auto socd = static_cast<Socd>(std::clamp(FeatureValue("socd"), 0, 4));
             for (int player = 0; player < Machine::kMaxPlayers; player++) {
                 pads[player] = socdCleaners[player].Clean(socd, pads[player]);
             }
@@ -1709,7 +1744,9 @@ int RunWindowed(Port &port) {
                 port.menu.Draw(menuPicture.data(), static_cast<int>(menuWidth), static_cast<int>(menuHeight));
             }
             // (not through a shader: the menu is drawn three times the board's size, and is not the game's picture)
+            presenter.HoldBlurredBackdrop(true); // (Blurred game at the sides: the game's own last picture, not the menu)
             presenter.Show(menuPicture.data(), static_cast<int>(menuWidth), static_cast<int>(menuHeight), menuWhere, nullptr, false);
+            presenter.HoldBlurredBackdrop(false);
             // (Presenter::Size is the window's pixels, as the mouse's place is made into: menu_sdl.h)
             menuPlace = {menuWhere.x, menuWhere.y, menuWhere.w, menuWhere.h, static_cast<int>(menuWidth), static_cast<int>(menuHeight)};
             SDL_Delay(8);

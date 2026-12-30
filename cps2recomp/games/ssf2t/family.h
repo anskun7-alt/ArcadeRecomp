@@ -174,4 +174,17 @@ inline bool IsStagePiece(uint16_t attributes) {
 inline constexpr unsigned kShadowSet = 0x0A, kSparkSet = 0x0E;
 inline constexpr uint32_t kPlayerSets[2] = {0x3Eu, 0x1Fu << 16};
 
+// The wide picture (games/ssf2t/src/widescreen.cpp): walls behind that go slower than the floor and end in it: the
+// places across of their scroll screens with the camera at the board's two ends. Ryu's castle's roof (scroll screen 3) and
+// Balrog's casino (1 and 3)
+#define SSF2T_FAMILY_FAR_PLANES {{0, {{0, 0}, {0, 0}, {354, 472}}}, {10, {{341, 511}, {0, 0}, {341, 511}}}}
+// ... and walls in the floor's own screen, slowed by its row scroll, the foot of Ryu's castle's roof and the casino's: the stage, the
+// table's row where the floor starts, the wall's two places
+#define SSF2T_FAMILY_FAR_ROWS {{0, 0x3C0, {344, 502}}, {10, 0x3C0, {355, 470}}}
+// ... and the objects that belong to these walls (stage, tiles, palette, scroll screen from 0): the caps on the castle's wall,
+// the words on the casino's sign
+#define SSF2T_FAMILY_FAR_OBJECTS {{0, 0x8605, 0x8605, 0x1D, 2}, {10, 0xE840, 0xE8FF, 0x1A, 2}}
+// ... and where only a few columns are missing the camera stops a little further in: Blanka's hut, T. Hawk's Mexico
+#define SSF2T_FAMILY_ENDS {{2, {0, 4}}, {13, {0, 10}}}
+
 } // namespace ssf2t::family

@@ -7,7 +7,8 @@
 // engine looks for, in one folder that every engine is shown as its "system" folder. The player's file is read, never
 // changed. A game of a machine that lacks such a file says which one, and plays as soon as it is there.
 // Most are known by a checksum. A machine with very many versions of its BIOS (the PlayStation 2) has no list of them:
-// such a file is known by what it says about itself, as its engine knows it, and of two the later version is kept.
+// such a file is known by what it says about itself, as its engine knows it, and of two the later version is kept. A player
+// who has PCSX2 on this PC need not add it: it is looked for in PCSX2's own folder.
 // The BIOS of an arcade board is a ZIP of many files ("awbios.zip"), and Flycast opens it as that: it is kept whole.
 #include <cstdint>
 #include <string>
@@ -24,6 +25,7 @@ struct File {
 };
 extern const std::vector<File> all;
 std::string folder();      // where the copies are
+bool have(const File &f);  // it is there: this version or another one that will do
 // true: this file is one of them (or a ZIP of nothing else), and it is kept now. what: "ColecoVision BIOS"
 bool take(const std::string &file, uint64_t size, std::string *what = nullptr);
 // the same for a ZIP that holds a game, of any size, with such files beside it: they are kept, and the ZIP stays a game's.

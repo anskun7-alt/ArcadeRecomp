@@ -8,11 +8,14 @@
 
 #include "alternative.h"
 #include "battle.h"
+#include "beside.h"
 #include "colours.h"
 #include "court.h"
 #include "model.h"
 #include "session.h"
 #include "state.h"
+#include "wide_tests.h"
+#include "wide_text.h"
 
 #include <algorithm>
 
@@ -409,9 +412,9 @@ namespace {
         return CameraRightEnd() >= CameraLeftEnd() + 2 * Side() && camera >= CameraLeftEnd() && camera <= CameraRightEnd();
     }
 
-    // An object's place: the panel's stay in the middle, the stage's and the fighters' go with the view
+    // An object's place: the panel's stay in the middle or go to the edges, the stage's and the fighters' go with the view
     int MoveObject(uint32_t tile, uint16_t attributes, int) {
-        return e.thePanel(tile, attributes) ? 0 : g_shift;
+        return e.thePanel(tile, attributes) ? wide::PanelPlace(false) : g_shift;
     }
 
     // The wide picture's switches for the frame about to run (the port's, or a spare's): the camera's place now and
@@ -452,14 +455,16 @@ int WideMargin() {
 namespace {
     // The test across with the wide picture's columns counted: D0 and D1 set so that the game's own test (D0 + D1 not
     // left of the picture's left edge, D0 - D2 not right of its right edge) says what this one does
+    // (with invisible walls only in the copy of the frame that is run for the picture: runtime/beside.h)
     bool InPictureAcross(M68K &c, uint16_t left) {
-        if (!Margin()) {
+        const int reach = beside::Reach(Margin());
+        if (!reach) {
             return false;
         }
         const uint16_t place = static_cast<uint16_t>(c.d[0]), right = static_cast<uint16_t>(c.d[1]);
         const int edge0 = e.pictureLeft, edge1 = e.pictureLeft + Video::kWidth;
-        const bool inLeft = static_cast<int16_t>(place + right) >= edge0 - Margin();
-        const bool inRight = static_cast<int16_t>(place - left) <= edge1 + Margin();
+        const bool inLeft = static_cast<int16_t>(place + right) >= edge0 - reach;
+        const bool inRight = static_cast<int16_t>(place - left) <= edge1 + reach;
         const uint16_t d0 = static_cast<uint16_t>((inRight ? edge1 : edge1 + 1) + left);
         const uint16_t d1 = static_cast<uint16_t>((inLeft ? edge0 : edge0 - 1) - d0);
         c.d[0] = (c.d[0] & 0xFFFF0000u) | d0;
@@ -501,7 +506,9 @@ void WidescreenBeforeFrame(Machine &machine) {
     // (the ball game: always the wide picture, played in it, for the room)
     g_shown = (FeatureOn("widescreen") || Court()) && e.inFight() && !modes::StageViewer();
     g_play = g_shown && (!FeatureOn("widescreen_walls") || Court());
+    wide::TestsReach(WideMargin(), WideMargin()); // (shots and the rest count its columns too: wide_tests.h)
     SetWide(machine, camera, shown);
+    beside::Want(g_shown && !g_play, g_shift); // (what stands beside the board's picture, with invisible walls: beside.h)
 }
 
 // A spare machine's frame (the modes' other machines) is drawn as wide as the port's picture is, so that the two can

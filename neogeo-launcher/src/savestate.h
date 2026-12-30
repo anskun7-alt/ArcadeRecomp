@@ -59,6 +59,7 @@ bool state_mem_load(const uint8_t *buf, size_t len);
 bool state_mem_load_other(const uint8_t *buf, size_t len);   /* a state another machine kept (online play) */
 bool state_quiet_save(uint8_t **buf, size_t *len, size_t *cap);   /* without the sound half (wide_side.c) */
 bool state_quiet_load(const uint8_t *buf, size_t len);
+bool state_quiet_load_other(const uint8_t *buf, size_t len);               /* one that the game kept, in its helper (side_helper.h) */
 uint32_t state_mem_unsaved(void);   /* hash of the memory a small rollback state leaves out: must never change */
 
 #ifdef __cplusplus

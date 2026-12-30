@@ -1193,9 +1193,9 @@ void Port::MatchBar(const Ink &c) const {
     const float noteY = high ? (big ? 96.0f : 86.0f) : 28;
     if (tick < r.noteUntil && !r.note.empty()) {
         const std::string note = c.Said(r.note);
-        const float wn = c.TextWidth(note);
-        c.over ? c.Note((width - wn) / 2 - 3, noteY, wn + 6, 12, kPanel.a) : c.Fill((width - wn) / 2 - 3, noteY, wn + 6, 12, kPanel);
-        c.Text((width - wn) / 2, noteY + 2, kLit, note);
+        const float wn = c.SaidWidth(note), xn = (width - wn) / 2 + c.Beside(12);
+        c.over ? c.Note(xn - 3, noteY, wn + 6, 12, kPanel.a, note) : c.Fill(xn - 3, noteY, wn + 6, 12, kPanel);
+        c.SaidText(xn, noteY + 2, kLit, note);
     }
     // (ArcadeRecomp: in the launcher's look, the keys or the controller's buttons the player has in hand, by the names on them)
     const auto named = [&](uint32_t what, const char *arcade) {

@@ -3,6 +3,7 @@
 // How to build and run: scripts/test_devices.sh
 #include "devices.h"
 #include "ag_keyboards.h"
+#include "ag_pads.h"
 #include "input.h"
 #ifdef _WIN32
 #include <SDL_syswm.h>
@@ -87,21 +88,27 @@ int main(int, char **)
     check(e >= 0 && ngl::pad_id(SDL_GameControllerFromInstanceID(e)) == ngl::pad_id(SDL_GameControllerFromInstanceID(a2)) + "-2", "two of the same kind have two names");
 
     {   /* a Nintendo DS game reads the controller by its plain numbers: a DS's A is on the right, B below it, X above, Y left */
-        auto is = [](int id, const V &want) {
+        using Places = int[12];
+        static const Places usual = { ag::pads::EAST, ag::pads::SOUTH, ag::pads::NORTH, ag::pads::WEST, ag::pads::L1, ag::pads::R1,
+                                      ag::pads::SELECT, ag::pads::START, ag::pads::UP, ag::pads::DOWN, ag::pads::LEFT, ag::pads::RIGHT };
+        auto is = [](int id, const V &want, const Places &places) {
             ngl::PlayerDevices first;
             first.pad[0] = ngl::pad_id(SDL_GameControllerFromInstanceID(id));
             ngl::set_player_devices(first);
-            const auto p = ngl::plain_pad();
+            const auto p = ngl::plain_pad(places);
             const bool so = p.place >= 0 && SDL_JoystickGetDeviceInstanceID(p.place) == id && V(p.code, p.code + 12) == want;
             if (!so) { printf("  place %d:", p.place); for (int c : p.code) printf(" %#x", c); printf("\n"); }
             return so;
         };
         enum { X_LESS = 0x110000, X_MORE = 0x10000, Y_LESS = 0x1110000, Y_MORE = 0x1010000, L2 = 0x4210000, R2 = 0x5210000 };
-        check(is(a2, { 1, 0, 3, 2, L2 | 9, R2 | 10, 4, 6, Y_LESS | 11, Y_MORE | 12, X_LESS | 13, X_MORE | 14 }), "for a DS: a controller with its cross on buttons (as SDL has a PS4's), its left stick and lower shoulder buttons too");
-        check(is(b, { 2, 1, 3, 0, 4, 5, 8, 9, Y_LESS | 0x101, Y_MORE | 0x104, X_LESS | 0x108, X_MORE | 0x102 }), "for a DS: an arcade stick with a cross of its own");
+        check(is(a2, { 1, 0, 3, 2, L2 | 9, R2 | 10, 4, 6, Y_LESS | 11, Y_MORE | 12, X_LESS | 13, X_MORE | 14 }, usual), "for a DS: a controller with its cross on buttons (as SDL has a PS4's), its left stick and lower shoulder buttons too");
+        static const Places other = { ag::pads::SOUTH, ag::pads::EAST, ag::pads::WEST, ag::pads::NORTH, ag::pads::L2, ag::pads::R1,
+                                      ag::pads::SELECT, -1, ag::pads::UP, ag::pads::DOWN, ag::pads::LEFT, ag::pads::RIGHT };
+        check(is(a2, { 0, 1, 2, 3, L2 | 0xffff, R2 | 10, 4, 0xffff, Y_LESS | 11, Y_MORE | 12, X_LESS | 13, X_MORE | 14 }, other), "for a DS: other buttons chosen, L on the lower shoulder button alone, Start on none");
+        check(is(b, { 2, 1, 3, 0, 4, 5, 8, 9, Y_LESS | 0x101, Y_MORE | 0x104, X_LESS | 0x108, X_MORE | 0x102 }, usual), "for a DS: an arcade stick with a cross of its own");
         const int n = plug("Nintendo Switch Pro Controller", 6, 15, 0, true, 6);
         check(ngl_devices_letters(SDL_GameControllerFromInstanceID(n)) && !ngl_devices_letters(SDL_GameControllerFromInstanceID(a2)), "Nintendo's letters are in other places, and only on theirs");
-        check(is(n, { 0, 1, 2, 3, L2 | 9, R2 | 10, 4, 6, Y_LESS | 11, Y_MORE | 12, X_LESS | 13, X_MORE | 14 }), "for a DS: there the letters themselves are the same");
+        check(is(n, { 0, 1, 2, 3, L2 | 9, R2 | 10, 4, 6, Y_LESS | 11, Y_MORE | 12, X_LESS | 13, X_MORE | 14 }, usual), "for a DS: there the letters themselves are the same");
         unplug(n);
         int none = 0;
         for (int i = 0; i < SDL_NumJoysticks(); i++) if (SDL_JoystickGetDeviceInstanceID(i) == d) {
@@ -109,7 +116,7 @@ int main(int, char **)
             SDL_JoystickGetGUIDString(SDL_JoystickGetDeviceGUID(i), guid, sizeof guid);
             none = SDL_GameControllerAddMapping((std::string(guid) + ",Old pad,a:b0,b:b1,x:b2,y:b3,dpup:-a1,dpdown:+a1,dpleft:-a0,dpright:+a0,").c_str());
         }
-        check(none >= 0 && is(d, { 1, 0, 3, 2, 0xffff, 0xffff, 0xffff, 0xffff, Y_LESS | 0xffff, Y_MORE | 0xffff, X_LESS | 0xffff, X_MORE | 0xffff }), "for a DS: an old pad whose cross is a stick, without shoulder buttons");
+        check(none >= 0 && is(d, { 1, 0, 3, 2, 0xffff, 0xffff, 0xffff, 0xffff, Y_LESS | 0xffff, Y_MORE | 0xffff, X_LESS | 0xffff, X_MORE | 0xffff }, usual), "for a DS: an old pad whose cross is a stick, without shoulder buttons");
         ngl::set_player_devices({});
     }
 

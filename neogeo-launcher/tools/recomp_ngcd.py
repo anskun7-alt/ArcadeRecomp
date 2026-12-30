@@ -19,7 +19,7 @@ Developer mode (--profile-build with NGL_REFERENCE_CPUS=ON):
   --media-only: build directly from CD or cartridge media without running the game or using profiles.
 Everything generated is derived from copyrighted code: it stays local.
 """
-import argparse, os, re, subprocess, sys, struct, concurrent.futures as cf
+import argparse, os, re, subprocess, sys, struct, threading, concurrent.futures as cf
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Windows package: the .exe files, tools/ (this script), tcc/ (TinyCC) and the headers all in one folder.
@@ -229,7 +229,52 @@ def z80_table(a, work):
             z80.generate_cd(files, Path(out + '.new'))
     os.replace(out + '.new', out)
 
-def build(work, mods, jobs, generation=3, callbacks=False):
+def limits_table(game):
+    """The game's own limits that can be moved while it runs (tools/limits/README.txt), for a game that has a
+    table: its lines as (module, "ADDRESS KIND GROUP"), the table's signature, and its cells (@camera, @hold; recomp_rt.h).
+    Without one: [], 0, []."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'limits', game + '.txt')
+    try:
+        with open(path, 'rb') as f: data = f.read().replace(b'\r', b'')
+    except OSError:
+        return [], 0, []
+    lines, cells = [], [0] * 6
+    for line in data.decode('utf-8').splitlines():
+        words = line.split('#')[0].split()
+        if not words: continue
+        if words[0] == '@camera' and len(words) == 3: cells[0:2] = [int(w, 16) for w in words[1:]]; continue
+        if words[0] == '@hold' and len(words) == 5: cells[2:6] = [int(w, 16) for w in words[1:]]; continue
+        if len(words) != (4 if words[1:2] in (['m'], ['n']) else 3): raise ValueError(f'{os.path.basename(path)}: {line}')
+        module, _, address = words[0].rpartition(':')
+        lines.append((module or 'PROM', ' '.join([address] + words[1:])))
+    return lines, int(media_checksum(data), 16), cells
+
+told = -1
+def progress(work, done):
+    """How far it is, 0 to 100: the launcher reads it once a second. Never a reason to stop."""
+    global told
+    if int(done) == told: return
+    told = int(done)
+    try:
+        with open(os.path.join(work, 'progress.txt'), 'w') as f: f.write(str(told))
+    except OSError: pass
+
+class Slowly:
+    """For a step whose length nobody knows beforehand: it comes closer to its end, more slowly all the time."""
+    def __init__(self, work, start, end, half):
+        self.work, self.start, self.end, self.half, self.over = work, start, end, half, threading.Event()
+    def __enter__(self):
+        def go():
+            t = 0.0
+            while True:
+                progress(self.work, self.start + (self.end - self.start) * (1 - 0.5 ** (t / self.half)))
+                if self.over.wait(0.5): return
+                t += 0.5
+        self.thread = threading.Thread(target=go, daemon=True); self.thread.start()
+    def __exit__(self, *_):
+        self.over.set(); self.thread.join()
+
+def build(work, mods, jobs, generation=3, callbacks=False, limits=0, cells=()):
     gen = os.path.join(work, 'gen')
     srcs = []
     for i, m in enumerate(mods):
@@ -258,6 +303,7 @@ def build(work, mods, jobs, generation=3, callbacks=False):
         if not callbacks:
             f.write('const int ngl_ram_ops = %d;\n' % stub_opcodes(mods))
         f.write('const int ngl_lib_generation = %d;\n' % generation)
+        if limits: f.write('int ngl_limits[8]; const unsigned ngl_limits_table = 0x%08xu;\nconst unsigned ngl_limits_cells[6] = { %s };\n' % (limits, ', '.join('0x%x' % c for c in cells)))
         if WIN:   # host table and name lookup for the DLL (rt/ngl_host.h)
             f.write('#include "ngl_host_impl.h"\n')
             for i, m in enumerate(mods):   # code bytes exist for RAM modules only (m68krecomp --ram)
@@ -267,7 +313,8 @@ def build(work, mods, jobs, generation=3, callbacks=False):
                 f.write('#include "z80_game.h"\nextern const Z80GameTable ngl_z80_game;\n')
             f.write('static const ngl_sym_t ngl_syms[] = {\n  {"ngl_modules", ngl_modules}, {"ngl_nmodules", &ngl_nmodules},\n'
                     + ('' if callbacks else '  {"ngl_ram_ops", &ngl_ram_ops},')
-                    + ' {"ngl_lib_generation", &ngl_lib_generation},\n')
+                    + ' {"ngl_lib_generation", &ngl_lib_generation},\n'
+                    + ('  {"ngl_limits", ngl_limits}, {"ngl_limits_table", &ngl_limits_table}, {"ngl_limits_cells", ngl_limits_cells},\n' if limits else ''))
             if os.path.exists(z80_source):
                 f.write('  {"ngl_z80_game", &ngl_z80_game},\n')
             for i, m in enumerate(mods):
@@ -306,9 +353,16 @@ def build(work, mods, jobs, generation=3, callbacks=False):
             fail_tool(f'compiler error in {os.path.basename(src)}', r)
         return obj
     jobs = mem_jobs(srcs, jobs)
-    import threading
     serial = threading.Semaphore(1)
-    with cf.ThreadPoolExecutor(jobs) as ex: objs = list(ex.map(cc, srcs))
+    sizes = [os.path.getsize(s) + 20000 for s in srcs]
+    made, counting = [0], threading.Lock()
+    def one(i):
+        obj = cc(srcs[i])
+        with counting:
+            made[0] += sizes[i]
+            progress(work, 78 + 19 * made[0] / sum(sizes))
+        return obj
+    with cf.ThreadPoolExecutor(jobs) as ex: objs = list(ex.map(one, range(len(srcs))))
     with open(wf, 'w') as f: f.write(' '.join(WAIT_FLAGS))
     lib = os.path.join(work, 'game.so')
     tmp = lib + '.new'               # replace atomically: a running launcher has game.so mapped
@@ -337,7 +391,7 @@ def build(work, mods, jobs, generation=3, callbacks=False):
             import time; time.sleep(5)
     try: os.remove(lib + '.load_error')   # the game's note that an earlier library could not be loaded
     except OSError: pass
-    with open(os.path.join(work, 'generation.txt'), 'w') as f: f.write(f'{generation}\n')
+    with open(os.path.join(work, 'generation.txt'), 'w') as f: f.write(f'{generation}\n' + (f'limits {limits:08x}\n' if limits else ''))
     return lib
 
 # Generation of the translation rules. Raise it when a translator or driver change makes existing game
@@ -405,13 +459,21 @@ def generate(work, prg, loads, misses, a, tag, ram_modules=()):
     gen = os.path.join(work, 'gen')
     offline_cart = getattr(a, 'media_only', False) and is_cartridge(a.disc)
     patched = stored_bytes(mods, os.path.join(work, 'patched.txt'))
+    moved = getattr(a, 'limits', ([],))[0]
+    known = {m['name'] for m in mods if 'ram' not in m}
+    if any(module not in known for module, _ in moved): raise ValueError('limits: a module the game does not have')
     for i, m in enumerate(mods):
+        progress(work, 45 + 33 * sum(x['size'] for x in mods[:i]) / max(1, sum(x['size'] for x in mods)))
         data = open(m['path'], 'rb').read()
         out = os.path.join(gen, f'm{i}'); os.makedirs(out, exist_ok=True)
         for f in os.listdir(out): os.remove(os.path.join(out, f))
         ents = [m['ram']] if 'ram' in m else module_entries(data, m['base'], misses)
         ef = os.path.join(work, f'entries_m{i}.txt')
         open(ef, 'w').write(''.join(f'{e:06x}\n' for e in ents))
+        own = [line for module, line in moved if module == m['name'] and 'ram' not in m]
+        lf = os.path.join(work, f'limits_m{i}.txt')
+        if own:
+            with open(lf, 'w') as f: f.write('\n'.join(own) + '\n')
         nfiles = 8
         split_writable = getattr(a, 'split_writable', False) and (
             'ram' in m or not is_cartridge(a.disc))
@@ -439,6 +501,7 @@ def generate(work, prg, loads, misses, a, tag, ram_modules=()):
             r = subprocess.run([RECOMP, '--raw', m['path'], '--base', hex(m['base']), '--entries', ef,
                                 '--prefix', f'm{i}_', '--out', out, '--files', str(nfiles)] + xref + ([] if a.fast else ['--exact'])
                                + (['--split-writable'] if split_writable else [])
+                               + (['--limits', lf] if own else [])
                                # RAM code (CD program RAM, copied code): immediates the program overwrites
                                + (['--patched-list', patched] if HAS_PATCHED and patched and
                                   ('ram' in m or not is_cartridge(a.disc)) else [])
@@ -825,10 +888,11 @@ def build_cart_from_media(a, work, prg):
     ram_modules = ram_code_modules(images, prg, '@CARTCOPY@')
 
     print('[1] Discovering program modules from cartridge media')
+    a.limits = limits_table(a.game)
     mods = generate(work, prg, loads, parse_profile(os.path.join(work, 'learned.txt'))[1], a, 'media', ram_modules)
     if a.generate_only:                   # coverage checks read the dispatch tables in gen/
         print('Generated:', os.path.join(work, 'gen')); return
-    print('Done:', build(work, mods, a.jobs, LIB_GENERATION, a.static_callbacks))
+    print('Done:', build(work, mods, a.jobs, LIB_GENERATION, a.static_callbacks, *a.limits[1:]))
 
 def ram_code_modules(images, prg, prefix):
     """Code the program copies or stores into work RAM, as byte-guarded RAM modules. Copies and constant
@@ -1012,6 +1076,7 @@ def main():
     did = subprocess.run([LAUNCHER, a.disc, *a.board_args, '--print-id'],
                          capture_output=True, text=True, check=True).stdout.strip()
     cache = os.environ.get('XDG_CACHE_HOME') or os.path.join(os.path.expanduser('~'), '.cache')
+    a.game = did
     work = a.work or os.path.join(cache, 'neogeo-launcher', 'recomp', did)
     try:
         recompile(a, work)
@@ -1030,7 +1095,7 @@ def recompile(a, work):
         with open(os.path.join(work, '.running'), 'w') as f: f.write(str(os.getpid()))
     except OSError:
         pass
-    z80_table(a, work)
+    with Slowly(work, 1, 45, 4): z80_table(a, work)
     if getattr(a, 'media_only', False):
         if is_cartridge(a.disc):
             return build_cart_from_media(a, work, prg)

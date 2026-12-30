@@ -4,13 +4,13 @@
 //
 //   MAME      arcade games of other boards, and Neo Geo and Capcom sets the launcher has no part of its own for
 //   Dolphin   Wii and GameCube discs
-//   RMG       Nintendo 64
 //   melonDS   Nintendo DS
 //   PPSSPP    PSP (ag_psp.h)
 //   Flycast   Dreamcast, and the arcade boards that are its relatives: Sega NAOMI, NAOMI 2, System SP, Sammy Atomiswave
 //   PCSX2     PlayStation 2
 //   ScummVM   adventure games, each a folder of files (ag_adventures.h)
-//   and the engines of ag_machines.h, each a library in "cores": PlayStation, and the consoles with cartridges
+//   and the engines of ag_machines.h, each a library in "cores": PlayStation, and the consoles with cartridges. The
+//   Nintendo 64's (mupen64plus, ag_n64.h) lies in engines/n64
 //
 // All come with the launcher (scripts/get_engines.sh, build_ps1.sh, build_cores.sh). The player
 // fetches nothing. What they save goes to user/data/neogeo-launcher/engines. A game is known by its contents; the
@@ -25,7 +25,8 @@ struct Engine {
 };
 extern const std::vector<Engine> all;
 const Engine *find(const std::string &id);
-std::string folder(const Engine &e);
+std::string folder(const Engine &e);          // of its files. In a package it may still be packed: ag_parts.h opens it
+std::string part(const std::string &id);      // what ag::parts::open wants before a game of it starts; also of a machine
 bool arcade_board(const std::string &id);     // its games are arcade games
 bool installed(const Engine &e);
 bool ready(const std::string &id);            // also of a machine: "ps1", "nes"
@@ -48,6 +49,8 @@ bool arcade(const std::string &zip, Match &m);
 // a ZIP that is the BIOS of such a board and no game: "awbios" ("": it is none)
 std::string board_bios(const std::string &zip);
 std::string arcade_covers(const std::string &engine, const std::string &set);   // the collection that has its cover: "MAME", "Atomiswave"
+// every game of an engine's list, by title: "Metal Slug 6", "mslug6.zip"
+std::vector<std::pair<std::string, std::string>> arcade_games(const std::string &engine);
 // a disc image by its header (.iso .gcm .rvz .wia .wbfs .ciso), or a .dol program: Wii or GameCube
 bool nintendo_disc(const std::string &file, Match &m);
 // a PlayStation disc (.cue .bin .iso .chd .pbp)

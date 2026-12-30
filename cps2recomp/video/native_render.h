@@ -45,6 +45,7 @@ struct ObjectTile {
     bool hidden = false;
     bool extra = false; // (drawn from another set's graphics: ObjectList::fromExtra)
     uint8_t marks = 0;  // (its pixels' marks: the panel's, in front of the fighters; Video::kPanelPixel, kFrontPixel)
+    int8_t panelSide = 0; // (which way a piece of the panel goes: PanelSide)
 };
 
 // A tile of a scroll screen beyond the board's own columns that the game's sources give in the map's place

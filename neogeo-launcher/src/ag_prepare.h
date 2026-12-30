@@ -97,14 +97,14 @@ inline std::string catalog(const Title &t)
     return m.text();
 }
 
-// The game's module, every DLL beside it and the launcher itself; "" without the module
+// The game's module, every DLL and packed part beside it and the launcher itself; "" without the module
 inline std::string runtime(const Title &t)
 {
     if (pilot::module(t).empty()) return "";
     std::error_code ec;
     std::vector<fs::path> files;
     for (fs::directory_iterator it(fs::u8path(paths::runtime()), ec), end; !ec && it != end; it.increment(ec))
-        if (discovery::fold(it->path().extension().u8string()) == ".dll") files.push_back(it->path());
+        if (const auto e = discovery::fold(it->path().extension().u8string()); e == ".dll" || e == ".part" || e == ".whole") files.push_back(it->path());
     if (ec) return "";
     std::sort(files.begin(), files.end());
     Mark m;

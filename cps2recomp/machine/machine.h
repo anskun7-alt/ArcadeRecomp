@@ -67,6 +67,10 @@ public:
     static constexpr double kFramesPerSecond = 8000000.0 / 512 / 262;
 
     explicit Machine(const RomSet &roms);
+    // The set it runs (its graphics and its board: fight/wide_behind.h)
+    const RomSet &Roms() const {
+        return m_roms;
+    }
 
     // A second program, of another set (a game's game.cfg names it: extra_set), seen by the 68000 at `base` on: for
     // a game that runs code and reads tables of another made from the same program (the CPS-2 board leaves
@@ -225,6 +229,16 @@ public:
     }
     const uint8_t *SecondHalfToCome() const { // (of ObjectsToCome)
         return m_roms.board.plus ? &objectRam[0x4000 + (m_objectBank ? 0x400 : 0)] : nullptr;
+    }
+    // (which board it is, a bank's bits of a CPS+, and whether objects can be another set's: runtime/beside.h)
+    bool Cps1() const {
+        return m_cps1;
+    }
+    const uint8_t *SecondHalfOf(int bank) const {
+        return m_roms.board.plus ? &objectRam[0x4000 + (bank ? 0x400 : 0)] : nullptr;
+    }
+    bool HasExtra() const {
+        return m_extra != nullptr;
     }
     static constexpr uint32_t kWindow = 0xA00000; // where a CPS+'s second program ROM is seen (Board::plus)
     std::vector<uint8_t> extraRam;  // 660000-663FFF

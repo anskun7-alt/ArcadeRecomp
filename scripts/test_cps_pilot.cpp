@@ -10,6 +10,12 @@ namespace fs = std::filesystem;
 using namespace ag::pilot;
 static std::string root;
 extern "C" const char *plat_exe_dir(void) { return root.c_str(); }
+// Nothing is packed here: a Capcom part is the DLL in runtime (what is packed: scripts/test_parts.sh)
+std::string ag::parts::capcom(const std::string &name)
+{
+    const std::string file = root + "/runtime/" + name + ".dll";
+    return fs::exists(fs::u8path(file)) ? file : "";
+}
 static const char data[] = "tiny fixture";
 static const char other[] = "second fixture";
 static Part part(const char *bytes, size_t n)

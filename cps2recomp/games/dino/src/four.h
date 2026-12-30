@@ -71,6 +71,12 @@ inline bool Running(uint32_t n) {
 }
 enum : uint32_t { kCalledJoin = 0 };
 
+// The wide picture has room for four panels of 16: the rows as the game has them, kept in the copy's rows never shown (32
+// up from their own), and in its row kWholeMarks a mark for each row kept (four_panels.cpp; shown by widescreen.cpp)
+constexpr int kWholeMarks = 8, kWholeUp = 32;
+constexpr uint16_t kWholeMark = 0x5457;
+constexpr int kPanelTop[2] = {34, 38}, kPanelBottom[2] = {60, 61};
+
 // The parts (four_*.cpp)
 void RegisterPlay();
 void RegisterPanels();

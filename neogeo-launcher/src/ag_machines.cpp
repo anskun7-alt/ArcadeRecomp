@@ -22,6 +22,9 @@ const std::vector<Machine> all = {
       { { "A", A }, { "B", B }, none, { "A, AGAIN AND AGAIN", X }, { "B, AGAIN AND AGAIN", Y } } },
     { "snes", "Super Nintendo", "SNES", "bsnes", "bsnes_libretro.dll", " sfc smc swc fig ", "Nintendo - Super Nintendo Entertainment System", 2, "START", "SELECT",
       { { "B", B }, { "A", A }, { "L", L }, { "Y", Y }, { "X", X }, { "R", R } } },
+    /* (its engine is not a libretro library, but ag_n64.h plays it here. Its buttons: ag_buttons.cpp) */
+    { "n64", "Nintendo 64", "N64", "mupen64plus", "../engines/n64/Core/mupen64plus.dll", " z64 n64 v64 ", "Nintendo - Nintendo 64", 4, "START", "", {} },
+    { "nds", "Nintendo DS", "DS", "melonDS", "", " nds ", "Nintendo - Nintendo DS", 1, "", "", {} },   /* (a program of its own: ag_engines.h) */
     { "gb", "Game Boy", "GB", "mGBA", "mgba_libretro.dll", " gb sgb ", "Nintendo - Game Boy", 1, "START", "SELECT",
       { { "A", A }, { "B", B }, none, { "A, AGAIN AND AGAIN", X }, { "B, AGAIN AND AGAIN", Y } } },
     { "gbc", "Game Boy Color", "GB Color", "mGBA", "mgba_libretro.dll", " gbc cgb ", "Nintendo - Game Boy Color", 1, "START", "SELECT",
@@ -122,6 +125,8 @@ static const Machine *by_contents(const std::string &x, const uint8_t *b, size_t
 {
     auto has = [&](size_t at, const char *text) { const size_t l = strlen(text); return at + l <= n && !memcmp(b + at, text, l); };
     if (has(0, "NES\x1a") || has(0, "UNIF")) return find("nes");
+    if (n > 0x40 && (has(0, "\x80\x37\x12\x40") || has(0, "\x37\x80\x40\x12") || has(0, "\x40\x12\x37\x80"))) return find("n64");
+    if (x == "nds") return n > 0x15d && b[0x15c] == 0x56 && b[0x15d] == 0xcf ? find("nds") : nullptr;   /* (the checksum of the logo in every DS game) */
     if (n > 0x143 && has(0x104, "\xce\xed\x66\x66\xcc\x0d")) return find(b[0x143] & 0x80 ? "gbc" : "gb");   /* the logo every Game Boy game has to have */
     if (n > 0xc0 && has(4, "\x24\xff\xae\x51\x69\x9a\xa2\x21")) return find("gba");
     if (has(0x100, "SEGA 32X")) return find("32x");
@@ -164,7 +169,7 @@ static const Machine *which(const std::string &name, const uint8_t *b, size_t n,
     if (!named) return says;
     const std::string id = named->id;
     /* these always say it themselves: without it the file is something else (a .md is a text as often), or broken */
-    if (id == "nes" || id == "gb" || id == "gbc" || id == "md" || id == "32x" || id == "ngp" || id == "ngpc") return says;
+    if (id == "nes" || id == "gb" || id == "gbc" || id == "md" || id == "32x" || id == "ngp" || id == "ngpc" || id == "n64" || id == "nds") return says;
     if (id == "lynx") return says ? says : x == "lyx" && size >= 0x10000 ? named : nullptr;   /* (.lyx: the chip alone, without the few bytes that say so) */
     if (id == "gba") return says ? says : n > 0xb2 && b[3] == 0xea && b[0xb2] == 0x96 ? named : nullptr;
     if (id == "snes") return size >= 0x8000 && (x == "sfc" || x == "smc" || size % 0x8000 == 0 || size % 0x8000 == 512) ? named : nullptr;
@@ -258,6 +263,13 @@ bool read(const std::string &file, const std::string &entry, std::vector<uint8_t
         for (size_t at = 0; at < straight.size(); at++) straight[at] = data[0x200 + (at & ~(size_t)0x3fff) + (at & 1 ? 0 : 0x2000) + (at % 0x4000) / 2];
         data.swap(straight);
         ending = "md";
+    }
+    if (data.size() > 0x40 && data[0] == 0x37 && data[1] == 0x80 && data[2] == 0x40 && data[3] == 0x12) {        /* a Nintendo 64 game, copied two bytes at a time, */
+        for (size_t i = 0; i + 1 < data.size(); i += 2) std::swap(data[i], data[i + 1]);
+        ending = "z64";
+    } else if (data.size() > 0x40 && data[0] == 0x40 && data[1] == 0x12 && data[2] == 0x37 && data[3] == 0x80) { /* or four: put in order */
+        for (size_t i = 0; i + 3 < data.size(); i += 4) { std::swap(data[i], data[i + 3]); std::swap(data[i + 1], data[i + 2]); }
+        ending = "z64";
     }
     right_size(data);
     return true;

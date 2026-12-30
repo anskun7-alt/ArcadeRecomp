@@ -190,6 +190,7 @@ Settings load_settings()
         else if (k == "find_games") s.find_games = i != 0;
         else if (k == "scale") s.scale = std::clamp(i, 1, 8);
         else if (k == "fullscreen") s.fullscreen = i != 0;
+        else if (k == "game_fullscreen") s.game_fullscreen = i != 0;
         else if (k == "exclusive_fullscreen") s.exclusive_fullscreen = i != 0;
         else if (k == "auto_load_state") s.auto_load_state = i != 0;
         else if (k == "auto_check_updates") s.auto_check_updates = i != 0;
@@ -205,6 +206,7 @@ Settings load_settings()
         else if (k == "aspect") s.aspect = std::clamp(i, 0, 5);
         else if (k == "sides") s.sides = std::clamp(i, 0, 1);
         else if (k == "wide_hud") s.wide_hud = std::clamp(i, 0, 1);
+        else if (k == "wide_limits") s.wide_limits = std::clamp(i, 0, 1);
         else if (k == "picture_v") s.picture_v = i;
         else if (k == "theme") s.theme = std::clamp(i, 0, 1);
         else if (k == "covers") s.covers = std::clamp(i, 0, 1);
@@ -217,7 +219,7 @@ Settings load_settings()
         else if (k == "net_name") s.net_name = v.substr(0, 10);
         else if (k == "net_tag") s.net_tag = v.substr(0, 4);
         else if (k == "picture_width") s.picture_width = std::clamp(i, (int)WIDTH_AUTO, (int)WIDTH_320);
-        else if (k == "smooth") s.smooth = i != 0;
+        else if (k == "smooth") s.smooth = i == 1 || (i == 2 && std::getenv("AG_LOOK_TRIAL")) ? (int)i : 0;
         else if (k == "volume") s.volume = std::clamp(i, 0, 100);
         else if (k == "ui_sounds") s.ui_sounds = i != 0;
         else if (k == "frame_rate") s.frame_rate = std::clamp(i, 0, 2);
@@ -236,6 +238,14 @@ Settings load_settings()
     return s;
 }
 
+void remember_game_fullscreen(bool on)
+{
+    Settings s = load_settings();
+    if (s.game_fullscreen == on) return;
+    s.game_fullscreen = on;
+    save_settings(s);
+}
+
 void save_settings(const Settings &s)
 {
     make_dirs(config_dir());
@@ -248,6 +258,7 @@ void save_settings(const Settings &s)
     t += buf;
     t += "find_games=" + std::to_string(s.find_games) + "\n";
     t += "ui_sounds=" + std::to_string(s.ui_sounds ? 1 : 0) + "\n";
+    t += "game_fullscreen=" + std::to_string(s.game_fullscreen ? 1 : 0) + "\n";
     t += "exclusive_fullscreen=" + std::to_string(s.exclusive_fullscreen) + "\n";
     t += "auto_load_state=" + std::to_string(s.auto_load_state) + "\n";
     t += "auto_check_updates=" + std::to_string(s.auto_check_updates) + "\n";
@@ -257,6 +268,7 @@ void save_settings(const Settings &s)
     t += "picture_width=" + std::to_string(s.picture_width) + "\n";
     t += "sides=" + std::to_string(s.sides) + "\n";
     t += "wide_hud=" + std::to_string(s.wide_hud) + "\n";
+    t += "wide_limits=" + std::to_string(s.wide_limits) + "\n";
     t += "picture_v=" + std::to_string(s.picture_v) + "\ntheme=" + std::to_string(s.theme) + "\ncovers=" + std::to_string(s.covers) + "\nthumb_style=" + std::to_string(s.thumb_style) + "\nthumb_size=" + std::to_string(s.thumb_size) +
          "\nbanner_style=" + std::to_string(s.banner_style) + "\nlibrary_list=" + std::to_string(s.library_list ? 1 : 0) + "\nnet_door=" + std::to_string(s.net_door) + "\n";
     t += "net_name=" + s.net_name + "\nnet_tag=" + s.net_tag + "\nnet_players=" + std::to_string(s.net_players) + "\n";
@@ -378,6 +390,21 @@ void save_picture_uses_edges(const std::string &name)
 {
     make_dirs(ag::paths::picture_settings());
     write_atomic(ag::paths::picture_settings() + "/" + name + ".ini", "uses_edges=1\n");
+}
+
+int load_picture_covered(const std::string &name)
+{
+    int covered = 0;
+    read_kv(ag::paths::picture_settings() + "/" + name + ".ini", [&](const std::string &k, const std::string &v) {
+        if (k == "covered") covered = v == "1" ? 1 : -1;
+    });
+    return covered;
+}
+
+void save_picture_covered(const std::string &name, bool covered)
+{
+    make_dirs(ag::paths::picture_settings());
+    write_atomic(ag::paths::picture_settings() + "/" + name + ".ini", covered ? "covered=1\n" : "covered=0\n");
 }
 
 } // namespace ngl

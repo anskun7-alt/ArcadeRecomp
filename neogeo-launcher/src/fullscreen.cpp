@@ -1,4 +1,5 @@
 #include "fullscreen.h"
+#include "platform.h"
 
 #include <SDL.h>
 #include <cstdio>
@@ -31,4 +32,27 @@ const char *set_window_fullscreen(SDL_Window *window, bool enabled, bool exclusi
     if (std::getenv("NGL_FULLSCREEN_LOG"))
         std::fprintf(stderr, "fullscreen: %s\n", enabled ? "borderless" : "windowed");
     return fallback ? "EXCLUSIVE UNAVAILABLE - USING BORDERLESS" : nullptr;
+}
+
+void name_launcher_screen(SDL_Window *launcher)
+{
+    int x = 0, y = 0, w = 0, h = 0;
+    if (!launcher) return;
+    SDL_GetWindowPosition(launcher, &x, &y);
+    SDL_GetWindowSize(launcher, &w, &h);
+    char at[32];
+    std::snprintf(at, sizeof at, "%d,%d", x + w / 2, y + h / 2);
+    plat_setenv("AG_SCREEN", at);
+}
+
+int launcher_screen()
+{
+    const char *at = std::getenv("AG_SCREEN");
+    SDL_Point p{};
+    if (!at || std::sscanf(at, "%d,%d", &p.x, &p.y) != 2) return 0;
+    for (int i = 0; i < SDL_GetNumVideoDisplays(); i++) {
+        SDL_Rect r;
+        if (SDL_GetDisplayBounds(i, &r) == 0 && SDL_PointInRect(&p, &r)) return i;
+    }
+    return 0;
 }

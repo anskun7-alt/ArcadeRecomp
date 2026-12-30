@@ -2,7 +2,10 @@
 // PSP games (ArcadeRecomp): see ag_psp.h
 #include "ag_psp.h"
 #include "ag_padlink.h"
+#include "ag_buttons.h"
+#include "ag_options.h"
 #include "ag_pads.h"
+#include "ag_parts.h"
 #include "ag_paths.h"
 #include "miniz.h"
 #include "platform.h"
@@ -422,23 +425,19 @@ static void close(Window &w, const Way &way, bool keep)
     if (!plat_poll(w.p, nullptr)) { printf("PPSSPP did not close: it was ended.\n"); plat_stop(w.p); }
 }
 
-/* the keys: arrows, A S Z X (cross, circle, square, triangle), D C (L, R), 1 or Enter (Start), 5 (Select), I J K L the small
-   stick. Two players on one keyboard: the second has I J K L, F G V B, H N, 2, 6, and the ways are the small stick too */
-static const pads::Keymap kKeys[2] = {
-    { { SDL_SCANCODE_A, SDL_SCANCODE_Z, SDL_SCANCODE_5, SDL_SCANCODE_1, SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT,
-        SDL_SCANCODE_S, SDL_SCANCODE_X, SDL_SCANCODE_D, SDL_SCANCODE_C, SDL_SCANCODE_Q, SDL_SCANCODE_W, SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_UNKNOWN },
-      { { SDL_SCANCODE_I, SDL_SCANCODE_K, SDL_SCANCODE_J, SDL_SCANCODE_L }, {} } },
-    { { SDL_SCANCODE_F, SDL_SCANCODE_V, SDL_SCANCODE_6, SDL_SCANCODE_2, SDL_SCANCODE_I, SDL_SCANCODE_K, SDL_SCANCODE_J, SDL_SCANCODE_L,
-        SDL_SCANCODE_G, SDL_SCANCODE_B, SDL_SCANCODE_H, SDL_SCANCODE_N, SDL_SCANCODE_R, SDL_SCANCODE_T, SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_UNKNOWN },
-      { { SDL_SCANCODE_I, SDL_SCANCODE_K, SDL_SCANCODE_J, SDL_SCANCODE_L }, {} } } };
-static pads::Pad hands(int player, bool shared)
+/* Two players at one keyboard (shared): the keys that both have are the second one's. So the first one's ways are the small stick
+   too then, whose keys were I J K L */
+static pads::Controls side_by_side(pads::Controls keys)
 {
-    pads::Keymap keys[2] = { kKeys[0], kKeys[1] };
-    if (shared) { const SDL_Scancode ways[4] = { SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT }; std::copy(ways, ways + 4, keys[0].stick[0]); }
-    pads::Pad d = pads::hands(player, keys);
+    for (auto &c : keys) if (c.to >= pads::STICK && c.to < pads::STICK + 4) for (const auto &o : keys) if (o.to == pads::UP + c.to - pads::STICK) c.key[0] = o.key[0];
+    return keys;
+}
+static pads::Pad hands(int player, const pads::Controls &keys, bool shared)
+{
+    pads::Pad d = pads::hands(player, keys, shared && !player ? 1 : -1);
     int half = 0;
     const unsigned char *k = pads::keys(player, half);
-    if (!player && !half && k[SDL_SCANCODE_RETURN] && !k[SDL_SCANCODE_LALT] && !k[SDL_SCANCODE_RALT]) d.held |= 1u << pads::START;
+    if (!player && !half && k[SDL_SCANCODE_RETURN] && !k[SDL_SCANCODE_LALT] && !k[SDL_SCANCODE_RALT] && !pads::uses(keys, SDL_SCANCODE_RETURN)) d.held |= 1u << pads::START;
     return d;
 }
 static void hold(AgPadLink &l, const pads::Pad &d)
@@ -475,8 +474,10 @@ int play(Way &way)
 {
     const auto *engine = engines::find("psp");
     if (!engine || !engines::installed(*engine)) { printf("PPSSPP is not there.\n"); return 1; }
+    if (std::string place = engines::folder(*engine), broken; !parts::open(place, broken)) { printf("%s\n", broken.c_str()); return 1; }
     const bool online = !!way.turn;
     const int many = online ? 1 : std::clamp(way.players, 1, 4);
+    const pads::Controls one_each = buttons::controls("psp", way.set), two = side_by_side(one_each);
     bool plain = !pads_there();
     std::error_code x;
 
@@ -530,6 +531,7 @@ int play(Way &way)
                 if (const std::string now = setting(text, "Theme", "ThemeName"); now.empty() || now == "Default") s.push_back({ "Theme", "ThemeName", "Arcade Games" });
             }
             write(file, settled(text, s));
+            options::settle("psp", file);
             for (const auto &f : fs::directory_iterator(fs::u8path(own + "/PSP/SYSTEM"), x))   /* settings the player made for one game: they come after the others */
                 if (const std::string n = f.path().filename().u8string(); n.size() > 11 && n.find("_ppsspp.ini") == n.size() - 11) write(f.path().u8string(), settled(text_of(f.path().u8string()), wire));
             own_controls(own + "/PSP/SYSTEM/controls.ini", plain);
@@ -594,15 +596,16 @@ int play(Way &way)
                 playing |= one->playing;
             }
             const bool shared = many > 1 && !pads::plays(1);
+            const auto &keys = shared ? two : one_each;
             for (int p = 0; p < many; p++) {
                 Window &one = *w[(size_t)p];
                 pads::Pad d;
-                if (front && one.playing) d = hands(p, shared);
+                if (front && one.playing) d = hands(p, keys, shared);
                 else if (front) {                        /* in PPSSPP's own menus it reads the keys itself, but the arrows only if they are the game's */
                     d = pads::pad(p);
-                    d.held |= hands(p, shared).held & (1u << pads::UP | 1u << pads::DOWN | 1u << pads::LEFT | 1u << pads::RIGHT);
+                    d.held |= hands(p, keys, shared).held & (1u << pads::UP | 1u << pads::DOWN | 1u << pads::LEFT | 1u << pads::RIGHT);
                 }
-                both |= d.on(pads::START) && d.on(pads::SELECT);
+                both |= (d.on(pads::START) && d.on(pads::SELECT)) || (pads::pad(p).on(pads::START) && pads::pad(p).on(pads::SELECT));
                 d.held |= one.press;
                 hold(*one.pad, d);
                 InterlockedIncrement((volatile LONG *)&one.pad->beat);

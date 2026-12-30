@@ -81,10 +81,10 @@ target_compile_options(imgui PRIVATE -w)
 
 # --- Port ------------------------------------------------------------------
 add_executable(neogeo-launcher
-  src/main.c src/bus68k.c src/hle_bios.c src/video.c src/wide_side.c src/disc.c src/cart.c src/cart_prot.c src/sound.cpp
+  src/main.c src/bus68k.c src/hle_bios.c src/video.c src/wide_side.c src/side_helper.c src/button_art.c src/disc.c src/cart.c src/cart_prot.c src/sound.cpp
   src/recomp_rt.c src/savestate.c src/gui.cpp src/online_code.cpp src/datfile.cpp src/settings.cpp src/neoui.cpp src/arcade_look.cpp src/lobby_ui.cpp src/controls_ui.cpp src/devices.cpp src/present.cpp src/fullscreen.cpp
-  src/ag_engines.cpp src/ag_machines.cpp src/ag_core.cpp src/ag_online.cpp src/ag_pads.cpp src/ag_play.cpp src/ag_psp.cpp src/ag_adhoc.cpp
-  src/ag_bios.cpp src/ag_discs.cpp src/ag_adventures.cpp src/ag_sfx.cpp
+  src/ag_engines.cpp src/ag_machines.cpp src/ag_core.cpp src/ag_3d.cpp src/ag_options.cpp src/ag_n64.cpp src/ag_n64_sides.cpp src/ag_edges.cpp src/ag_parts.cpp src/ag_online.cpp src/ag_pads.cpp src/ag_buttons.cpp src/ag_program_buttons.cpp src/ag_play.cpp src/ag_psp.cpp src/ag_adhoc.cpp
+  src/ag_bios.cpp src/ag_guide.cpp src/ag_discs.cpp src/ag_adventures.cpp src/ag_sfx.cpp
   src/platform.c third_party/neogeorecomp/src/cpu.c)
 target_compile_definitions(neogeo-launcher PRIVATE NGL_VERSION="${NGL_VERSION}")
 option(AG_CPS_PILOT "Enable the isolated Windows ZIP-only pilot" OFF)
@@ -189,6 +189,7 @@ set(NGL_SHARE share/neogeo-launcher)
 install(DIRECTORY third_party/shaders/ DESTINATION ${NGL_SHARE}/shaders)
 install(FILES third_party/fonts/PressStart2P-Regular.ttf third_party/fonts/OFL.txt DESTINATION ${NGL_SHARE}/fonts)
 install(PROGRAMS tools/recomp_ngcd.py tools/recomp_z80.py tools/update_launcher.py DESTINATION ${NGL_SHARE}/tools)
+install(DIRECTORY tools/limits DESTINATION ${NGL_SHARE}/tools)
 install(FILES src/recomp_rt.h src/z80_game.h DESTINATION ${NGL_SHARE}/src)
 install(DIRECTORY src/rt/ DESTINATION ${NGL_SHARE}/src/rt)
 install(DIRECTORY third_party/neogeorecomp/include/ DESTINATION ${NGL_SHARE}/third_party/neogeorecomp/include)

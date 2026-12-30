@@ -16,5 +16,6 @@ inline std::string PlayedName() { return ngl_net_title(); }
 #define GAME_ID "neogeo"
 #define GAME_PROGRAM ngl_net_signature()
 #ifndef RECOMP_VERSION
-#define RECOMP_VERSION "arcaderecomp-neogeo-1"
+#include "../../ag_release.h"
+#define RECOMP_VERSION "Arcade Launcher " ARCADE_RELEASE   // (at most 24 letters go to the match service)
 #endif

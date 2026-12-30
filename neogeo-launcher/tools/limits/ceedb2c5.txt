@@ -1,0 +1,196 @@
+# Metal Slug 5: its own limits, moved outwards for the wider view (see README.txt)
+# address kind group. Groups: 0 taken away outside the picture, 1 what an enemy does near the edges, 2 where the stage makes its things, 3 how far the player walks
+
+# "does this object's box touch the screen?" - two routines that some 300 places ask
+01AB64 R 0
+01AB74 L 0
+01ABC2 R 0
+01ABCC L 0
+# shots and effects of their own test: 0 <= x < 320 (some with 16 or 32 more at each side)
+021528 W 0
+022C68 W 0
+022D3E W 0
+022F60 W 0
+023138 W 0
+023300 W 0
+0233F8 W 0
+0234E4 W 0
+023BBA W 0
+025176 W 0
+025462 W 0
+02D4FC W 0
+02D6D2 W 0
+037840 W 0
+03792A W 0
+037B44 W 0
+0425AA W 0
+042EA2 W 0
+043154 W 0
+06092A W 0
+075236 W 0
+07AF1A W 0
+07E4AE W 0
+090A64 W 0
+0AB4A0 W 0
+0AC00E W 0
+0C3514 W 0
+0CC5F0 W 0
+0D44DC W 0
+0D46EC W 0
+0D785C W 0
+
+# the zone round the camera in which the stage makes its objects and enemies (and outside which they go)
+019D5E l 2
+019D66 S 2
+
+# how far a player walks: the left end and the width of the rectangle on the screen; the same for vehicles
+046902 l 3
+04691C s 3
+03DE82 l 3
+03DE9C s 3
+02F528 L 3
+02F532 R 3
+
+# taken away at the left or right alone
+034214 L 0
+037DEA L 0
+05F71E R 0
+05F74E L 0
+095372 L 0
+09760E L 0
+075960 L 0
+07596A R 0
+07B7AE L 0
+07B7B8 R 0
+07EB9C L 0
+07EBA6 R 0
+
+# what an enemy does near the edges: it attacks only between them, comes in until it is between them, turns round there
+06FADC L 1    # left edge 24
+06FAE4 R 1    # right edge 296
+06FEC0 W 1    # x-32 <u 256
+0701DE W 1    # x-32 <u 256
+0702A6 W 1    # x-48 <u 224
+07060E W 1    # x-24 <u 272
+075508 L 1    # left edge 32
+07551C R 1    # right edge 288
+0757B6 L 1    # left edge 24
+0757BE R 1    # right edge 296
+075918 R 1    # right edge 296
+075922 L 1    # left edge 24
+075E44 W 1    # x-32 <u 256
+075F48 W 1    # x-32 <u 256
+079296 L 1    # left edge 24
+07929E R 1    # right edge 296
+079698 L 1    # left edge 32
+0796AC R 1    # right edge 288
+07B2FE L 1    # left edge 32
+07B312 R 1    # right edge 288
+07B5AC L 1    # left edge 24
+07B5B4 R 1    # right edge 296
+07B70E R 1    # right edge 296
+07B718 L 1    # left edge 24
+07E744 L 1    # left edge 32
+07E758 R 1    # right edge 288
+07E9F2 L 1    # left edge 24
+07E9FA R 1    # right edge 296
+07EB54 R 1    # right edge 296
+07EB5E L 1    # left edge 24
+07F256 L 1    # left edge 48
+07F26A R 1    # right edge 272
+07F31E L 1    # left edge 16
+07F328 R 1    # right edge 304
+0808AC L 1    # left edge 48
+0808C0 R 1    # right edge 272
+08096A L 1    # left edge 16
+080974 R 1    # right edge 304
+082B14 L 1    # left edge 48
+082B24 R 1    # right edge 272
+0836E8 L 1    # left edge 24
+0836F0 R 1    # right edge 296
+084568 L 1    # left edge 24
+084570 R 1    # right edge 296
+085EC8 L 1    # left edge 24
+085ED0 R 1    # right edge 296
+0865A6 W 1    # x-32 <u 256
+086E40 W 1    # x-48 <u 224
+087700 W 1    # x-48 <u 224
+087814 W 1    # x-48 <u 224
+08A484 L 1    # left edge 32
+08A48E R 1    # right edge 288
+08BC2A L 1    # left edge 10
+08BC32 R 1    # right edge 310
+090304 L 1    # left edge 40
+090312 R 1    # right edge 280
+0908B0 L 1    # left edge 16
+0908B6 R 1    # right edge 304
+0909E4 L 1    # left edge 40
+0909EC R 1    # right edge 280
+090A04 L 1    # left edge 40
+090A14 R 1    # right edge 280
+092E92 W 1    # x-32 <u 256
+097932 L 1    # left edge 32
+09793C R 1    # right edge 288
+0979B4 L 1    # left edge 32
+0979BE R 1    # right edge 288
+09B4DE W 1    # x-32 <u 256
+0A1B20 W 1    # x-32 <u 256
+0A1B66 W 1    # x-16 <u 288
+0A1B92 W 1    # x-16 <u 288
+0A1F88 W 1    # x-16 <u 288
+0A3878 W 1    # x-32 <u 256
+0A3952 W 1    # x-32 <u 256
+0A3D1A L 1    # left edge 32
+0A3D24 R 1    # right edge 288
+0A3DC2 L 1    # left edge 32
+0A3DCC R 1    # right edge 288
+0A3E76 L 1    # left edge 32
+0A3E80 R 1    # right edge 288
+0AA714 W 1    # x-32 <u 256
+0AD40C W 1    # x+96 <u 512
+0B26AE W 1    # x-32 <u 256
+0D53CC L 1    # left edge 16
+0D53D6 R 1    # right edge 304
+0D90C8 L 1    # left edge 16
+0D90D8 R 1    # right edge 304
+09775C L 1    # left edge 48
+09777A R 1    # right edge 272
+0940AE L 1    # left edge 16
+0940B6 R 1    # right edge 288
+09404C L 1    # left edge 40, going left
+094078 R 1    # right edge 280, going right
+0B582C R 1    # right edge 288
+0B5834 L 1    # left edge 64
+0B584C R 1    # right edge 288
+0B5854 L 1    # left edge 0
+0B8768 R 1    # right edge 288
+0B8770 L 1    # left edge 64
+0739A2 W 1    # x-48 <u 240
+0A458E L 1    # a place kept between 32 ...
+0A4596 L 1
+0A45A4 R 1    # ... and 288
+0A45AC R 1
+0B043C W 1    # x-32 <u 288
+# what hits what: a grid of 12 columns of 32 dots, from -32 to 351; beyond it nothing was hit. What is farther out falls into the first and last column
+# (04AF..: who is there? 04B5..: I am here; then the boxes themselves are compared)
+04AF2A r 0
+04AF30 l 0
+04AF36 m 0 15F
+04AF46 n 0 FFE0
+04B5C6 r 0
+04B5CC l 0
+04B5D2 m 0 15F
+04B5E2 n 0 FFE0
+# where the camera stops at the right, and where it is (both in the stage's own count)
+@camera 10D3EE 10D418
+# in the canoe there is only water beside it: the player keeps the arcade's limits while the canoe (0BACF2) is in the list of objects
+@hold 3 100CB8 8 BACF2
+# where a beaten one in the water drifts to, just outside: the canoe waits until it is gone
+08F168 R 0
+08F172 L 0
+# comes in from the left or the right
+0AF2C6 R 2
+0AF2CE L 2
+# (the same place to go to, in another enemy)
+0898A2 L 0
+0898C2 L 0

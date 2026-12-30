@@ -279,6 +279,24 @@ int ViewerCharacter() {
     return beat::ModelViewer() ? beat::ViewedCharacter() : -1;
 }
 
+// The camera's two ends across in a part of an episode (false: a part not listed)
+bool PartEnds(int episode, int part, int &first, int &last) {
+    for (const Stage &stage : kViewed) {
+        if (stage.episode == episode && stage.part == part) {
+            first = last = stage.way[0].x;
+            for (const Place &place : stage.way) {
+                if (place.x < 0) {
+                    break;
+                }
+                first = std::min<int>(first, place.x);
+                last = std::max<int>(last, place.x);
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
 void ViewerFrame(Machine &) {
     if (!beat::Viewing() || beat::Starting()) {
         g_x = g_y = -1;

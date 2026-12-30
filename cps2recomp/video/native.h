@@ -188,6 +188,7 @@ private:
     Kept m_shown; // (the shown frame's records, copied: ShownFrame)
     bool m_inFrame = false, m_frameComparable = false;
     int m_frameRow = 0; // (the lines drawn so far)
+    int64_t m_frameText = -1; // (where the text screen's map is in the frame's video RAM, when it is a changed one: PictureOptions::textMap)
     std::vector<uint8_t> m_frameVideo, m_frameScrollExtra;
     native_video::Raster m_frameRaster;
     native_video::PictureOptions m_frameOptions;

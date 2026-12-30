@@ -1,5 +1,8 @@
 LICENCES OF WHAT IS IN THIS FOLDER
 
+(This text belongs to the older packages that scripts/neo_make_share.sh makes, up to 0.6. Newer packages have
+scripts/PILOT-NOTICES.txt in their folder "licenses" instead.)
+
 The program neogeo-launcher.exe of this build, as a whole: GNU General Public License version 3 (GPL-3.0.txt).
 It is made of:
 

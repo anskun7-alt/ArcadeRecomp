@@ -1,0 +1,42 @@
+--- a/frontend/libretro.c
++++ b/frontend/libretro.c
+@@ -2413,6 +2413,10 @@
+       else if (strcmp(var.value, "enabled") == 0)
+          in_enable_vibration = 1;
+    }
++
++   var.value = NULL;
++   var.key = "pcsx_rearmed_ag_sticks";     /* ArcadeRecomp: libpcsxcore/pad.c */
++   { extern int padSticksOn; padSticksOn = environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value && !strcmp(var.value, "on"); }
+ 
+    var.value = NULL;
+    var.key = "pcsx_rearmed_analog_combo";
+--- a/libpcsxcore/pad.c
++++ b/libpcsxcore/pad.c
+@@ -153,6 +153,10 @@
+ #define log_pad_print(port, last_pos)
+ #endif
+ 
++// ArcadeRecomp: a game that does not know the sticks hears no button at all once they are on (Metal Slug X), and nothing
++// tells which game does. So only the game switches them on, or the player.
++int padSticksOn;
++
+ static void initBufForRequest(PadDataS *pad, unsigned char value)
+ {
+ 	if (pad->ds.configMode) {
+@@ -173,7 +177,14 @@
+ 		pad->ds.padMode = 0; // according to nocash
+ 		pad->ds.autoAnalogTried = 0;
+ 	}
+-	else if (pad->ds.padMode == 0 && value == CMD_READ_DATA_AND_VIBRATE
++	else if (!padSticksOn && pad->ds.autoAnalogTried == 255 && value == CMD_READ_DATA_AND_VIBRATE
++		 && !pad->ds.configMode)
++	{
++		// the player does not want them any more
++		pad->ds.padMode = 0;
++		pad->ds.autoAnalogTried = 0;
++	}
++	else if (padSticksOn && pad->ds.padMode == 0 && value == CMD_READ_DATA_AND_VIBRATE
+ 		 && pad->ds.configModeUsed
+ 		 && !pad->ds.configMode
+ 		 && !pad->ds.userToggled)

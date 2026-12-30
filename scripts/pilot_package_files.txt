@@ -24,9 +24,10 @@ pilot | build.txt | build.txt
 pilot | m68krecomp.exe | m68krecomp.exe
 pilot | tools/recomp_ngcd.py | tools/recomp_ngcd.py
 pilot | tools/recomp_z80.py | tools/recomp_z80.py
+tree | tools/limits | tools/limits
 tree | src | src
 tree | third_party/neogeorecomp/include | third_party/neogeorecomp/include
-tree | shaders | shaders
+# (No shaders: they come back together with the part that draws them, librashader.dll. LICENCE-CHECK.md, point 3)
 tree | tcc | tcc
 tree | python | python
 # What plays PlayStation games and the older consoles: libraries the launcher loads itself, in the window of such a game
@@ -107,6 +108,10 @@ repo | scripts/mame_list.py | source/packaging/mame_list.py
 repo | scripts/flycast_list.py | source/packaging/flycast_list.py
 repo | scripts/scummvm_list.py | source/packaging/scummvm_list.py
 repo | scripts/build_cores.sh | source/packaging/build_cores.sh
+repo | scripts/exe_without.py | source/packaging/exe_without.py
+repo | scripts/no_icu_data.c | source/packaging/no_icu_data.c
 repo | scripts/stage_pilot.sh | source/packaging/stage_pilot.sh
+repo | scripts/pack_parts.py | source/packaging/pack_parts.py
+repo | scripts/service_line.py | source/packaging/service_line.py
 repo | scripts/pilot_package_files.txt | source/packaging/pilot_package_files.txt
 repo | scripts/pilot_titles.txt | source/packaging/pilot_titles.txt

@@ -681,27 +681,29 @@ void Shading::BackdropPass(uint32_t from, int frameIndex, int w, int h, float st
 
 void Shading::Backdrop(const SDL_FRect &where, int windowWidth, int windowHeight) {
     // (a quarter, then the size Side art blur blurs at, blurred there: present.cpp's BuildBlur)
-    const int at = port::BackdropDivisor(m_backdropStrength);
-    const int div[4] = {4, std::min(8, at), at, at};
-    int w[4], h[4];
-    for (int i = 0; i < 4; i++) {
-        w[i] = std::max(8, static_cast<int>(where.w / static_cast<float>(div[i])));
-        h[i] = std::max(8, static_cast<int>(where.h / static_cast<float>(div[i])));
-        if (!m_bd[i] || m_bdW[i] != w[i] || m_bdH[i] != h[i]) {
-            MakeTexture(m_bd[i], m_bdFrame[i], w[i], h[i], GL_LINEAR);
-            m_bdW[i] = w[i];
-            m_bdH[i] = h[i];
+    if (!m_backdropHeld || !m_bd[2]) {
+        const int at = port::BackdropDivisor(m_backdropStrength);
+        const int div[4] = {4, std::min(8, at), at, at};
+        int w[4], h[4];
+        for (int i = 0; i < 4; i++) {
+            w[i] = std::max(8, static_cast<int>(where.w / static_cast<float>(div[i])));
+            h[i] = std::max(8, static_cast<int>(where.h / static_cast<float>(div[i])));
+            if (!m_bd[i] || m_bdW[i] != w[i] || m_bdH[i] != h[i]) {
+                MakeTexture(m_bd[i], m_bdFrame[i], w[i], h[i], GL_LINEAR);
+                m_bdW[i] = w[i];
+                m_bdH[i] = h[i];
+            }
         }
+        const float all[4] = {1, 1, 0, 0};
+        BackdropPass(m_picture, 0, w[0], h[0], 0, 0, 1, all);
+        BackdropPass(m_bd[0], 1, w[1], h[1], 0, 0, 1, all);
+        BackdropPass(m_bd[1], 2, w[2], h[2], 0, 0, 1, all);
+        const float sx = 1.0f / static_cast<float>(w[2]), sy = 1.0f / static_cast<float>(h[2]);
+        BackdropPass(m_bd[2], 3, w[3], h[3], sx, 0, 1, all);
+        BackdropPass(m_bd[3], 2, w[2], h[2], 0, sy, 1, all);
+        BackdropPass(m_bd[2], 3, w[3], h[3], sx, 0, 1, all);
+        BackdropPass(m_bd[3], 2, w[2], h[2], 0, sy, 1, all);
     }
-    const float all[4] = {1, 1, 0, 0};
-    BackdropPass(m_picture, 0, w[0], h[0], 0, 0, 1, all);
-    BackdropPass(m_bd[0], 1, w[1], h[1], 0, 0, 1, all);
-    BackdropPass(m_bd[1], 2, w[2], h[2], 0, 0, 1, all);
-    const float sx = 1.0f / static_cast<float>(w[2]), sy = 1.0f / static_cast<float>(h[2]);
-    BackdropPass(m_bd[2], 3, w[3], h[3], sx, 0, 1, all);
-    BackdropPass(m_bd[3], 2, w[2], h[2], 0, sy, 1, all);
-    BackdropPass(m_bd[2], 3, w[3], h[3], sx, 0, 1, all);
-    BackdropPass(m_bd[3], 2, w[2], h[2], 0, sy, 1, all);
     float map[4];
     port::BackdropCover(where.w, where.h, static_cast<float>(windowWidth), static_cast<float>(windowHeight), map);
     BackdropPass(m_bd[2], -1, windowWidth, windowHeight, 0, 0, port::kBackdropBright, map);

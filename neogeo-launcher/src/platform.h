@@ -43,6 +43,7 @@ enum {
     PLAT_DETACH   = 2,      /* own session / process group: survives the parent, can be stopped as a group */
     PLAT_NO_WINDOW = 4,     /* Windows: no console window for console programs */
     PLAT_GAME_WINDOW = 8,   /* Windows: let a game started by the foreground launcher activate its window */
+    PLAT_QUIET = 32,        /* Windows: it gives way to everything else that runs */
     PLAT_ERR_NULL = 16,     /* Windows, with an output of its own: what the program says of errors goes nowhere */
 };
 plat_proc *plat_spawn(const char *const *argv, const char *log, int flags);  /* log: stdout+stderr file */

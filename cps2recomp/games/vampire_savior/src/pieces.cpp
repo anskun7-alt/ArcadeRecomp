@@ -12,6 +12,7 @@
 // A script has four steps (the record's kStep, in twos): 0 sets the piece up, 2 is a frame of it, and 4 and
 // 6 give the record back.
 #include "stage.h"
+#include "beside.h"
 #include "widescreen.h"
 
 #include <cstdio>
@@ -321,7 +322,7 @@ namespace {
             break;
         case 2:
             // (a wide picture's right edge is further right: widescreen.h)
-            if (Ram16(kCameraX) + WideMargin() < kLadyFrom) {
+            if (Ram16(kCameraX) + beside::ReachRight(WideMargin()) < kLadyFrom) {
                 break;
             }
             if (!Frozen(c)) {
@@ -390,13 +391,13 @@ namespace {
     // picture is not out whatever the camera's place (it may ride something slower than the camera).
     bool OutOfView(M68K &c, uint16_t place, bool rightOfPlace, bool placedByFrame = false) {
         const uint16_t camera = Ram16(kCameraX);
-        const int side = WideMargin();
-        if (rightOfPlace ? camera + side >= place : static_cast<int>(camera) - side < place) {
+        const int margin = WideMargin(), left = beside::ReachLeft(margin), right = beside::ReachRight(margin); // (beside.h)
+        if (rightOfPlace ? camera + right >= place : static_cast<int>(camera) - left < place) {
             return false;
         }
         // (a piece whose frame works its place out from the camera's has no place to go by while out)
         int across = 0;
-        return !(side && !placedByFrame && AcrossInPicture(c, c.a[6] & 0xFFFFFF, across) && across >= -192 && across < 0x180 + 192);
+        return !((left || right) && !placedByFrame && AcrossInPicture(c, c.a[6] & 0xFFFFFF, across) && across >= -192 && across < 0x180 + 192);
     }
     // --- pieces that work their own place out from the camera's ---
     //

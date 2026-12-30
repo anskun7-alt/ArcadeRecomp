@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The programs that play games of other machines, unchanged from their makers, into neogeo-launcher/engines/ of this
-# checkout: MAME (other arcade games), Dolphin (Wii and GameCube), RMG (Nintendo 64), melonDS (Nintendo DS), PPSSPP (PSP),
+# checkout: MAME (other arcade games), Dolphin (Wii and GameCube), melonDS (Nintendo DS), PPSSPP (PSP),
 # Flycast (Dreamcast, and the arcade boards NAOMI and Atomiswave), PCSX2 (PlayStation 2), ScummVM (adventure games) and openMSX (MSX). They go into the package, so that
-# a player fetches nothing; they are never in Git. Only the builder runs this, once, and again when one was added here:
+# a player fetches nothing; they are never in Git. For Nintendo 64 only the parts that our own player loads are taken: mupen64plus
+# with GLideN64, out of the package of the program RMG (ag_n64.cpp). Only the builder runs this, once, and again when one was added here:
 # those that are there already stay as they are. MSYS2 UCRT64.
 # What is fetched is kept in deps/ beside Source, and used only when its SHA-256 is the one written here.
 # Dolphin and PCSX2 need Microsoft's C++ runtime, which not every PC has: its files are put beside them, from the
@@ -36,8 +37,8 @@ if need msx; then fetch openmsx-22.0-windows-vc-x64-bin.zip https://github.com/o
 work=$(mktemp -d "$PWD/neogeo-launcher/engines.XXXXXX"); trap 'rm -rf -- "$work"' EXIT
 for part in "${parts[@]}"; do mkdir "$work/$part"; done
 
-if need mame; then   # without what only its developers use
-leave=(); for no in mame.sym castool.exe chdman.exe floptool.exe imgtool.exe jedutil.exe ldresample.exe ldverify.exe nltool.exe nlwav.exe romcmp.exe unidasm.exe docs hash roms; do leave+=(--exclude "$no"); done
+if need mame; then   # without what only its developers use, and the list of what is new
+leave=(); for no in mame.sym castool.exe chdman.exe floptool.exe imgtool.exe jedutil.exe ldresample.exe ldverify.exe nltool.exe nlwav.exe romcmp.exe unidasm.exe whatsnew.txt docs hash roms; do leave+=(--exclude "$no"); done
 "$tar" -xf "$(cygpath -w "$deps/mame0289b_x64.exe")" -C "$(cygpath -w "$work/mame")" "${leave[@]}"
 "$work/mame/mame.exe" -listxml | python3 -I scripts/mame_list.py "$work/mame/arcade-games.tsv"
 fi
@@ -49,10 +50,20 @@ rm "$work/out/Dolphin-x64/Updater.exe" "$work/out/Dolphin-x64/DolphinTool.exe"
 rmdir "$work/dolphin"; mv "$work/out/Dolphin-x64" "$work/dolphin"; rmdir "$work/out"
 fi
 
-if need n64; then   # without the picture part whose licence allows no commercial use (it has three others) and without voice control
-"$tar" -xf "$(cygpath -w "$deps/RMG-Portable-Windows64-v0.9.1.zip")" -C "$(cygpath -w "$work/n64")"
-rm "$work/n64/Plugin/GFX/mupen64plus-video-angrylion-plus.dll" "$work/n64/Data/vosk-model-small-en-us-0.15.zip"
-[[ -e $work/n64/portable.txt ]]
+if need n64; then   # only what our own player loads, and what that needs; no program, and none of its other picture parts
+mkdir "$work/out"
+"$tar" -xf "$(cygpath -w "$deps/RMG-Portable-Windows64-v0.9.1.zip")" -C "$(cygpath -w "$work/out")"
+for f in Core/mupen64plus.dll Plugin/GFX/mupen64plus-video-GLideN64.dll Plugin/RSP/mupen64plus-rsp-hle.dll Data/mupen64plus.ini Data/GLideN64.custom.ini; do
+    mkdir -p "$work/n64/$(dirname "$f")"; mv "$work/out/$f" "$work/n64/$f"
+done
+for f in Qt6Core Qt6Gui Qt6Widgets SDL3 SDL3_net libb2-1 libbrotlicommon libbrotlidec libbz2-1 libdouble-conversion libfreetype-6 \
+         libgcc_s_seh-1 libglib-2.0-0 libgraphite2 libharfbuzz-0 libiconv-2 libicuin78 libicuuc78 libintl-8 \
+         libmd4c libminizip-1 libpcre2-16-0 libpcre2-8-0 libpng16-16 libstdc++-6 libwinpthread-1 libzstd zlib1; do
+    mv "$work/out/$f.dll" "$work/n64/"
+done
+rm -r "$work/out"
+# 33 MB of data about languages, which only a settings window of its makers would need: an empty one in its place
+gcc -Os -shared -nostdlib -Wl,-e,0,--no-insert-timestamp -s -DICU_DATA=icudt78_dat -o "$work/n64/libicudt78.dll" scripts/no_icu_data.c
 cp LICENSE "$work/n64/COPYING-GPL-3.0.txt"
 fi
 
@@ -64,7 +75,7 @@ fi
 if need psp; then   # without the pages for developers, which it would show in a browser. The launcher says where it saves (--memstick)
 "$tar" -xf "$(cygpath -w "$deps/PPSSPP-v2.0.2-Windows-x64.zip")" -C "$(cygpath -w "$work/psp")"
 [[ -e $work/psp/PPSSPPWindows64.exe ]] || { inner=$(find "$work/psp" -name PPSSPPWindows64.exe -printf '%h\n' | head -1); [[ -n $inner ]] || die "No PPSSPPWindows64.exe in its ZIP."; mv "$inner" "$work/inner"; rm -r "$work/psp"; mv "$work/inner" "$work/psp"; }
-rm -rf "$work/psp/assets/debugger" "$work/psp/memstick"
+rm -rf "$work/psp/assets/debugger" "$work/psp/memstick" "$work/psp/DebugLog.bat" "$work/psp/InfoLog.bat"
 [[ -d $work/psp/assets/flash0 && ! -e $work/psp/installed.txt ]] || die "The ZIP of PPSSPP is not as expected."   # (with installed.txt it would save in the player's Documents)
 cp LICENSE "$work/psp/COPYING-GPL-3.0.txt"
 fi
@@ -83,9 +94,10 @@ cp "$gpl" "$work/dc/COPYING-GPL-2.0.txt"
 python3 -I scripts/flycast_list.py "$(cygpath -m "$deps/flycast-2.7-naomi_roms.cpp")" "$(cygpath -m "$work/dc/arcade-sets.tsv")"
 fi
 
-if need ps2; then   # without its updater (the launcher's package brings a new one)
+if need ps2; then   # without its updater (the launcher's package brings a new one), and its own menus only in English, as the launcher
 "$tar" -xf "$(cygpath -w "$deps/pcsx2-v2.8.2-windows-x64-Qt.7z")" -C "$(cygpath -w "$work/ps2")"
 rm "$work/ps2/updater.exe"
+find "$work/ps2/translations" -name '*.qm' ! -name '*_en*' -delete
 fi
 
 if need scummvm; then
@@ -110,6 +122,10 @@ answer --list-engines "$home/engines.txt"
 python3 -I scripts/scummvm_list.py "$home/games.txt" "$home/engines.txt" "$work/scummvm/adventure-files.tsv"
 (($(wc -l < "$work/scummvm/adventure-files.tsv") > 10000)) || die "ScummVM's list of adventures is too short."
 rm -r "$home"
+# 43 of its 85 MB of data: letters for Chinese, Japanese and Korean versions of a few adventures (its makers leave them out too
+# where room is short: without them such a text is missing), pictures for its own list of games, and signs for its debugger
+python3 -I scripts/exe_without.py "$(cygpath -m "$work/scummvm/scummvm.exe")" FONTS-CJK.DAT GUI-ICONS.DAT FONTS-IMGUI.DAT
+rm -r "$work/scummvm/doc" "$work/scummvm/NEWS.txt"
 fi
 
 redist=${REDIST:-}   # (only some of them need it)

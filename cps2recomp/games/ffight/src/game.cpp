@@ -22,6 +22,8 @@ void ModesFrame(Machine &machine);
 void ModesState(Archive &ar);
 void RegisterModes();
 bool ViewerGameBegins();
+void RegisterWide(); // widescreen.cpp
+void WideFrame(Machine &machine);
 
 namespace {
     using namespace ffight;
@@ -75,6 +77,7 @@ namespace {
 
     void BeforeFrame(Machine &machine) {
         ModesBeforeFrame(machine);
+        WideFrame(machine);
 
         if (machine.testSwitch || ChoicesLeftOut()) {
             return;
@@ -161,6 +164,7 @@ void RegisterGame() {
     AddHook(0x000E64, "OnBootWarning", OnBootWarning);
     AddHook(0x004C54, "OnGameBegins", OnGameBegins);
     RegisterModes();
+    RegisterWide();
 
     g.beforeFrame = BeforeFrame;
     g.frame = Frame;

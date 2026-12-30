@@ -155,7 +155,7 @@ or closes the window if started directly from Steam or the command line. *Quit l
 | Shader / Preset | Turn shaders on or off, then pick a bundled CRT preset or one from *My presets*. |
 | Shader settings | *Panel & mask* adjusts the subpixel layout and mask. Open *All parameters* for the full list, or use *Reset parameters*. |
 | Save for | Apply the shader choice to *All games* or *This game*. |
-| Default picture width / This game width | *Auto* uses the known cartridge width, or 320 pixels for unlisted sets. CD games start at 304 pixels and switch to 320 once the game draws at the edges. *304 pixels* crops eight pixels from each side before shaders. *320 pixels* is the default. *Global* follows the default width. |
+| Default picture width / This game width | *Auto* takes it from the picture. A cartridge game starts at 320 pixels and goes to 304 once it has kept the edges black for some seconds. A CD game starts at 304 pixels and switches to 320 once it draws at the edges. The result is kept for the game. *304 pixels* crops eight pixels from each side before shaders. *320 pixels* is the default. *Global* follows the default width. |
 | Scaling / Fullscreen scale | Choose *Fit* to fill the available area or *Integer* for whole-number scaling. For a smaller picture in fullscreen, select *Integer* and set a cap from 1× to 20×. The cap applies with *4:3* or *Square pixels*. *Auto* uses the largest scale that fits. |
 | Aspect ratio | 4:3, Square pixels or Stretch. |
 | Filter | Sharp or Smooth when shaders are off. |

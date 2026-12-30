@@ -144,10 +144,14 @@ More looks (many screen shaders), if this package has them: in a game press
 Esc > SHADER SETTINGS.
 
 A REAL WIDER VIEW (more of the stage, nothing stretched)
-  CPS fighting games and The Punisher have it built in: in the game
-  press Esc > Display > Widescreen.
-  Neo Geo games: the shape 16:9 MORE OF THE STAGE (see above). It is new
-  and was tried with The King of Fighters '97 only.
+  Neo Geo games, Capcom's fighting games and The Punisher show it with the
+  shape 16:9 MORE OF THE STAGE (see above). In a Capcom game it can also be
+  switched for that game alone: Esc > Display > Widescreen. Delete on that
+  line (X or Square on a controller) goes back to the launcher's shape.
+  It is new. We looked at The King of Fighters '97 and '97 Plus, Metal Slug
+  5, Street Fighter Alpha and Alpha 3. In any other Neo Geo game the
+  launcher finds out by itself how the game moves its camera; where it
+  cannot, the edges are stretched.
 
 
 5. PLAY ONLINE (FROM THE LAUNCHER)

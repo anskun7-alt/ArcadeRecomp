@@ -51,6 +51,6 @@ void tell_game(const PlayerDevices &d);            /* the same choices for a Cap
    Right of a Nintendo DS, as melonDS writes it: a button's number, or 0x100 | a cross << 4 | its way, or 0xffff for neither;
    and beside it 0x10000 | the way << 20 | a stick or trigger << 24 */
 struct PlainPad { int place = -1, code[12] = {}; };
-PlainPad plain_pad();
+PlainPad plain_pad(const int (&places)[12]);   /* which of the controller's buttons they are (ag::pads::Button), below 0: none */
 }
 #endif

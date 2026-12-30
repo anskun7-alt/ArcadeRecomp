@@ -20,8 +20,8 @@
 namespace ag::focus {
 
 /* the parts of a page: the menu at the left, the line of the title, the banner's buttons, the tabs over the games,
-   the categories of a long page, its other buttons, and the list that scrolls */
-enum Part { SIDE, TOP, HERO, TABS, PARTS, BODY, LIST };
+   the categories of a long page, its other buttons, the list that scrolls, and the line over it with what gets ready */
+enum Part { SIDE, TOP, HERO, TABS, PARTS, BODY, LIST, READY };
 /* HOME: where one comes in from another part (the tab that is shown, Play). STEPS: Left and Right change its value.
    LIVE: it works as soon as one is on it. TYPES: something is typed there. AREA: the list itself */
 enum Is { HOME = 1, STEPS = 2, LIVE = 4, TYPES = 8, AREA = 16 };
@@ -133,8 +133,12 @@ inline Step step(const std::vector<Spot> &all, const Place &at, int sel, const E
     if (from >= 0) if (const int i = nearest(all, me, me.part, dx, dy); i >= 0) return { Step::TO, i };
     if (listed && dy && more) return { Step::OWN };
     if (held) return {};
-    if (dx > 0) return { me.part == PARTS ? Step::ROWS : Step::STAY };
+    if (dx > 0) {                     /* a list with the buttons of its chosen row beside it */
+        if (const int i = listed ? nearest(all, me, BODY, dx, dy) : -1; i >= 0) return { Step::TO, i };
+        return { me.part == PARTS ? Step::ROWS : Step::STAY };
+    }
     if (dx < 0) {
+        if (me.part == BODY && area >= 0 && all[(size_t)area].b.x <= me.a.x + 2) return { Step::ROWS };
         int i = me.part == BODY || listed ? home_of(all, PARTS) : -1;
         if (i < 0) i = home_of(all, SIDE);
         return i < 0 ? Step{} : Step{ Step::TO, i };

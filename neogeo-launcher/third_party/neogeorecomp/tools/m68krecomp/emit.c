@@ -17,6 +17,43 @@ static const char *k_cc[16] = {
     "CC_VC", "CC_VS", "CC_PL", "CC_MI", "CC_GE", "CC_LT", "CC_GT", "CC_LE",
 };
 
+/* NGL: limits of the game (rc_limit). `lim` is what the table says of the instruction being emitted. At run time each group
+ * has a margin at the left (ngl_limits[2 * group]) and one at the right (.. + 1); both 0 = the original. The cycles do not
+ * depend on them.
+ *   R L S  the number in the instruction: + right, - left, + left + right (the width of a zone)
+ *   W      cmpi or cmp #, an unsigned range test 0 <= x < number: the operand + left, the number + left + right
+ *   r l s  the value read (the source of move, movea, add, sub, cmp; the operand of tst, cmpi): + right, - left, + left + right
+ *   z      the same, + left (tst x, bmi: the left edge at 0)
+ *   m n    add, sub with a register as destination: it is brought to at most / at least a number first (a grid's last cell)
+ *   f      a move whose flags are tested (bmi): the flags of the value + left; the value itself unchanged
+ * An instruction with a long (cmpi.l #$200000,d0) means a place kept as 16.16: the margin counts in its upper word. */
+static rc_limit_t *lim;
+static int lim_long;
+static int lim_is(const char *kinds) { return lim && strchr(kinds, lim->kind); }
+static const char *lim_margin(char kind)
+{
+    static char m[80];
+    const int l = 2 * lim->group;
+    const char *k = lim_long ? " * 65536" : "";
+    if (strchr("SsN", kind)) snprintf(m, sizeof m, "+ (ngl_limits[%d] + ngl_limits[%d])%s", l, l + 1, k);
+    else if (strchr("Ll", kind)) snprintf(m, sizeof m, "- ngl_limits[%d]%s", l, k);
+    else snprintf(m, sizeof m, "+ ngl_limits[%d]%s", strchr("Rr", kind) ? l + 1 : l, k);
+    lim->used = 1;
+    return m;
+}
+/* a number of the instruction, as C */
+static const char *num(char *buf, size_t n, const char *t, uint32_t value)
+{
+    if (lim_is("RLSW")) snprintf(buf, n, "(%s)(0x%Xu %s)", t, value, lim_margin(lim->kind == 'W' ? 'N' : lim->kind));
+    else snprintf(buf, n, "(%s)0x%Xu", t, value);
+    return buf;
+}
+/* a value that was read into `var` */
+static void lim_value(FILE *o, const char *kinds, const char *t, const char *var)
+{
+    if (lim_is(kinds)) fprintf(o, "%s = (%s)(%s %s); ", var, t, var, lim_margin(lim->kind));
+}
+
 static const char *utype(int size) { return size == 1 ? "uint8_t" : size == 2 ? "uint16_t" : "uint32_t"; }
 static int bits(int size) { return size * 8; }
 
@@ -77,7 +114,7 @@ static void ea_read(FILE *o, const ea_t *e, int size, const char *var, const cha
             else fprintf(o, "%s %s = (uint32_t)ngl_ram[ngl_mirror(0x%06Xu)] << 24 | (uint32_t)ngl_ram[ngl_mirror(0x%06Xu)] << 16 | (uint32_t)ngl_ram[ngl_mirror(0x%06Xu)] << 8 | ngl_ram[ngl_mirror(0x%06Xu)]; ", t, var, at, at + 1, at + 2, at + 3);
             return;
         }
-        fprintf(o, "%s %s = (%s)0x%Xu; ", t, var, t, e->value); return;
+        { char n[120]; fprintf(o, "%s %s = %s; ", t, var, num(n, sizeof n, t, e->value)); } return;
     default:
         ea_addr(o, e, size, avar);
         fprintf(o, "%s %s = ng_r%d(%s); ", t, var, bits(size), avar);
@@ -177,6 +214,8 @@ void rc_emit_insn(FILE *o, const rc_ctx_t *ctx, const insn_t *in) {
        fx68k): a sequential instruction fetches as many words as it is long (fw, added at its end), a jump
        fetches 2 words at the target (ngl_refill) */
     cur_in = in;
+    lim = rc_limit(in->addr);
+    lim_long = in->size == 4 && in->op != OP_MOVEQ && in->op != OP_ADDQ && in->op != OP_SUBQ;
     int fw = in->len / 2;
     char rf[64];
     snprintf(rf, sizeof rf, "ngl_refill(0x%06Xu); ", in->target & 0xFFFFFF);
@@ -187,6 +226,9 @@ void rc_emit_insn(FILE *o, const rc_ctx_t *ctx, const insn_t *in) {
 
     case OP_MOVE:
         ea_read(o, &in->src, sz, "v", "as");
+        lim_value(o, "rlsz", t, "v");
+        if (lim_is("f")) fprintf(o, "ng_logic%d((%s)(v %s)); ", b, t, lim_margin('f'));
+        else
         fprintf(o, "ng_logic%d(v); ", b);
         if (sz == 4 && in->dst.mode == EA_PREDEC) {
             /* MOVE.L to -(An) stores the low word first on a 68000. */
@@ -208,10 +250,11 @@ void rc_emit_insn(FILE *o, const rc_ctx_t *ctx, const insn_t *in) {
         break;
     case OP_MOVEA:
         ea_read(o, &in->src, sz, "v", "as");
+        lim_value(o, "rlsz", t, "v");
         fprintf(o, "CPU.a[%d] = %s; ", in->dst.reg, sz == 2 ? "SX16(v)" : "v");
         break;
     case OP_MOVEQ:
-        fprintf(o, "CPU.d[%d] = ng_logic32(0x%08Xu); ", in->dst.reg, (uint32_t)in->data);
+        fprintf(o, "CPU.d[%d] = ng_logic32(%s); ", in->dst.reg, num((char[120]){ 0 }, 120, "uint32_t", (uint32_t)in->data));
         break;
     case OP_LEA:
         ea_addr(o, &in->src, 4, "a");
@@ -281,6 +324,12 @@ void rc_emit_insn(FILE *o, const rc_ctx_t *ctx, const insn_t *in) {
     case OP_ADD: case OP_SUB: case OP_AND: case OP_OR:
         if (in->dst.mode == EA_DN) {          /* <ea>,Dn */
             ea_read(o, &in->src, sz, "s", "as");
+            lim_value(o, "rlsz", t, "s");
+            if (lim_is("mn")) {               /* the register is brought to at most (m) or at least (n) the table's number first */
+                fprintf(o, "if ((int%d_t)CPU.d[%d] %c (int%d_t)0x%Xu) CPU.d[%d] = (CPU.d[%d] & ~(uint32_t)(%s)-1) | (%s)0x%Xu; ", b, in->dst.reg,
+                        lim->kind == 'm' ? '>' : '<', b, lim->number, in->dst.reg, in->dst.reg, t, t, lim->number);
+                lim->used = 1;
+            }
             alu_rmw(o, in, in->op, "s");
         } else {                              /* Dn,<ea> */
             fprintf(o, "%s s = (%s)CPU.d[%d]; ", t, t, in->src.reg);
@@ -292,17 +341,17 @@ void rc_emit_insn(FILE *o, const rc_ctx_t *ctx, const insn_t *in) {
         alu_rmw(o, in, in->op, "s");
         break;
     case OP_ADDI: case OP_SUBI: case OP_ANDI: case OP_ORI: case OP_EORI: {
-        char imm[32];
-        snprintf(imm, sizeof(imm), "(%s)0x%Xu", t, in->src.value);
+        char imm[120];
+        num(imm, sizeof(imm), t, in->src.value);
         alu_rmw(o, in, in->op, imm);
         break;
     }
     case OP_ADDQ: case OP_SUBQ:
         if (in->dst.mode == EA_AN) {
-            fprintf(o, "CPU.a[%d] %s= %du; ", in->dst.reg, in->op == OP_ADDQ ? "+" : "-", in->data);
+            fprintf(o, "CPU.a[%d] %s= %s; ", in->dst.reg, in->op == OP_ADDQ ? "+" : "-", num((char[120]){ 0 }, 120, "uint32_t", (uint32_t)in->data));
         } else {
-            char imm[32];
-            snprintf(imm, sizeof(imm), "(%s)%d", t, in->data);
+            char imm[120];
+            num(imm, sizeof(imm), t, (uint32_t)in->data);
             alu_rmw(o, in, in->op, imm);
         }
         break;
@@ -312,6 +361,9 @@ void rc_emit_insn(FILE *o, const rc_ctx_t *ctx, const insn_t *in) {
         break;
     case OP_CMP:
         ea_read(o, &in->src, sz, "s", "as");
+        lim_value(o, "rlsz", t, "s");
+        if (lim_is("W")) fprintf(o, "ng_cmp%d(s, (%s)(CPU.d[%d] %s)); ", b, t, in->dst.reg, lim_margin('W'));
+        else
         fprintf(o, "ng_cmp%d(s, (%s)CPU.d[%d]); ", b, t, in->dst.reg);
         break;
     case OP_CMPA:
@@ -320,7 +372,8 @@ void rc_emit_insn(FILE *o, const rc_ctx_t *ctx, const insn_t *in) {
         break;
     case OP_CMPI:
         ea_read(o, &in->dst, sz, "d", "ad");
-        fprintf(o, "ng_cmp%d((%s)0x%Xu, d); ", b, t, in->src.value);
+        lim_value(o, "rlszW", t, "d");
+        fprintf(o, "ng_cmp%d(%s, d); ", b, num((char[120]){ 0 }, 120, t, in->src.value));
         break;
     case OP_CMPM:
         ea_read(o, &in->src, sz, "s", "as");
@@ -341,6 +394,7 @@ void rc_emit_insn(FILE *o, const rc_ctx_t *ctx, const insn_t *in) {
         break;
     case OP_TST:
         ea_read(o, &in->dst, sz, "d", "ad");
+        lim_value(o, "rlsz", t, "d");
         fprintf(o, "ng_logic%d(d); ", b);
         break;
     case OP_TAS:

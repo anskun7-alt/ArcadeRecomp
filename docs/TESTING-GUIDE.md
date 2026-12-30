@@ -87,7 +87,15 @@ Note pass, fail or not tested for each.
 8. **Who has what:** controllers go to the players in the order they are connected. In AG Settings, "Keys and gamepads", each
    player can choose their controller, and get a keyboard of their own (choose "Which keyboard", then press a key on it).
    Please try two real controllers, and two keyboards if you have them: we had only simulated ones.
-9. **With a controller alone:** put the mouse and the keyboard away. Find a game, play it, leave it, add another one, change a
+9. **Your own keys and buttons:** AG Settings, Controls, "Keys and gamepads" has a page for every machine, and "Controls" in a
+   game's options is for that game alone. Change one or two, play, change them back. Adventure games, DOS and MSX keep the PC's own
+   keys. For a controller on Dreamcast use Flycast's own page: Tab while the game runs.
+10. **On a wide screen:** play a real stage of a Neo Geo game or a Capcom fighter and walk to both of its ends. Is the stage whole
+    there? Do enemies and fighters come in whole, or are they cut off where the old screen ended? AG Settings, Display, "Aspect
+    ratio" has the other shapes. We looked at Metal Slug 5, The King of Fighters '97 and '97 Plus, Street Fighter Alpha and Alpha 3;
+    **every other game is new to us**, Marvel vs. Capcom too. Please send `user/cache/neogeo-launcher/wide/how it went.txt` after Neo
+    Geo games, and a picture of what looks wrong.
+11. **With a controller alone:** put the mouse and the keyboard away. Find a game, play it, leave it, add another one, change a
    setting and close the launcher. Note what you could not do, and which controller you used, by cable or Bluetooth.
 
 ## The buttons of a controller
@@ -123,8 +131,8 @@ Everything that plays them is in the package. Nothing is downloaded: you only ad
   MAME may show a short notice the first time: press a key. Some games cannot be saved with F5; the game's page says so.
 - **Wii and GameCube** games are played by Dolphin. In it Shift+F1 saves, F1 loads and Esc ends the game.
 - **PlayStation** games need no BIOS. F1, F5 and F9 are the same as in our own games.
-- **Nintendo 64** games (`.z64`, `.n64`, `.v64`, also in a ZIP) are played by RMG. F5 saves, F9 loads. F3 takes a picture,
-  which the library then shows.
+- **Nintendo 64** games (`.z64`, `.n64`, `.v64`, also in a ZIP) play in our own window. F1, F5 and F9 are the same as in our own
+  games. On a wide screen more of a 3D scene is seen: AG Menu, Display, "Original", "Wider view", "Whole window".
 - **Nintendo DS** games (`.nds`, also in a ZIP) are played by melonDS. The mouse is the pen. Shift+F1 saves, F1 loads.
 - **Older consoles** (NES, Super Nintendo, Game Boy, Color and Advance, Mega Drive, Master System, Game Gear, SG-1000,
   Neo Geo Pocket, WonderSwan, PC Engine, Atari 2600 and 7800): add the game's file, also in a ZIP. No BIOS. F1, F5, F9 and
@@ -145,7 +153,7 @@ Everything that plays them is in the package. Nothing is downloaded: you only ad
   A game on a disc also needs `<set>/<disc>.chd` beside its ZIP, and the ZIP then keeps its own name. **We have none of these games, so
   yours is the first to be played:** please note whether it starts, the keys, F5, F9 and Continue.
 - **Your own system file** is needed for ColecoVision, Vectrex, 32X, PC Engine CD and PlayStation 2. Add it like a game: the
-  launcher knows it by its contents. Without it the game waits under "Missing" and says which file it needs.
+  launcher knows it by its contents. Without it the game waits under "Not ready" and says which file it needs.
 - **Downloads as they are:** a disc or an arcade set in a ZIP, RAR, 7z or a file that unpacks itself can be added without unpacking it.
   Please note any that the launcher does not know, or names wrongly.
 - The keys of each are in `READ ME FIRST.txt`.
@@ -173,7 +181,7 @@ launcher was on one PC. A test between two homes is the one we miss most.
   with two places, because the game's file does not say how many it is for: open the others in the lobby.
 - You can also host from inside a Capcom game: F1, Online, "Host a match". Your game goes on until somebody asks to join.
 - Wii and GameCube: "Online with Dolphin" on the game's page opens Dolphin's own window for it, with codes of its own. No
-  match was played there yet. Nintendo 64 and DS are not online.
+  match was played there yet. Nintendo 64 is online for up to 4 (tested with 2). DS is not online.
 - The package has the address of a match service in `online_service.txt`: cps2recomp's own, run by its author. It gives
   the short codes and helps when two networks cannot reach each other. The file is not in Git. Without it the launcher
   uses direct codes, for two people; such a match starts by itself when the other one is there.

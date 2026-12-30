@@ -77,6 +77,7 @@ struct Style {
        categories are tabs over the rows, between the two buttons that go through them (arcade::tab_row) */
     std::function<std::string(int)> pad;
     bool bar = false;                          /* draw_page: a bar under the page says what they do, so it does not */
+    bool quiet = false;                        /* draw_page: the window shows the messages itself (arcade::note) */
 };
 
 /* the menu over a game (draw_game): its categories at the left, or as tabs, each a first page, and the commands at its top */
@@ -134,7 +135,8 @@ public:
     /* ... and as the menu over a game: the same layout as the CPS games' (cps2recomp/recomp-common/menu_page.inc),
        in which a change of a size or colour here belongs as well. pos, size: the window */
     void draw_game(ImDrawList *dl, ImVec2 pos, ImVec2 size, const Style &style, Uint32 *redraw_in_ms = nullptr);
-    bool note(std::string *text) const;        /* the message of say(), while it is shown */
+    float foot_room = 0;   /* how much of the page's foot its explanation took when it was drawn: a notice stands over it */
+    bool note(std::string *text, Uint32 *age = nullptr, Uint32 *left = nullptr) const;   /* the message of say(), while it is shown: for how long already, and still (arcade::note) */
     Uint32 revision() const { return revision_; }
     /* ArcadeRecomp: what the player did, counted: menu keys (and clicks that count as one); rows chosen and values changed.
        The launcher's click goes by it (gui.cpp, menu_click) */

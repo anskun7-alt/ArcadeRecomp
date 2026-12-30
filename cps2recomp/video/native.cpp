@@ -324,6 +324,9 @@ void NativeVideo::BoardLayers(const native_video::Layers &layers, int line) {
 void NativeVideo::VideoWritten(uint32_t address) {
     if (m_inFrame) {
         const uint32_t at = (address - 0x900000) & 0x3FFFE;
+        if (m_frameText >= 0 && at >= m_frameText && at < m_frameText + 0x4000) {
+            return; // (a text screen with tiles moved is as it was at the frame's first line)
+        }
         m_frameEvents.push_back({static_cast<int16_t>(m_frameRow), at, static_cast<uint16_t>((videoRam[at] << 8) | videoRam[at + 1]),
                                  static_cast<uint8_t>(scrollFromExtra ? scrollFromExtra[at / 4] : 0)});
     }
@@ -333,6 +336,10 @@ void NativeVideo::FrameStart(const native_video::PictureOptions &options) {
     m_inFrame = true;
     m_frameRow = 0;
     m_frameVideo.assign(videoRam, videoRam + 0x30000);
+    m_frameText = options.textMap ? static_cast<int64_t>((static_cast<uint32_t>(m_cpsA[1]) * 256) & ~0x3FFFu & 0x3FFFF) : -1;
+    if (m_frameText >= 0 && m_frameText + 0x4000 <= 0x30000) {
+        memcpy(&m_frameVideo[static_cast<size_t>(m_frameText)], options.textMap, 0x4000);
+    }
     if (scrollFromExtra) {
         m_frameScrollExtra.assign(scrollFromExtra, scrollFromExtra + 0x30000 / 4);
         for (uint8_t e : m_frameScrollExtra) {
@@ -344,6 +351,7 @@ void NativeVideo::FrameStart(const native_video::PictureOptions &options) {
     }
     m_frameRaster = m_raster; // (the palette as it is, and the frame's objects)
     m_frameOptions = options;
+    m_frameOptions.textMap = nullptr; // (it is in the frame's video RAM)
     m_frameEvents.clear();
     m_frameUploads.clear();
     if (checking) {

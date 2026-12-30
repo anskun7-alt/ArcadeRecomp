@@ -198,7 +198,7 @@ namespace {
     // (the map's rows the picture shows of the panels, the text screen being 2 rows down: the top's, 34-38, and the
     // weapon's at the bottom; the rows above that, 56-59, are the game's band for words across the screen. Row 38, the
     // last enemy's health, is the top of the stage's end tally's portraits while that is on, A5+4E2.)
-    constexpr int kTop[2] = {34, 38}, kBottom[2] = {60, 61};
+    constexpr const int (&kTop)[2] = kPanelTop, (&kBottom)[2] = kPanelBottom;
     constexpr int kTallyRow = 38;
 
     // Whether the panels are up: in play some panel has a portrait (0800-08FF), a choosing player's (0480-04BF), or big
@@ -370,6 +370,7 @@ namespace {
         // (words in turn about two seconds each; big letters' last, the letters entered, three of every four)
         const bool phase = (Ram16(kVars) >> 7) & 1, letters = ((Ram16(kVars) >> 6) & 3) != 0;
         const bool tally = Ram8(kVars + 0x4E2) != 0;
+        const bool whole = FeatureOn("widescreen"); // (the rows kept whole as well)
         for (const int *rows : {kTop, kBottom}) {
             const int last = rows == kTop && tally ? kTallyRow - 1 : rows[1];
             for (int p = 0; p < 4; p++) {
@@ -446,7 +447,16 @@ namespace {
                     row += count;
                 }
             }
+            for (int row = rows[0]; row <= rows[1]; row++) {
+                if (!whole) {
+                    break;
+                }
+                Set(kCopy, row - kWholeUp, kWholeMarks, Cell{static_cast<uint16_t>(row <= last ? kWholeMark : 0), 0});
+            }
             for (int row = rows[0]; row <= last; row++) {
+                for (int n = 0; whole && n < 4 * kFrom; n++) { // (for the wide picture)
+                    Set(kCopy, n, row - kWholeUp, Get(map, n, row));
+                }
                 for (int n = 4 * kWide; n < 64; n++) {
                     Set(kCopy, n, row, Cell{});
                 }

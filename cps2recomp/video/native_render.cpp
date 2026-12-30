@@ -66,6 +66,9 @@ void Raster::Objects(const ObjectList &list, const PictureOptions &options) {
             break;
         }
     }
+    if (options.fuller) {
+        options.fuller(words, last);
+    }
     if (options.objectsTaken) {
         options.objectsTaken(words, last); // (the game's sources' change to the list, as Video::LatchObjects makes it)
     }
@@ -98,7 +101,8 @@ void Raster::Objects(const ObjectList &list, const PictureOptions &options) {
                     t.entry = static_cast<uint16_t>(i / 4);
                     t.entryTile = code;
                     t.attributes = attr;
-                    t.shift = static_cast<int16_t>(options.object ? options.object(code, attr, i / 4) : 0);
+                    t.panelSide = static_cast<int8_t>(-PanelSide(x - 64 + across * 8, y - 16 + down * 8, options.panel)); // (-: a CPS-1's objects are counted the other way, as in Video::DrawObjectsCps1)
+                    t.shift = static_cast<int16_t>(options.object ? PanelShift(options.object(code, attr, i / 4), t.panelSide, options.side) : 0);
                     t.hidden = options.hideObject && options.hideObject(code, attr);
                     m_tiles.push_back(t);
                 }
@@ -131,7 +135,9 @@ void Raster::Objects(const ObjectList &list, const PictureOptions &options) {
                 t.entry = static_cast<uint16_t>(i / 4);
                 t.entryTile = code;
                 t.attributes = attr;
-                t.shift = static_cast<int16_t>(options.object ? options.object(code, attr, i / 4) : 0);
+                t.panelSide = static_cast<int8_t>(t.relative ? PanelSide(x + across * 8, y + down * 8, options.panel)
+                                                             : PanelSide(x - list.xOffset + across * 8, y - list.yOffset + down * 8, options.panel));
+                t.shift = static_cast<int16_t>(options.object ? PanelShift(options.object(code, attr, i / 4), t.panelSide, options.side) : 0);
                 t.hidden = options.hideObject && options.hideObject(code, attr);
                 t.extra = list.fromExtra[i / 4] != 0;
                 t.marks = static_cast<uint8_t>((options.panelObject && options.panelObject(code, attr) ? kPanelPixel : 0) |
@@ -147,7 +153,7 @@ void Raster::DrawScroll(int which, int rasterLine, const Layers &layers, const u
     // (a CPS-2's scroll screens' tiles are in the graphics' second 8 MB; a CPS-1's where the objects' are)
     const uint32_t tiles = m_cps1 ? 0 : 0x800000;
     const uint32_t base = (static_cast<uint32_t>(layers.maps[which]) * 256) & ~0x3FFFu & 0x3FFFF;
-    const uint8_t *map = &videoRam[base];
+    const uint8_t *map = which == 0 && options.textMap ? options.textMap : &videoRam[base];
     const int shift = 3 + which, size = 1 << shift;
     const uint32_t mapMask = (64u << shift) - 1; // (the map is 64 x 64 tiles)
     uint32_t scrollX = layers.scroll[which][0];
@@ -212,18 +218,23 @@ void Raster::DrawScroll(int which, int rasterLine, const Layers &layers, const u
         if (at + rowBytes > (extra ? m_extraGraphicsSize : m_graphicsSize)) {
             continue;
         }
+        const PanelBar *const bar = which == 0 ? BarAt(options.panel, rasterLine - kFirstLine, out - options.side) : nullptr;
         const uint16_t colour = static_cast<uint16_t>(((attr & 0x1F) + colourBase) * 16);
         uint8_t pixels[32];
         for (int part = 0; part < size / 8; part++) {
             Unpack(&graphics[at + part * 4], &pixels[part * 8]);
         }
+        const bool onBar = bar && code >= bar->tile && code < bar->tileEnd;
         for (int k = 0; k < size; k++) {
-            const int x = out + k;
-            if (x < 0 || x >= width) {
+            const uint8_t pen = pixels[flipX ? size - 1 - k : k];
+            if (pen == 15) {
                 continue;
             }
-            const uint8_t pen = pixels[flipX ? size - 1 - k : k];
-            if (pen != 15) {
+            int x = out + k, end = x + 1;
+            if (onBar) {
+                BarPixel(options.panel, rasterLine - kFirstLine, options.side, out + k, x, end);
+            }
+            for (x = std::max(x, 0), end = std::min(end, width); x < end; x++) {
                 pens[x] = static_cast<uint16_t>(colour + pen);
                 priority[x] |= mark;
                 if (high) {
@@ -292,7 +303,9 @@ void Raster::DrawObjects(int rasterLine, const Layers &layers, const PictureOpti
         }
         // (where the picture's first column is in the objects' count across, which wraps at 1024: the board's own
         // first column, less the added side and where the game's sources move this object to)
-        const int first = kFirstColumn - options.side - (options.object ? options.object(t.entryTile, t.attributes, t.entry) : 0) - 16;
+        const int asked = options.object ? options.object(t.entryTile, t.attributes, t.entry) : 0, moved = PanelShift(asked, t.panelSide, options.side);
+        const bool onBars = OnBars(options.panel, asked, moved);
+        const int first = kFirstColumn - options.side - moved - 16;
         const int sx = ((x + xOffset - first) & 0x3FF) - 16;
         if (sx <= -16 || sx >= width) {
             continue;
@@ -308,12 +321,15 @@ void Raster::DrawObjects(int rasterLine, const Layers &layers, const PictureOpti
         Unpack(&graphics[at + 4], pixels + 8);
         const uint32_t mask = masks[t.level] | 0x80000000u;
         for (int k = 0; k < 16; k++) {
-            const int px = sx + k;
-            if (px < 0 || px >= width) {
+            const uint8_t pen = pixels[t.flipX ? 15 - k : k];
+            if (pen == 15) {
                 continue;
             }
-            const uint8_t pen = pixels[t.flipX ? 15 - k : k];
-            if (pen != 15) {
+            int px = sx + k, end = px + 1;
+            if (onBars) {
+                BarPixel(options.panel, rasterLine - kFirstLine, options.side, sx + k, px, end);
+            }
+            for (px = std::max(px, 0), end = std::min(end, width); px < end; px++) {
                 const bool shown = !((mask >> (priority[px] & 0x1F)) & 1);
                 if (shown) {
                     pens[px] = static_cast<uint16_t>(t.colour + pen);
@@ -391,7 +407,9 @@ void Raster::LineCps1(int line, const Layers &layers, const uint8_t *videoRam, c
                 if (rasterLine < sy || rasterLine >= sy + 16) {
                     continue;
                 }
-                const int sx = t.x + xShift - (options.object ? options.object(t.entryTile, t.attributes, t.entry) : 0);
+                const int asked = options.object ? options.object(t.entryTile, t.attributes, t.entry) : 0, moved = PanelShift(asked, t.panelSide, options.side);
+                const bool onBars = OnBars(options.panel, asked, moved);
+                const int sx = t.x + xShift - moved;
                 if (sx <= -16 || sx >= width) {
                     continue;
                 }
@@ -404,12 +422,18 @@ void Raster::LineCps1(int line, const Layers &layers, const uint8_t *videoRam, c
                 Unpack(&m_graphics[at], pixels);
                 Unpack(&m_graphics[at + 4], pixels + 8);
                 for (int k = 0; k < 16; k++) {
-                    const int px = sx + k;
-                    if (px < 0 || px >= width || claimed[px]) {
+                    const uint8_t pen = pixels[t.flipX ? 15 - k : k];
+                    if (pen == 15) {
                         continue;
                     }
-                    const uint8_t pen = pixels[t.flipX ? 15 - k : k];
-                    if (pen != 15) {
+                    int px = sx + k, end = px + 1;
+                    if (onBars) {
+                        BarPixel(options.panel, line, options.side, sx + k, px, end);
+                    }
+                    for (px = std::max(px, 0), end = std::min(end, width); px < end; px++) {
+                        if (claimed[px]) {
+                            continue;
+                        }
                         claimed[px] = 1;
                         if (options.objectEntries) {
                             options.objectEntries[static_cast<size_t>(line) * width + px] = static_cast<uint16_t>(t.entry + 1);

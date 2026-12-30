@@ -37,6 +37,7 @@ static PFNGLBLITFRAMEBUFFERPROC p_glBlitFramebuffer;
 #include "imgui_impl_opengl3.h"
 #include "imgui_impl_sdl2.h"
 #include "settings.h"
+#include "ag_lines_draw.h"
 #include "fullscreen.h"
 #include "ngcd.h"
 #include "neoui.h"
@@ -95,9 +96,10 @@ const NglInputMap *present_input_map(void);
 int present_frame_rate_mode(void);
 int present_wide_margin(void);
 int present_wide_hud(void);
+int present_wide_limits(void);
+bool ngl_limits_there(void);
 double present_refresh_hz(void);
 bool present_set_vsync(bool on);
-const char *ngl_player_pad_name(int player);   /* main.c: the gamepad a player uses, NULL if none */
 }
 
 namespace {
@@ -229,7 +231,7 @@ int state_slot = 1;               /* 1..STATE_SLOTS; also used by F5/F9 */
 std::vector<std::string> slot_desc;   /* "2026-11-30 11:42" or "EMPTY", refreshed when the pages open */
 bool menu_dirty = false;          /* settings changed while the menu was open */
 std::string toast;
-Uint32 toast_until = 0;
+Uint32 toast_since = 0, toast_until = 0;
 
 /* soft DIPs of the running game (from the HLE, labels from the ROM) */
 struct DipOpt { int index, def; std::string label; std::vector<std::string> choices; };
@@ -237,7 +239,7 @@ std::vector<DipOpt> dips;
 bool dips_loaded = false;
 bool game_dirty = false;          /* region/DIPs changed: needs a restart */
 
-void say(const std::string &s) { toast = s; toast_until = SDL_GetTicks() + 4000; }
+void say(const std::string &s) { toast = s; toast_since = SDL_GetTicks(); toast_until = toast_since + arcade::note_ms(s); }
 
 bool game_is_fullscreen()
 {
@@ -247,6 +249,7 @@ bool game_is_fullscreen()
 void set_game_fullscreen(bool enabled)
 {
     if (const char *message = set_window_fullscreen(win, enabled, cfg.exclusive_fullscreen)) say(message);
+    arcade::title_bar(win);                       /* (no coloured edge around the whole screen) */
 }
 
 void free_chain()
@@ -330,10 +333,10 @@ void save_all()
     }
     /* re-read the global file first: the library frontend may have changed other entries meanwhile */
     ngl::Settings disk = ngl::load_settings();
-    disk.fullscreen = cfg.fullscreen;
+    disk.game_fullscreen = cfg.game_fullscreen;
     disk.exclusive_fullscreen = cfg.exclusive_fullscreen;
     disk.scale_mode = cfg.scale_mode; disk.aspect = cfg.aspect; disk.smooth = cfg.smooth; disk.volume = cfg.volume;
-    disk.sides = cfg.sides; disk.wide_hud = cfg.wide_hud;
+    disk.sides = cfg.sides; disk.wide_hud = cfg.wide_hud; disk.wide_limits = cfg.wide_limits;
     disk.fullscreen_integer_scale = cfg.fullscreen_integer_scale;
     disk.picture_width = cfg.picture_width;
     disk.shader_on = cfg.shader_on; disk.shader = cfg.shader; disk.shader_params = cfg.shader_params;
@@ -370,16 +373,6 @@ void load_dips()
 }
 
 /* ---------- picture ------------------------------------------------------------------ */
-bool cartridge_uses_304_pixels(const char *set)
-{
-    static const char *const narrow_sets[] = {
-#include "cart_picture_width.inc"
-    };
-    for (const char *name : narrow_sets)
-        if (strcasecmp(set, name) == 0) return true;
-    return false;
-}
-
 /* Neo Geo CD, Auto width (issue #45): taken from the game's own picture. Games made for 304 pixels keep the
    outer 8 pixels left and right black (masked) apart from the first and last tile row; Auto shows 304
    pixels until the game draws anything there, then 320 pixels, and remembers that for the game. */
@@ -449,12 +442,12 @@ void target_rect(int dw, int dh, int w, int h, int &x, int &y, int &rw, int &rh)
     double ar = aspect == ngl::ASPECT_4_3 ? 4.0 / 3.0 : (double)w / h;
     if (aspect == ngl::ASPECT_STRETCH) { x = 0; y = 0; rw = dw; rh = dh; return; }
     if (aspect == ngl::ASPECT_MORE) {
-        /* the game's pixels keep their shape (320 across is 4:3): w across is that much wider. A window of all but
-           the same shape is filled whole. */
+        /* the game's pixels keep their shape (320 across is 4:3): w across is that much wider. A window of nearly the
+           same shape is filled whole, without thin black edges: one as large as the screen with its title bar too. */
         ar = w / (double)SCREEN_W * 4.0 / 3.0;
         rh = dh; rw = (int)std::lround(dh * ar);
         if (rw > dw) { rw = dw; rh = (int)std::lround(dw / ar); }
-        if (std::abs(rw - dw) <= dw / 100 && std::abs(rh - dh) <= dh / 100) { rw = dw; rh = dh; }
+        if (rw * 100 >= dw * 91 && rh * 100 >= dh * 91) { rw = dw; rh = dh; }
         x = (dw - rw) / 2; y = (dh - rh) / 2;
         return;
     }
@@ -522,6 +515,50 @@ void save_last_screen()
     SDL_FreeSurface(sf);
 }
 
+/* ArcadeRecomp: many games cover the first and last 8 columns with black (they were made for 304). On a wide screen that is
+   filled whole they would be two thin bars, so such a screen is shown without them. Said by the picture itself: covered means
+   both are of one colour from top to bottom (without the lines at the very top and bottom, where some write) and the column
+   beside them is not; a screen that says nothing (all black) stays as the one before. */
+int edges_say(const uint32_t *fb, int w, int h)   /* 1 covered, -1 drawn on, 0 nothing */
+{
+    const uint32_t c = fb[(size_t)16 * w] & 0xffffff;
+    bool beside = false;
+    for (int y = 16; y < h - 16; y++) {
+        const uint32_t *r = fb + (size_t)y * w;
+        for (int x = 0; x < 8; x++)
+            if ((r[x] & 0xffffff) != c || (r[w - 1 - x] & 0xffffff) != c) return -1;
+        beside |= (r[8] & 0xffffff) != c || (r[w - 9] & 0xffffff) != c;
+    }
+    return beside && (c & 0xf0f0f0) == 0;
+}
+
+bool covered_edges(const uint32_t *fb, int w, int h)
+{
+    static bool covered = false;
+    if (const int say = edges_say(fb, w, h)) covered = say > 0;
+    return covered;
+}
+
+/* ArcadeRecomp: cartridges, Auto width: also taken from the game's own picture, but what most of it says counts. Some games
+   cover the edges in a stage and draw on them in a title. It is found after some seconds, and kept for the game. */
+void cart_auto_crop(const uint32_t *fb, int w, int h)
+{
+    constexpr int full = 600, turn = 300;   /* pictures: ten seconds and five */
+    static int score = full + 1;            /* not begun */
+    if (score > full) {
+        const int kept = ngl::load_picture_covered(game_name);
+        score = kept * full;
+        auto_crop = kept > 0;
+    }
+    if (w != 320 || h < 40) return;
+    score = std::clamp(score + edges_say(fb, w, h), -full, full);
+    const bool crop = auto_crop ? score > -turn : score >= turn;
+    if (crop == auto_crop) return;
+    auto_crop = crop;
+    ngl::save_picture_covered(game_name, crop);
+    port_log("picture: cartridge %s, auto width %d (frame %llu)\n", game_name.c_str(), crop ? 304 : 320, (unsigned long long)ng->frame);
+}
+
 void draw_picture(const uint32_t *fb, int w, int h)
 {
     int dw, dh;
@@ -536,9 +573,16 @@ void draw_picture(const uint32_t *fb, int w, int h)
     int source_width = w;
     int width_mode = gcfg.picture_width == ngl::WIDTH_GLOBAL ? cfg.picture_width : gcfg.picture_width;
     if (ng->sys == SYS_CD) cd_auto_crop(fb, w, h);
-    if (w == 320 && (width_mode == ngl::WIDTH_304 || (width_mode == ngl::WIDTH_AUTO && auto_crop))) {
+    else cart_auto_crop(fb, w, h);
+    const bool bars = w == 320 && shape() == ngl::ASPECT_WIDE && gcfg.picture_width != ngl::WIDTH_320 && covered_edges(fb, w, h);
+    if (w == 320 && (bars || width_mode == ngl::WIDTH_304 || (width_mode == ngl::WIDTH_AUTO && auto_crop))) {
         fb += 8;
         w = 304;
+    }
+    const int points_w = w, points_h = h;         /* the game's own points: the picture's shape comes from them */
+    static ag::lines::Picture lines;
+    if (const uint32_t *fine = cfg.smooth == 2 && !chain ? lines.draw(fb, w, h, source_width) : nullptr) {
+        fb = fine; w *= ag::lines::kBy; h *= ag::lines::kBy; source_width = w;
     }
     ensure_tex(tex_src, fbo_src, src_w, src_h, w, h, cfg.smooth && !chain);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, source_width == w ? 0 : source_width);
@@ -546,7 +590,7 @@ void draw_picture(const uint32_t *fb, int w, int h)
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_BGRA, GL_UNSIGNED_BYTE, fb);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
     int x, y, rw, rh;
-    target_rect(dw, dh, w, h, x, y, rw, rh);
+    target_rect(dw, dh, points_w, points_h, x, y, rw, rh);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, dw, dh);
     glDisable(GL_SCISSOR_TEST);
@@ -1072,7 +1116,7 @@ std::vector<Row> display_rows()
         rows.push_back(neoui::choice("DEFAULT PICTURE WIDTH", { "AUTO", "304 PIXELS", "320 PIXELS" },
                                      []() { return cfg.picture_width; },
                                      [](int v) { cfg.picture_width = v; menu_dirty = true; },
-                                     "Auto uses the known cartridge width or 320 pixels"));
+                                     "auto: taken from the game's own picture"));
         rows.push_back(neoui::choice("THIS GAME WIDTH", { "GLOBAL", "AUTO", "304 PIXELS", "320 PIXELS" },
                                      []() { return gcfg.picture_width + 1; },
                                      [](int v) { gcfg.picture_width = v - 1; menu_dirty = true; },
@@ -1093,15 +1137,19 @@ std::vector<Row> display_rows()
         rows.push_back(neoui::choice("LIFE BARS ON A WIDE SCREEN", { "IN THE MIDDLE", "AT THE EDGES" }, []() { return cfg.wide_hud; },
                                      [](int v) { cfg.wide_hud = v; menu_dirty = true; },
                                      "16:9 more of the stage: life bars, portraits and power bars at the edges of the screen, whatever its shape, or in the middle as on a 4:3 screen"));
-        rows.push_back(neoui::choice("FILTER", { "SHARP", "SMOOTH" }, []() { return cfg.smooth ? 1 : 0; },
-                                     [](int v) { cfg.smooth = v != 0; menu_dirty = true; }, "used when no shader is active"));
+        if (ngl_limits_there())
+            rows.push_back(neoui::choice("PLAY ON A WIDE SCREEN", { "AS FAR AS THE ARCADE'S", "TO THE NEW EDGES" }, []() { return cfg.wide_limits; },
+                                         [](int v) { cfg.wide_limits = v; menu_dirty = true; },
+                                         "16:9 more of the stage: shots, enemies and players go as far as the picture, or stop where the 4:3 screen of the arcade ended. In an online match both players need the new edges"));
+        rows.push_back(neoui::choice("LOOK", { "SHARP PIXELS", "SMOOTH" }, []() { return cfg.smooth == 1 ? 1 : 0; },
+                                     [](int v) { cfg.smooth = v; menu_dirty = true; }, "sharp pixels: the original picture. used when no shader is active"));
         rows.push_back(neoui::choice("FULLSCREEN", { "OFF", "ON" },
                                      []() { return game_is_fullscreen() ? 1 : 0; },
                                      [](int v) {
                                          set_game_fullscreen(v != 0);
-                                         cfg.fullscreen = game_is_fullscreen();
+                                         cfg.game_fullscreen = game_is_fullscreen();
                                          menu_dirty = true;
-                                     }, "saved for the library and all games; F11 switches only for now"));
+                                     }, "kept for all games. F11 and Alt+Enter do the same"));
         rows.push_back(neoui::choice("FULLSCREEN MODE", { "BORDERLESS", "EXCLUSIVE" },
                                      []() { return cfg.exclusive_fullscreen ? 1 : 0; },
                                      [](int v) {
@@ -1198,12 +1246,6 @@ void states_page(bool save)
     menu.pages.back().sel = state_slot - 1;
 }
 
-std::string game_pad_name(int player)
-{
-    const char *name = ngl_player_pad_name(player);
-    return name ? name : "";
-}
-
 void devices_changed() { ngl::set_player_devices(cfg.devices); menu_dirty = true; }
 
 /* the wait for an online match: the lobby (draw_wait) */
@@ -1259,14 +1301,12 @@ void main_page()
         } },
         { "Controls", []() {
             return std::vector<Row>{
+                neoui::page_row("CONTROLLERS AND KEYBOARDS", []() { controls::open_players(menu, cfg.devices, devices_changed); }, "Who plays with which controller and keyboard. The same in every game."),
                 neoui::page_row("THIS GAME", []() {
-                    controls::open_game(menu, cfg.input, gcfg.input, []() {
-                        ngl::save_game_controls(game_name, game_title, gcfg.input);
-                    }, game_pad_name, &cfg.devices, devices_changed);
+                    controls::open(menu, controls::neo_geo(cfg.input, gcfg.input, []() { ngl::save_game_controls(game_name, game_title, gcfg.input); }));
                 }, "keyboard and gamepad buttons for this game only"),
-                neoui::page_row("ALL GAMES", []() {
-                    controls::open(menu, cfg.input, []() { menu_dirty = true; }, game_pad_name, &cfg.devices, devices_changed);
-                }, "the buttons of every game that has none of its own")
+                neoui::page_row("ALL NEO GEO GAMES", []() { controls::open(menu, controls::neo_geo(cfg.input, []() { menu_dirty = true; })); },
+                                "the buttons of every game that has none of its own")
             };
         } },
     };
@@ -1321,9 +1361,13 @@ bool draw_wait()
 /* small notice outside the menu (shader errors and the like) */
 void draw_toast()
 {
-    if (toast.empty() || SDL_GetTicks() >= toast_until) return;
     ImGuiViewport *vp = ImGui::GetMainViewport();
-    arcade::note(ImGui::GetForegroundDrawList(), vp->Pos, vp->Size, std::max(0.75f, arcade::scale(vp->Size, 1)), arcade::message(toast));
+    const float s = std::max(0.75f, arcade::scale(vp->Size, 1));
+    const Uint32 now = SDL_GetTicks();
+    if (!toast.empty() && now < toast_until) {
+        arcade::note(ImGui::GetForegroundDrawList(), vp->Pos, vp->Size, s, arcade::message(toast), now - toast_since, toast_until - now);
+        return;
+    }
 }
 
 /* test: NGL_PRESENT_SHOT=file.bmp@frame saves the window content */
@@ -1385,19 +1429,19 @@ int present_open(const char *game_path, int scale, bool fullscreen)
     ngl::set_player_devices(cfg.devices);
     menu.pad_used = neoui::began_by_pad();
     gcfg = ngl::load_game_settings(game_name);
-    auto_crop = ng->sys == SYS_AES && cartridge_uses_304_pixels(cart_set_name());
     play_stats = ngl::load_play_stats(game_name);
     play_stats.last_played = (long long)time(nullptr);
     ngl::save_play_stats(game_name, play_stats);
-    fullscreen = fullscreen || cfg.fullscreen;   /* --fullscreen or the saved setting */
+    fullscreen = (fullscreen || cfg.game_fullscreen) && !getenv("NGL_PRESENT_SIZE");   /* --fullscreen or the saved setting (test: not with a size) */
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     int w = 320 * scale, h = 240 * scale;
+    if (cfg.aspect >= ngl::ASPECT_WIDE) w = (h * 16 + 4) / 9;   /* a wide shape opens a wide window: in a 4:3 one it would look like the arcade's */
     const bool aside = getenv("NGL_TEST_ASIDE") != nullptr;   /* test: a window beside the screen, which takes no focus */
     if (aside) SDL_SetHint("SDL_WINDOW_NO_ACTIVATION_WHEN_SHOWN", "1");
-    win = SDL_CreateWindow("Arcade Games", aside ? -6000 : (int)SDL_WINDOWPOS_CENTERED, aside ? 0 : (int)SDL_WINDOWPOS_CENTERED, w, h,
+    win = SDL_CreateWindow("Arcade Games", aside ? -6000 : (int)SDL_WINDOWPOS_CENTERED_DISPLAY(launcher_screen()), aside ? 0 : (int)SDL_WINDOWPOS_CENTERED_DISPLAY(launcher_screen()), w, h,
                            (aside ? SDL_WINDOW_SKIP_TASKBAR : 0) | SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI |
                            (fullscreen && !cfg.exclusive_fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
     if (!win) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return -1; }
@@ -1478,6 +1522,8 @@ void present_toggle_menu(void)
 void present_toggle_fullscreen(void)
 {
     set_game_fullscreen(!game_is_fullscreen());
+    cfg.game_fullscreen = game_is_fullscreen();   /* (kept for all games, as the row in the menu) */
+    ngl::remember_game_fullscreen(cfg.game_fullscreen);
 }
 
 int present_state_slot(void) { return state_slot; }
@@ -1554,6 +1600,7 @@ double present_refresh_hz(void)
    have it, so they get ORIGINAL, everything else 60 Hz */
 int present_wide_margin(void) { return wide_margin_for_window(); }
 int present_wide_hud(void) { return cfg.wide_hud; }
+int present_wide_limits(void) { return cfg.wide_limits; }
 
 int present_frame_rate_mode(void)
 {
@@ -1573,8 +1620,26 @@ bool present_set_vsync(bool on)
     return state == 1;
 }
 
+/* the buttons on the game's own picture of a control panel are those the player uses */
+static void name_buttons()
+{
+    static const bool known = ng->sys == SYS_AES && button_art_find(ng->crom, ng->crom_size);
+    if (!known) return;
+    button_art_next();
+    static struct { NglInputMap map; int pads; SDL_JoystickID id; bool set; } was;
+    const controls::Used used{ pad_shown(), ngl::open_pads(), menu.used_pad };
+    const NglInputMap &map = *present_input_map();
+    const int pads = used.pad ? (int)used.pads.size() : 0;
+    if (was.set && was.pads == pads && was.id == used.id && !memcmp(&was.map, &map, sizeof map)) return;
+    was = { map, pads, used.id, true };
+    CapSign s[4];
+    for (int i = 0; i < 4; i++) s[i] = controls::cap_sign(map, used, NGI_A + i);
+    button_art_signs(s);
+}
+
 int present_frame(const uint32_t *fb, int w, int h)
 {
+    name_buttons();
     play_time_tick();
     draw_picture(fb, w, h);
     ImGui_ImplOpenGL3_NewFrame();

@@ -491,6 +491,18 @@ static bool cart_finish(const char *how)
     return true;
 }
 
+/* ArcadeRecomp, a helper of the wider view (side_helper.h): the cartridge the game has loaded, without what only the picture and the
+   sound need. prom: decrypted and in order, it is only read */
+void cart_guest(const char *set, uint8_t *prom, uint32_t size)
+{
+    snprintf(cart_set, sizeof cart_set, "%s", set);
+    ng->prom = prom; ng->prom_size = size;
+    ng->crom = ng->vroma = ng->vromb = NULL; ng->crom_size = ng->vroma_size = ng->vromb_size = 0;
+    ng->m1 = calloc(1, 0x80000); ng->m1_size = 0x80000;
+    cart_prot_load(set, true);
+    cart_finish("a helper's");
+}
+
 /* ---------- .neo files ---------------------------------------------------------------------------------------
  * The data of a MAME file is put back together from the loaded regions (the inverse of apply_layout) and compared
  * with the CRC32 of the load table. Results are cached per (region, segments): most sets share their layout. */

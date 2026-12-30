@@ -379,6 +379,9 @@ void Machine::RunLine() {
     }
     if (drawing && m_line >= Video::kFirstLine && m_line < Video::kFirstLine + Video::kHeight) {
         const int row = m_line - Video::kFirstLine;
+        if (row == 0) {
+            video.MakeText();
+        }
         uint32_t *out = &m_picture[static_cast<size_t>(row) * m_pictureWidth];
         // (--video native: the line drawn from the game's side's records, with no model of the board's video chips; but
         // before the game's first object list, and for a tool that probes the layers: video.cpp)

@@ -6,7 +6,7 @@
  *   --no-card            start without a memory card
  *   --lo <000-lo.lo>     exact zoom table (generated otherwise)
  *   --scale N            window scale (default 3)
- *   --fullscreen         start in fullscreen (F11 toggles)
+ *   --fullscreen         start in fullscreen (F11 and Alt+Enter toggle)
  *   In the window: Esc/F1 or Select+Start on a gamepad opens the menu (shader, video, audio, game settings).
  *   --trace              HLE/hardware log
  *   --headless N         run N frames without a window
@@ -51,11 +51,13 @@
 #endif
 #include "recomp_rt.h"
 #include "input.h"
+#include "ag_ways.h"
 #include "platform.h"
 #include "ag_paths.h"
 #include "ngl_net.h"
 
 #define NGL_EXIT_QUIT_ALL 10   /* exit status: the library (gui.cpp) quits as well */
+#include "side_helper.h"
 #define SDL_MAIN_HANDLED       /* our own main() on Windows too (no SDL2main) */
 #include <SDL.h>
 #include "devices.h"
@@ -236,20 +238,51 @@ static void mkdirs(const char *path)
     plat_mkdir(d);
 }
 
+/* the translator's script (or a file beside it: ngl_library_fresh) */
+static bool translator_script(char *out, size_t n)
+{
+    const char *cand[] = { "%s/../../tools/recomp_ngcd.py", "%s" AG_INSTALLED AG_TOOLS "/recomp_ngcd.py",
+                           "%s" AG_TOOLS "/recomp_ngcd.py" };
+    for (int i = 0; i < 3; i++) {
+        snprintf(out, n, cand[i], plat_exe_dir());
+        FILE *f = fopen(out, "r");
+        if (f) { fclose(f); return true; }
+    }
+    out[0] = 0;
+    return false;
+}
+
+/* Is the prepared game in dir (".../recomp/<id>") of today's rules? A game with a table of its own limits (tools/limits/<id>.txt)
+   is prepared anew when that table is another one, the others are not. */
+bool ngl_library_fresh(const char *dir)
+{
+    char path[1200], script[1100];
+    int gen = 1; unsigned have = 0; uint32_t want = 0;
+    snprintf(path, sizeof path, "%s/generation.txt", dir);
+    FILE *f = fopen(path, "r");
+    if (!f) return false;
+    if (fscanf(f, "%d limits %x", &gen, &have) < 1) gen = 1;
+    fclose(f);
+    if (gen != NGL_LIB_GENERATION) return false;
+    const char *id = dir;
+    for (const char *p = dir; *p; p++) if ((*p == '/' || *p == '\\') && p[1]) id = p + 1;
+    if (translator_script(script, sizeof script) && strrchr(script, '/')) {
+        snprintf(path, sizeof path, "%.*s/limits/%s.txt", (int)(strrchr(script, '/') - script), script, id);
+        if ((f = fopen(path, "rb"))) {
+            want = 2166136261u;                                  /* (as limits_table in recomp_ngcd.py) */
+            for (int c; (c = fgetc(f)) != EOF; ) if (c != '\r') want = (want ^ (uint32_t)c) * 16777619u;
+            fclose(f);
+        }
+    }
+    return have == want;
+}
+
 /* argv of the translator for disc (learn: incremental); buf holds the strings. NULL if not installed. */
 const char **ngl_translator_argv(const char *disc, bool learn, const char *board, char buf[2][1100], const char *argv[8])
 {
     const char *ed = plat_exe_dir();
     plat_setenv("NGL_LAUNCHER_EXE", plat_exe_path());   /* ArcadeRecomp: the translator starts THIS program, whatever its file is called */
-    const char *cand[] = { "%s/../../tools/recomp_ngcd.py", "%s" AG_INSTALLED AG_TOOLS "/recomp_ngcd.py",
-                           "%s" AG_TOOLS "/recomp_ngcd.py" };
-    buf[1][0] = 0;
-    for (int i = 0; i < 3 && !buf[1][0]; i++) {
-        snprintf(buf[1], 1100, cand[i], ed);
-        FILE *f = fopen(buf[1], "r");
-        if (f) fclose(f); else buf[1][0] = 0;
-    }
-    if (!buf[1][0]) return NULL;
+    if (!translator_script(buf[1], sizeof buf[1])) return NULL;
     plat_setenv("NGL_BIN_DIR", ed);  /* use the matching launcher and translator in out-of-tree builds */
 #ifdef _WIN32
     snprintf(buf[0], 1100, "%s" AG_PYTHON, ed);
@@ -268,14 +301,9 @@ const char **ngl_translator_argv(const char *disc, bool learn, const char *board
 #ifdef NGL_AOT_ONLY_68K
 static bool current_library(const char *lib)
 {
-    char marker[1100];
-    snprintf(marker, sizeof marker, "%.*s/generation.txt", (int)(strrchr(lib, '/') - lib), lib);
-    FILE *f = fopen(marker, "r");
-    if (!f) return false;
-    int gen;
-    bool ok = fscanf(f, "%d", &gen) == 1 && gen == NGL_LIB_GENERATION;
-    fclose(f);
-    return ok && !access(lib, F_OK);
+    char dir[1100];
+    snprintf(dir, sizeof dir, "%.*s", (int)(strrchr(lib, '/') - lib), lib);
+    return ngl_library_fresh(dir) && !access(lib, F_OK);
 }
 
 /* A direct launch (e.g. from Steam) has no library window to manage the queue. */
@@ -476,8 +504,17 @@ static inline double prof_now(void)
 bool ngl_quiet;
 void ngl_quiet_lines(int from, int to)
 {
+    bool waits = recomp_waits(true);
     for (int line = from; line < to; line++) {
         ng->vpos = line;
+        /* the game waits for its next interrupt, and there is none in this line: nothing would happen in it */
+        if (waits && line != VBLANK_LINE && line != VBLANK_LINE + 1 && !ng->irq_pending && (ng->timer_count + 1) * 2 > M68K_CYC_PER_LINE) {
+            video_line_begin();
+            recomp_skip_line();
+            ng->timer_count -= 384;
+            hle_watchdog_line();
+            continue;
+        }
         if (line == VBLANK_LINE) {
             ng->irq_pending |= 1 << IRQ_VBLANK;
             if (ng->lspc_mode & 0x40) ng->timer_count = ng->timer_reload + 1;
@@ -485,6 +522,7 @@ void ngl_quiet_lines(int from, int to)
         }
         run_line_68k(line);
         hle_watchdog_line();
+        waits = recomp_waits(false);
     }
     if (to < LINES_PER_FRAME) return;
     video_end_frame();
@@ -492,8 +530,100 @@ void ngl_quiet_lines(int from, int to)
     ng->frame++;
 }
 
+/* the game's own limits, moved outwards by what the wider view shows (recomp_rt.h). They belong to a frame as its controls
+   do: set before it, the same when it is run again.
+   NGL_LIMITS: a test. A number: always so much at both sides; a,b,c,d: each group its own; view: what the wider picture shows */
+static int limits_now[NGL_LIMITS];           /* what this program's picture asks for */
+static void limits_all(int left, int right) { for (int i = 0; i < NGL_LIMITS; i += 2) { limits_now[i] = left; limits_now[i + 1] = right; } }
+
+/* Games whose stage ends where the arcade's camera stops: there the wider picture stands still at the end and shows more at the
+   other side. How far that is, the game's own words say (its camera, and the least and the most of it on this stage), so it goes
+   dot by dot with the camera and is the same for both sides of a match: only the columns themselves are agreed.
+   scene: this word is 0 while there is neither a stage nor a menu (what runs the camera has no address in the game's program): in the
+   opening and the title, drawn for the screen of 320 and with nothing to show beside it (video_wide_scene). */
+static const struct { uint32_t game, at, least, most, scene; } limits_ends[] = {
+    { 0xA074C03D, 0x10B082, 0x10B156, 0x10B15A, 0x10B0B2 },   /* The King of Fighters '97 */
+    { 0xF289A3F0, 0x10B082, 0x10B156, 0x10B15A, 0x10B0B2 },   /* The King of Fighters '97 Plus */
+};
+static int limits_end(void)
+{
+    static int k = -2;
+    if (k == -2) { k = -1; for (int i = 0; i < (int)(sizeof limits_ends / sizeof *limits_ends); i++) if (limits_ends[i].game == cart_id()) k = i; }
+    return k;
+}
+extern uint8_t *ngl_ram;                      /* (recomp_rt.c) */
+static int limits_word(uint32_t a) { return (int16_t)(ngl_ram[a] << 8 | ngl_ram[a + 1]); }
+int video_wide_scene(void) { const int k = limits_end(); return k < 0 ? 1 : limits_word(limits_ends[k].scene) ? 2 : 0; }
+static void limits_set(const int *m)
+{
+    const int k = limits_end();
+    if (k < 0 || !(m[0] + m[1])) { ngl_limits_set(m); return; }
+    const int at = limits_word(limits_ends[k].at);
+    int l = at - limits_word(limits_ends[k].least), r = limits_word(limits_ends[k].most) - at, both = m[0] + m[1], out[NGL_LIMITS];
+    if (l < 0) l = 0;
+    if (r < 0) r = 0;
+    if (l < both / 2) r = r < both - l ? r : both - l;
+    else if (r < both / 2) l = l < both - r ? l : both - r;
+    else l = r = both / 2;
+    for (int i = 0; i < NGL_LIMITS; i += 2) { out[i] = l; out[i + 1] = r; }
+    ngl_limits_set(out);
+}
+
+/* Before a frame: as far as the stage is shown at each side. The picture may be the old one for a moment (a flash, a door):
+   what is out there then stays for so long */
+#define LIMITS_KEEP 180
+static void limits_view(bool wanted)
+{
+    static int without;
+    int left = 0, right = 0;
+    if (wanted && ngl_limits_there()) video_wide_sides(&left, &right);
+    if (limits_end() >= 0) left = right = (left + right) / 2;
+    if (left || right || !wanted || ++without > LIMITS_KEEP) { limits_all(left, right); without = 0; }
+}
+
+static int limits_given = -1;                /* NGL_LIMITS: 1 numbers, 2 view */
+static bool limits_agreed;                   /* a match: what both sides agreed on counts, for the test too */
+static void limits_test(void)
+{
+    if (limits_given < 0) {
+        const char *e = getenv("NGL_LIMITS");
+        int m[4];
+        limits_given = e && *e ? *e == 'v' ? 2 : 1 : 0;
+        if (limits_given == 1) {
+            const int n = sscanf(e, "%d,%d,%d,%d", &m[0], &m[1], &m[2], &m[3]);
+            for (int g = 0; g < 4; g++) limits_now[2 * g] = limits_now[2 * g + 1] = m[g < n ? g : 0];
+        }
+    }
+    if (limits_given == 2 && !ngl_no_draw) limits_view(true);
+    if (limits_given && !limits_agreed) limits_set(limits_now);
+}
+
+/* A match: both sides must move the limits by the same in the same frame. Each says with its controls what its picture shows
+   (four bits that no control uses), and the smaller of the two holds; one that shows the old picture, or keeps the
+   arcade's limits, says nothing: then they are the arcade's. */
+#define NET_LIMITS_SHIFT NGI_AB                                  /* (the keys for two and three buttons are resolved before: player_bits) */
+#define NET_LIMITS_BITS (15u << NET_LIMITS_SHIFT)
+static const uint8_t net_limits[4] = { 0, 39, 53, 106 };
+static unsigned net_limits_say(void)
+{
+    unsigned level[2] = { 0, 0 };
+    for (int e = 0; e < 2; e++) while (level[e] < 3 && limits_now[e] >= net_limits[level[e] + 1]) level[e]++;
+    return (level[0] | level[1] << 2) << NET_LIMITS_SHIFT;
+}
+static void net_limits_set(unsigned b1, unsigned b2)
+{
+    int m[NGL_LIMITS];
+    for (int e = 0; e < 2; e++) {
+        const unsigned l1 = b1 >> (NET_LIMITS_SHIFT + 2 * e) & 3, l2 = b2 >> (NET_LIMITS_SHIFT + 2 * e) & 3;
+        for (int g = 0; g < NGL_LIMITS; g += 2) m[g + e] = net_limits[l1 < l2 ? l1 : l2];
+    }
+    limits_agreed = true;
+    limits_set(m);
+}
+
 static void run_frame(void)
 {
+    limits_test();
     if (prof_on < 0) { prof_on = getenv("NGL_PROFILE") != NULL; ngl_prof_sound = prof_on; }
     double t0 = 0, t1 = 0, t2 = 0;
     const double began = prof_now();
@@ -550,6 +680,7 @@ void ngl_net_step(const uint16_t *players, bool draw)
     if (b2 & 1u << NGI_START) ng->in_status |= ST_P2START;
     if (b2 & 1u << NGI_SELECT) ng->in_status |= ST_P2SELECT;
     ngl_in_coin = (uint8_t)((b1 & coin ? 1 : 0) | (b2 & coin ? 2 : 0));
+    net_limits_set(b1, b2);
     ngl_no_draw = !draw;
     run_frame();
     ngl_no_draw = false;
@@ -600,6 +731,17 @@ static bool one_starts(const NglInputMap *m)
     return true;
 }
 
+/* ArcadeRecomp: Alt+Enter is full screen, as everywhere in Windows, unless the player plays with Alt. The Enter of it is
+   not the game's START: it counts again once it was let go */
+static bool alt_enter;
+static bool alt_enter_pressed(const SDL_Event *e, const NglInputMap *m)
+{
+    if (e->type != SDL_KEYDOWN || e->key.keysym.scancode != SDL_SCANCODE_RETURN || !(e->key.keysym.mod & KMOD_ALT)) return false;
+    for (int p = 0; p < NGI_PLAYERS; p++)
+        for (int i = 0; i < NGI_COUNT; i++) if (m->key[p][i] == SDL_SCANCODE_LALT || m->key[p][i] == SDL_SCANCODE_RALT) return false;
+    return true;
+}
+
 /* what a player still holds since the menu was open is the game's only when let go and pressed again */
 static unsigned not_yet[4];
 static unsigned fresh(int p, unsigned bits) { not_yet[p] &= bits; return bits & ~not_yet[p]; }
@@ -631,6 +773,8 @@ static unsigned player_bits(const NglInputMap *m, int p, const Uint8 *k, SDL_Gam
         if (ax < -16000) v |= 1u << NGI_LEFT;
         if (ax > 16000) v |= 1u << NGI_RIGHT;
     }
+    static AgWays ways[NGI_PLAYERS];              /* never left and right at once: a game can hang then (ag_ways.h) */
+    v = ag_ways(&ways[p], v, NGI_UP);
     if (v & 1u << NGI_AB) v |= IN_A | IN_B;
     if (v & 1u << NGI_CD) v |= IN_C | IN_D;
     if (v & 1u << NGI_BC) v |= IN_B | IN_C;
@@ -640,12 +784,6 @@ static unsigned player_bits(const NglInputMap *m, int p, const Uint8 *k, SDL_Gam
 }
 
 static SDL_GameController *s_pad[NGI_PLAYERS];   /* each player's (devices.h) */
-const char *ngl_player_pad_name(int p)
-{
-    if (p < 0 || p >= NGI_PLAYERS || !s_pad[p]) return NULL;
-    const char *n = SDL_GameControllerName(s_pad[p]);
-    return n ? n : "GAMEPAD";
-}
 
 /* ---------- frame pacing and audio rate (see docs: FRAME RATE) ---------------------------------
  * ORIGINAL: the game's own rate (59.60 Hz), paced by a precise timer, presented with vsync (with VRR the
@@ -746,6 +884,7 @@ void present_toggle_menu(void);
 void present_toggle_fullscreen(void);
 int  present_frame(const uint32_t *fb, int w, int h);
 int  present_wide_margin(void);   /* ArcadeRecomp: columns more at each side that the window can show (0: none) */
+int  present_wide_limits(void);   /* ArcadeRecomp: the setting: shots, enemies and players go as far as the wider picture */
 int  present_wide_hud(void);      /* ArcadeRecomp: the setting, see video_wide_hud */
 int  present_volume(void);
 void present_close(void);
@@ -768,9 +907,53 @@ bool present_set_vsync(bool on);      /* true if vsync is active */
 #include "ag_core.h"
 #include "ag_online.h"
 #include "ag_play.h"
+#include "ag_parts.h"
+/* ArcadeRecomp, the wider view's helpers (side_helper.h): how this game was started, and the same machine once more */
+static const char *side_lib;
+extern bool hle_same_for_all;
+bool ngl_side_start(void *start)
+{
+    SideStart *s = start;
+    if (!side_lib || strlen(side_lib) >= sizeof s->lib) return false;
+    *s = (SideStart){ .mvs = ngl_mvs, .free_play = ngl_free_play, .four = ngl_ftc1b, .cpu = ngl_cyc_line * 100 / M68K_CYC_PER_LINE, .same = hle_same_for_all,
+                      .clock = ngl_master_clock, .prom_size = ng->prom_size, .machine_size = sizeof machine };
+    snprintf(s->set, sizeof s->set, "%s", cart_set_name());
+    snprintf(s->lib, sizeof s->lib, "%s", side_lib);
+    return true;
+}
+static int side_main(const char *name, int e)
+{
+    const uint8_t *prom; const void *from;
+    const SideStart *s = sides_open(name, e, &prom, &from);
+    if (!s || s->machine_size != sizeof machine) return 1;
+    memcpy(ng, from, sizeof machine);
+    ng->save_dir[0] = 0; ng->trace = false;
+    cart_guest(s->set, (uint8_t *)prom, s->prom_size);
+    { extern int ngl_cart; ngl_cart = 1; }
+    ngl_ftc1b = s->four; ngl_mvs = s->mvs; ngl_free_play = s->free_play; ngl_master_clock = s->clock; hle_same_for_all = s->same;
+    if (s->cpu > 100) ngl_set_cpu_speed(s->cpu);
+    snprintf(ngl_game_name, sizeof ngl_game_name, "%s", s->set);
+    ngl_wait_setup(ngl_game_name, true);
+    bus_init();
+    sound_init();
+#ifndef NGL_AOT_ONLY_68K
+    m68k_init();
+    m68k_set_cpu_type(M68K_CPU_TYPE_68000);
+#endif
+    recomp_init();
+    if (!recomp_load_library(s->lib) || !recomp_active()) return 1;
+    recomp_on_load("PROM", 0, ng->prom, ng->prom_size < 0x100000 ? ng->prom_size : 0x100000);
+    hle_boot();
+    memcpy(ng->bios, ((const NGCD *)from)->bios, sizeof ng->bios); ng->have_bios = ((const NGCD *)from)->have_bios;
+    state_init(framebuf, sizeof framebuf, cart_id());
+    return wide_side_help();
+}
+
 int main(int argc, char **argv)
 {
     plat_init();
+    if (argc >= 2 && !strcmp(argv[1], "--ag-parts")) return ag_parts_main(argc, argv);
+    if (argc == 4 && !strcmp(argv[1], "--sides-for")) return side_main(argv[2], atoi(argv[3]));
 #ifdef AG_CPS_PILOT
     if (argc >= 2 && !strcmp(argv[1], "--ag-cps")) {
         extern int ag_cps_worker(int argc, char **argv);
@@ -1141,8 +1324,8 @@ int main(int argc, char **argv)
     if (force_interp) recomp_lib = NULL;
 
     extern bool hle_same_for_all;
-    hle_same_for_all = net_on;
-    if (net_on) hle_load_bios_data(NULL); else
+    hle_same_for_all = net_on || net_replay;   /* (a match played again offline begins as the match did) */
+    if (hle_same_for_all) hle_load_bios_data(NULL); else
     load_bios_data(bios, disc, cart);
     if (ng->sys == SYS_AES) hle_load_cart_bios(disc);
     hle_bios_set_header();
@@ -1184,6 +1367,7 @@ int main(int argc, char **argv)
         if (strict_68k) fprintf(stderr, "AOT 68000 requires a compatible game library: %s\n", recomp_load_error());
         return strict_68k ? 2 : 1;
     }
+    side_lib = recomp_lib;
     if (strict_68k && !recomp_active()) {
         fprintf(stderr, "AOT requires a current game library. Translate this game in the library first.\n");
         return 2;
@@ -1426,6 +1610,7 @@ int main(int argc, char **argv)
         return 1;
     }
     if (present_open(disc, scale, fullscreen) != 0) return 1;   /* present.cpp: OpenGL, shaders, menu */
+    sides_rank();                                 /* (ArcadeRecomp: before what else the PC does in the background) */
     if (!restarting && !net_on) { if (go_on) present_continue(); else present_auto_load_state(); }
     const uint64_t first_frame = ng->frame;
 
@@ -1475,6 +1660,10 @@ int main(int argc, char **argv)
         while (SDL_PollEvent(&e)) {
             bool menu_was_open = present_menu_active();   /* an open menu handles its own keys (Esc = back) */
             ngl_devices_event(&e);
+            if (alt_enter_pressed(&e, present_input_map())) {
+                if (!e.key.repeat) { alt_enter = true; present_toggle_fullscreen(); }
+                continue;
+            }
             present_event(&e);
             if (e.type == SDL_QUIT) running = false;
             else if (net_connecting && !menu_was_open && present_wait_event(&e)) continue;
@@ -1527,6 +1716,12 @@ int main(int argc, char **argv)
                     if (sc > 0 && sc < SDL_NUM_SCANCODES) held[sc] = 1;
                     c = *end == ',' ? end + 1 : end;
                 }
+            k = held;
+        }
+        if (alt_enter && !k[SDL_SCANCODE_RETURN]) alt_enter = false;
+        if (alt_enter) {
+            if (k != held) memcpy(held, k, sizeof held);
+            held[SDL_SCANCODE_RETURN] = 0;
             k = held;
         }
         ng->in_p1 = ng->in_p2 = ngl_in_p3 = ngl_in_p4 = ng->in_status = ngl_in_coin = 0;
@@ -1623,7 +1818,7 @@ int main(int argc, char **argv)
                 }
             } else if (emulate) {
                 if (ngl_net_ready()) {
-                    ngl_net_frame(net_auto ? net_auto_controls(&net_rng, &net_held, ngl_net_frames()) : net_own);
+                    ngl_net_frame(((net_auto ? net_auto_controls(&net_rng, &net_held, ngl_net_frames()) : net_own) & ~NET_LIMITS_BITS) | net_limits_say());
                     net_ran = true;
                     if (t_loop - net_said > 20000) {   /* now and then: how the connection is */
                         net_said = t_loop;
@@ -1662,6 +1857,8 @@ int main(int argc, char **argv)
 
         int act = present_frame(framebuf, SCREEN_W, SCREEN_H);
         if (!video_wide_always) { video_wide_margin = present_wide_margin(); video_wide_hud = present_wide_hud(); }   /* for the next frame */
+        if (emulate) limits_view(present_wide_limits());
+        if (!net_on && !limits_given) limits_set(limits_now);
         if (act == 3 || act == 4) state_action = act;
         if (net_on && state_action) { state_action = 0; present_notify("NO SAVE STATES IN A MATCH"); }
         if (state_action) {
@@ -1702,6 +1899,8 @@ int main(int argc, char **argv)
     if (!net_on && !restart && ng->frame >= first_frame + 600 && !state_save(state_slot_path(STATE_AUTO)))
         port_log("progress was not saved: %s\n", state_error());
     if (ngl_net_active()) ngl_net_end();          /* the other player is told */
+    wide_side_told(disc);
+    sides_end();
     plat_focus_before_close(!restart && !quit_all);   /* Windows: back to the library window (issue #40) */
     present_close();
     if (restart) {                                /* restart the game with the same arguments (new settings apply) */

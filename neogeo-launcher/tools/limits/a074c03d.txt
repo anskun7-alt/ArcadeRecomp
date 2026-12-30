@@ -1,0 +1,27 @@
+# The King of Fighters '97: its own limits, moved outwards for the wider view (see README.txt)
+# address kind group. Groups: 0 taken away outside the picture, 3 how far the fighters go
+# The ends of the stage (32 and 736 of 768) stay: there the wider picture stands still too (limits_ends in main.c)
+
+# both fighters are kept between 32 and 288 of the picture (066D60, called before the camera moves)
+066D6A L 3
+066D72 L 3
+# (W: this test has no sign, a place left of 0 would count as far right and throw the fighter over)
+066D7E W 3
+066D86 R 3
+# "is it at the edge of the picture?" 32 ... 288 (0136D4)
+0136DE L 3
+0136E6 R 3
+# a fighter thrown or knocked against the edge of the picture: 43 ... 277 (0033AC and 00340A)
+0033BC L 3
+0033C0 S 3
+0033E2 L 3
+0033F8 R 3
+00341A L 3
+00341E S 3
+00343C L 3
+00344C R 3
+# shots and other things thrown are taken away beyond -64 and 384 (01371E, asked by all fighters)
+013728 L 0
+013730 R 0
+# a thing on the screen that can be hit: 0 <= x <= 320
+02A4DE W 0

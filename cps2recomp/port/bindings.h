@@ -167,9 +167,18 @@ inline const char *GameButtons() {
 }
 #endif
 
-// The player's choices from settings.ini (the usual layout where it says nothing, or there is no file)
-inline Bindings LoadBindings(const std::string &settingsPath, const BoundTable &table) {
-    return recomp::LoadBindings(settingsPath, table.table);
+// The player's choices from settings.ini (the usual layout where it says nothing, or there is no file). ArcadeRecomp:
+// `shared`, a file with those for all games of this kind (the launcher's), comes before the game's own.
+inline Bindings LoadBindings(const std::string &settingsPath, const BoundTable &table, const std::string &shared = "") {
+    Bindings b = recomp::DefaultBindings(table.table);
+    for (const std::string &path : {shared, settingsPath}) {
+        if (!path.empty()) {
+            recomp::ReadSettingsLines(path, [&](const std::string &section, const std::string &name, const std::string &value) {
+                recomp::ApplyBinding(b, table.table, section, name, value);
+            });
+        }
+    }
+    return b;
 }
 
 // Some player has this gamepad input bound (then it does not also do what it does otherwise while playing)

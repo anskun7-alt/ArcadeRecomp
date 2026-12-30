@@ -106,7 +106,7 @@ std::string nice(const std::string &label)
     if (label.find(' ') == std::string::npos && label.find('-') != std::string::npos) return label;   /* a code */
     static const std::map<std::string, std::string> names = {
         { "CPS", "CPS" }, { "MSX", "MSX" }, { "OPENMSX", "openMSX" }, { "DOS", "DOS" }, { "SNES", "SNES" }, { "GB", "GB" }, { "GBA", "GBA" }, { "32X", "32X" }, { "GW", "GW" }, { "PCSX2", "PCSX2" },
-        { "MAME", "MAME" }, { "DOLPHIN", "Dolphin" }, { "WII", "Wii" }, { "GAMECUBE", "GameCube" }, { "PLAYSTATION", "PlayStation" }, { "PCSX", "PCSX" }, { "RMG", "RMG" }, { "AG", "AG" }, { "PSP", "PSP" }, { "PSPS", "PSPs" }, { "PPSSPP", "PPSSPP" }, { "NETPLAY", "NetPlay" }, { "MELONDS", "melonDS" }, { "DS", "DS" }, { "NES", "NES" }, { "SG", "SG" }, { "REARMED", "ReARMed" }, { "DUALSHOCK", "DualShock" }, { "DUALSENSE", "DualSense" }, { "PS1", "PS1" }, { "PS2", "PS2" }, { "PS3", "PS3" }, { "PS4", "PS4" }, { "PS5", "PS5" }, { "XBOX", "Xbox" }, { "NINTENDO", "Nintendo" }, { "8BITDO", "8BitDo" }, { "USB", "USB" }, { "NUNCHUK", "Nunchuk" }, { "CD", "CD" }, { "MVS", "MVS" }, { "AES", "AES" }, { "USA", "USA" }, { "VRR", "VRR" },
+        { "MAME", "MAME" }, { "DOLPHIN", "Dolphin" }, { "WII", "Wii" }, { "GAMECUBE", "GameCube" }, { "PLAYSTATION", "PlayStation" }, { "PCSX", "PCSX" }, { "MUPEN64PLUS", "Mupen64Plus" }, { "AG", "AG" }, { "PSP", "PSP" }, { "PSPS", "PSPs" }, { "PPSSPP", "PPSSPP" }, { "FLYCAST", "Flycast" }, { "MELONDS", "melonDS" }, { "NETPLAY", "NetPlay" }, { "MELONDS", "melonDS" }, { "DS", "DS" }, { "NES", "NES" }, { "SG", "SG" }, { "REARMED", "ReARMed" }, { "DUALSHOCK", "DualShock" }, { "DUALSENSE", "DualSense" }, { "PS1", "PS1" }, { "PS2", "PS2" }, { "PS3", "PS3" }, { "PS4", "PS4" }, { "PS5", "PS5" }, { "XBOX", "Xbox" }, { "NINTENDO", "Nintendo" }, { "SEGA", "Sega" }, { "8BITDO", "8BitDo" }, { "USB", "USB" }, { "NUNCHUK", "Nunchuk" }, { "CD", "CD" }, { "MVS", "MVS" }, { "AES", "AES" }, { "USA", "USA" }, { "VRR", "VRR" },
         { "CRT", "CRT" }, { "UDP", "UDP" }, { "LAN", "LAN" }, { "ID", "ID" }, { "PC", "PC" }, { "ROM", "ROM" },
         { "ROMS", "ROMs" }, { "BIOS", "BIOS" }, { "DIP", "DIP" }, { "DIPS", "DIPs" }, { "HZ", "Hz" }, { "FPS", "FPS" },
         { "OK", "OK" }, { "NEO", "Neo" }, { "GEO", "Geo" }, { "CAPCOM", "Capcom" }, { "JAPAN", "Japan" },
@@ -143,7 +143,7 @@ std::string nice(const std::string &label)
         auto it = names.find(word);
         /* the names of keys and buttons: "A:OK", "A+B", "A, S, Z", "PRESS Q", "L1", "F9" */
         const bool ending = i > 1 && label[i - 1] == '\'' && isalpha((unsigned char)label[i - 2]);   /* DOLPHIN'S */
-        const bool key = ending ? false : word.size() == 1 ? isalpha(c) && (!strchr("AI", c) || (j < label.size() && strchr(":+,", label[j])) || (i && label[i - 1] == '+') || (i > 1 && label[i - 2] == ','))
+        const bool key = ending ? false : word.size() == 1 ? isalpha(c) && (!strchr("AI", c) || j == label.size() || strchr(":+,", label[j]) || (i && label[i - 1] == '+') || (i > 1 && label[i - 2] == ','))
                                           : word.size() < 4 && isalpha(c) && word.find_first_not_of("0123456789", 1) == std::string::npos;   /* (F9, F11, L1) */
         if (key) out += word;
         else if (!ending && it != names.end() && (word.size() > 1 || word == "I")) out += it->second;
@@ -164,27 +164,6 @@ std::string message(const std::string &text)
     for (unsigned char ch : text) up += isupper(ch) != 0, low += islower(ch) != 0;
     return low > up ? text : nice(neoui::upper(text));
 }
-void note(ImDrawList *dl, ImVec2 at, ImVec2 size, float s, const std::string &t)
-{
-    const float f = 16 * s, most = size.x - 64 * s;
-    std::vector<std::string> lines{ t };
-    while (text_w(regular(), f, lines.back()) > most) {      /* too long for the window: on in a line under it, from a word on */
-        std::string whole = lines.back();
-        size_t cut = whole.rfind(' ');
-        while (cut != std::string::npos && cut && text_w(regular(), f, whole.substr(0, cut)) > most) cut = whole.rfind(' ', cut - 1);
-        if (cut == std::string::npos || !cut) break;
-        lines.back() = whole.substr(0, cut);
-        lines.push_back(whole.substr(cut + 1));
-    }
-    float w = 0;
-    for (const auto &l : lines) w = std::max(w, text_w(regular(), f, l));
-    const float h = (16 + 22 * (float)lines.size()) * s;
-    const ImVec2 a(at.x + (size.x - w) / 2 - 16 * s, at.y + size.y - 32 * s - h), b(a.x + w + 32 * s, a.y + h);
-    dl->AddRectFilled(a, b, SURFACE_HI, 3 * s);
-    dl->AddRectFilled(a, ImVec2(a.x + 3 * s, b.y), ACCENT, 3 * s, ImDrawFlags_RoundCornersLeft);
-    for (size_t i = 0; i < lines.size(); i++) ::arcade::text(dl, regular(), f, a.x + 16 * s, a.y + (9 + 22 * (float)i) * s, TEXT, lines[i]);
-}
-
 /* ---- a controller's buttons ---- */
 static bool round_button(const std::string &n)
 {
@@ -192,8 +171,11 @@ static bool round_button(const std::string &n)
     return false;
 }
 bool plain_buttons = false;
+/* a key of the keyboard: "key:F1" */
+static bool key_cap(const std::string &n) { return n.compare(0, 4, "key:") == 0; }
 float pad_w(const std::string &name, float h)
 {
+    if (key_cap(name)) return std::max(1.08f * h, text_w(semibold(), .6f * h, name.substr(4)) + .66f * h);
     return round_button(name) ? h : std::max(1.45f * h, text_w(semibold(), .72f * h, name) + .7f * h);
 }
 void pad(ImDrawList *dl, const std::string &name, float x, float y, float h)
@@ -203,6 +185,16 @@ void pad(ImDrawList *dl, const std::string &name, float x, float y, float h)
     auto letter = [&](const std::string &t, float size, ImU32 col) {
         text(dl, semibold(), size, x + (w - text_w(semibold(), size, t)) / 2, y + (h - text_h(semibold(), size)) / 2, col, t);
     };
+    if (key_cap(name)) {                       /* a key as it stands on the keyboard: its top, and under it a little of its side */
+        const std::string k = name.substr(4);
+        const float round = .2f * h, side = std::max(1.5f, .1f * h);
+        dl->AddRectFilled(ImVec2(x, y + side), ImVec2(x + w, y + h), IM_COL32(96, 110, 103, 255), round);
+        dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h - side), IM_COL32(34, 40, 38, 255), round);
+        dl->AddRect(ImVec2(x, y), ImVec2(x + w, y + h - side), IM_COL32(128, 146, 137, 255), round, 0, std::max(1.f, .045f * h));
+        const float f = .6f * h;
+        text(dl, semibold(), f, x + (w - text_w(semibold(), f, k)) / 2, y + (h - side - text_h(semibold(), f)) / 2, IM_COL32(236, 242, 239, 255), k);
+        return;
+    }
     if (!round_button(name)) {                 /* a cap: LB and RB rounder at their outer side, LT and RT at the top */
         const bool left = name == "LB" || name == "L1" || name == "L", right = name == "RB" || name == "R1" || name == "R", trigger = name == "LT" || name == "RT" || name == "L2" || name == "R2";
         const float tight = .22f * h, outer = .55f * h, top = .42f * h, turn = 1.5707964f;
@@ -274,6 +266,137 @@ void keys(ImDrawList *dl, ImFont *f, float size, float x, float y, ImU32 col, co
               [&](const std::string &n) { pad(dl, n, x, y - up, h); x += pad_w(n, h) + .25f * size; });
 }
 
+/* ---- messages, and a game's buttons at its start ---- */
+/* words and buttons in lines of at most `most`: how wide the widest is */
+struct Bit { std::string t; bool press; float x; int line; };
+static float flow(ImFont *f, float size, const std::string &t, float most, std::vector<Bit> &out)
+{
+    const float space = text_w(f, size, " "), h = 1.4f * size;
+    float x = 0, widest = 0;
+    int line = out.empty() ? 0 : out.back().line + 1;
+    bool gap = false, press = false;
+    auto put = [&](const std::string &w, bool is) {
+        const float wide = is ? pad_w(w, h) : text_w(f, size, w);
+        float before = x <= 0 ? 0 : gap ? (is || press ? 1.5f : 1.f) * space : is || press ? .2f * size : 0;
+        if (x > 0 && gap && x + before + wide > most) { line++; x = before = 0; }
+        out.push_back({ w, is, x + before, line });
+        x += before + wide;
+        widest = std::max(widest, x);
+        gap = false; press = is;
+    };
+    key_parts(t, [&](const std::string &s) {
+        for (size_t a = 0; a < s.size();) {
+            if (s[a] == ' ') { gap = true; a++; continue; }
+            const size_t e = std::min(s.find(' ', a), s.size());
+            put(s.substr(a, e - a), false);
+            a = e;
+        }
+    }, [&](const std::string &n) { put(n, true); });
+    return widest;
+}
+static void flow_draw(ImDrawList *dl, ImFont *f, float size, float x, float y, float step, ImU32 col, const std::vector<Bit> &bits)
+{
+    const float h = 1.4f * size, up = (h - text_h(f, size)) / 2;
+    for (const Bit &b : bits) {
+        const float top = y + step * (float)b.line;
+        if (b.press) pad(dl, b.t, x + b.x, top - up, h); else text(dl, f, size, x + b.x, top, col, b.t);
+    }
+}
+/* the first sentence, when another one follows: its end. Names have points too: "Super Mario Bros. 3", "Dr. Mario" */
+static size_t title_end(const std::string &t)
+{
+    for (size_t i = 1; i + 1 < t.size(); i++) {
+        if (!strchr(".!?", t[i]) || t[i + 1] != ' ') continue;
+        const size_t next = t.find_first_not_of(' ', i + 1), word = t.rfind(' ', i) == std::string::npos ? 0 : t.rfind(' ', i) + 1;
+        if (next == std::string::npos) break;
+        const std::string last = t.substr(word, i - word);
+        bool name = false;
+        for (const char *n : { "Dr", "Mr", "Mrs", "St", "Jr", "vs", "Vs", "Bros", "No", "Capcom" }) name |= last == n;
+        if (!name && (isupper((unsigned char)t[next]) || t[next] == '{')) return i + 1;
+    }
+    return t.size();
+}
+Mark mark_of(const std::string &text)
+{
+    std::string t = " ";
+    for (unsigned char ch : text) t += (char)tolower(ch);
+    auto has = [&](std::initializer_list<const char *> words) { for (const char *w : words) if (t.find(w) != std::string::npos) return true; return false; };
+    auto begins = [&](std::initializer_list<const char *> words) { for (const char *w : words) if (!t.compare(1, strlen(w), w)) return true; return false; };
+    if (begins({ "nothing" })) return Mark::SAY;
+    if (has({ "could not", "did not", " cannot", "no answer", " error", " failed", "not enough", "still needs", " is not ", "not tested", "no longer", "no match", "in use", "not ready", "invalid", "stopped", "expired",
+              "strict router", " needs ", "have no ", " no name", "ended" })) return Mark::BAD;
+    if (begins({ "getting", "checking", "looking", "starting", "adding", "making", "asking", "waiting", "trying", "preparing", "one moment", "still looking", "opening", "rewinding" }) ||
+        has({ "making your", " is starting", "waiting to get ready", " is being " })) return Mark::BUSY;
+    if (has({ "copied", " saved", " added", "loaded", "restored", " done", "folder set", "match is on", "continued", "match starts", " queued", " is ready", " are ready", "are set", "reply code taken", "point set", "prepared already" })) return Mark::GOOD;
+    return Mark::SAY;
+}
+Uint32 note_ms(const std::string &text) { return std::clamp<Uint32>(2200 + 45 * (Uint32)text.size(), 3000, 12000); }
+
+static bool g_light = false;
+static void mark(ImDrawList *dl, ImVec2 m, float r, Mark kind)
+{
+    const ImU32 col = kind == Mark::GOOD ? SUCCESS : kind == Mark::BAD ? WARN : kind == Mark::BUSY ? SUCCESS : TEXT;
+    auto faint = [&](int a) { return (col & ~IM_COL32_A_MASK) | (ImU32)a << IM_COL32_A_SHIFT; };
+    const float line = std::max(1.6f, .17f * r);
+    if (kind == Mark::BUSY) {                  /* a ring, and a third of it goes round */
+        const float turn = (float)(SDL_GetTicks() % 900) / 900 * 6.2831853f;
+        dl->AddCircle(m, .74f * r, faint(56), 36, line);
+        dl->PathArcTo(m, .74f * r, turn, turn + 2.1f, 20);
+        dl->PathStroke(col, 0, line);
+        return;
+    }
+    dl->AddCircleFilled(m, r, faint(38), 36);
+    if (kind == Mark::GOOD) {
+        const ImVec2 p[3] = { { m.x - .42f * r, m.y + .02f * r }, { m.x - .1f * r, m.y + .34f * r }, { m.x + .44f * r, m.y - .32f * r } };
+        dl->AddPolyline(p, 3, col, 0, 1.15f * line);
+        return;
+    }
+    const float up = kind == Mark::BAD ? 1.f : -1.f, half = .6f * line;     /* "!", and "i": the same the other way up */
+    dl->AddRectFilled(ImVec2(m.x - half, m.y - (up > 0 ? .52f : .14f) * r), ImVec2(m.x + half, m.y + (up > 0 ? .14f : .52f) * r), col, half);
+    dl->AddCircleFilled(ImVec2(m.x, m.y + up * .42f * r), .72f * line, col, 12);
+}
+/* the card: from a to b. What is drawn from here on, and until fade(), comes and goes with it */
+static void card(ImDrawList *dl, ImVec2 a, ImVec2 b, float s)
+{
+    glow(dl, ImVec2(a.x, a.y + 3 * s), ImVec2(b.x, b.y + 3 * s), g_light ? IM_COL32(18, 34, 26, 40) : IM_COL32(0, 0, 0, 120), 12 * s, 9 * s);
+    dl->AddRectFilled(a, b, ((g_light ? FIELD : SURFACE) & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 248), 12 * s);
+    dl->AddRect(a, b, LINE, 12 * s, 0, std::max(1.f, s));
+}
+static void fade(ImDrawList *dl, int from, float k)
+{
+    if (k >= 1) return;
+    for (int i = from; i < dl->VtxBuffer.Size; i++) {
+        ImU32 &c = dl->VtxBuffer[i].col;
+        c = (c & ~IM_COL32_A_MASK) | (ImU32)((float)((c & IM_COL32_A_MASK) >> IM_COL32_A_SHIFT) * k + .5f) << IM_COL32_A_SHIFT;
+    }
+}
+/* it slides in from below in 180 ms and goes in 220 */
+static float here(Uint32 age, Uint32 left) { const float k = std::min({ 1.f, (float)age / 180, (float)left / 220 }); return 1 - (1 - k) * (1 - k); }
+
+bool note(ImDrawList *dl, ImVec2 at, ImVec2 size, float s, const std::string &t, Uint32 age, Uint32 left)
+{
+    size_t cut = title_end(t);
+    std::string head = t.substr(0, cut), more = cut < t.size() ? t.substr(t.find_first_not_of(' ', cut)) : "";
+    if (!more.empty() && head.size() > 1 && head.back() == '.' && head[head.size() - 2] != '.') head.pop_back();
+    const Mark kind = mark_of(t);
+    const float f1 = 15.5f * s, f2 = 14 * s, step1 = 22 * s, step2 = 21 * s, r = 13 * s, in = 14 * s, gap = 12 * s, room = std::max(120 * s, std::min(size.x - 40 * s, 620 * s) - 2 * in - 2 * r - gap);
+    std::vector<Bit> a, b;
+    float w = flow(semibold(), f1, head, room, a);
+    if (!more.empty()) w = std::max(w, flow(regular(), f2, more, room, b));
+    const float n1 = a.empty() ? 0 : (float)a.back().line + 1, n2 = b.empty() ? 0 : (float)b.back().line + 1;
+    const float text_height = n1 * step1 + (n2 ? n2 * step2 + 2 * s : 0), h = std::max(text_height, 2 * r) + 22 * s, k = here(age, left);
+    const ImVec2 p(std::floor(at.x + (size.x - (w + 2 * in + 2 * r + gap + 4 * s)) / 2), std::floor(at.y + size.y - 28 * s - h + (1 - k) * 16 * s)), q(p.x + std::ceil(w + 2 * in + 2 * r + gap + 4 * s), p.y + std::ceil(h));
+    const int from = dl->VtxBuffer.Size;
+    card(dl, p, q, s);
+    mark(dl, ImVec2(p.x + in + r, p.y + (n1 + n2 > 1 ? 11 * s + step1 / 2 + 2 * s : h / 2)), r, kind);
+    const float x = p.x + in + 2 * r + gap, y = p.y + (h - text_height) / 2;
+    flow_draw(dl, semibold(), f1, x, y + (step1 - text_h(semibold(), f1)) / 2, step1, TEXT, a);
+    flow_draw(dl, regular(), f2, x, y + n1 * step1 + 2 * s + (step2 - text_h(regular(), f2)) / 2, step2, SECOND, b);
+    fade(dl, from, k);
+    return kind == Mark::BUSY || k < 1;
+}
+
+
 float tab_row_w(float size, const std::vector<std::string> &names, const std::string &previous, const std::string &next)
 {
     const float k = size / 14;                 /* (all of it by the library's measures: 14 is its letters) */
@@ -314,7 +437,6 @@ bool clicked(ImVec2 a, ImVec2 b) { return ImGui::GetIO().MouseClicked[0] && over
 
 ImU32 BG, BG_TOP, BAR, SURFACE, SURFACE_HI, TEXT, SECOND, THIRD, LINE, CONTROL, CONTROL_HOVER, CONTROL_ACTIVE,
       ACCENT, ACCENT_HOVER, ON_ACCENT, ACCENT_SOFT, HOT1, HOT2, DANGER, SUCCESS, WARN, ROW_LINE, FIELD, DISABLED;
-static bool g_light = false;
 bool light_theme() { return g_light; }
 void set_theme(bool light)
 {
@@ -354,7 +476,8 @@ void title_bar(SDL_Window *win)
     if (!win || !set || !SDL_GetWindowWMInfo(win, &info)) return;
     const HWND h = info.info.win.window;
     const BOOL dark = !g_light;
-    const COLORREF back = BG & 0xffffff, words = TEXT & 0xffffff, edge = LINE & 0xffffff;   /* (ImU32 without its alpha is a COLORREF) */
+    const COLORREF back = BG & 0xffffff, words = TEXT & 0xffffff, edge = SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN ? 0xfffffffe : LINE & 0xffffff;   /* (full screen: DWMWA_COLOR_NONE) */
+      /* (ImU32 without its alpha is a COLORREF) */
     if (FAILED(set(h, 20, &dark, sizeof dark))) set(h, 19, &dark, sizeof dark);   /* DWMWA_USE_IMMERSIVE_DARK_MODE; 19 before Windows 10 2004 */
     set(h, 35, &back, sizeof back);          /* DWMWA_CAPTION_COLOR, _TEXT_COLOR, _BORDER_COLOR: Windows 11 */
     set(h, 36, &words, sizeof words);

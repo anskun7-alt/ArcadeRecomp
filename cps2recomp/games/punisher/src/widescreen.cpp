@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Cyberbonzo
 #include "punisher.h"
+#include "wide_tests.h"
+#include "wide_text.h"
 
 #include <algorithm>
 #include <initializer_list>
@@ -136,6 +138,20 @@ bool FixedScreenSide(int which, int, int, int, uint16_t &code, uint16_t &attr) {
     return true;
 }
 
+// The bars, names and grenades of the two players, and the clock between them
+void Panel(uint8_t *map, int column, int row) {
+    // (at the bottom only the grenades' signs and numbers: what is said is written between them, and stays whole)
+    constexpr int kSign = 0x07EC, kNought = 0x01BC;
+    const auto sign = [&](int c) { return wide::TextTile(map, column, row, c, 26) == kSign; };
+    const int second = wide::TextTile(map, column, row, 5, 26) - kNought; // (a number's second digit)
+    const int first = !sign(1) ? 0 : second >= 0 && second <= 9 ? 6 : 5, last = sign(43) ? 43 : sign(42) ? 42 : 48;
+    wide::PlaceText(map, column, row, 0x0020,
+                    {{0, 1, 0, 14, -8}, {1, 3, 0, 14, -8}, {1, 3, 39, 48, 8}, {3, 7, 0, 22, -8}, {26, 28, 0, first, -8}, {26, 28, last, 48, 8}});
+}
+// (the first player's from the picture's edge to the clock, the second's from the clock to the other edge; the scores at their ends)
+constexpr native_video::PanelBar kBars[] = {{24, 32, -40, 112, -32, 104, -32, 168, 0x0160, 0x016C}, {24, 32, 232, 448, 232, 368, 232, 432, 0x0160, 0x016C}};
+constexpr native_video::PanelShape kPanel = {kBars, 2};
+
 int ObjectShift(uint32_t, uint16_t, int) {
     return -cameraShift;
 }
@@ -161,14 +177,20 @@ bool HasBarrelRoof(const Machine &m) {
 
 void PunisherWideFrame(Machine &machine) {
     auto &wide = machine.video.wide;
-    wide.side = FeatureOn("widescreen") ? kSide : 0;
     const bool fixedMap = machine.cpsA[2] == machine.cpsA[3];
+    // (the show's story is painted for 4:3, with strips of its other pictures beside them)
+    wide.side = FeatureOn("widescreen") && (fixedMap || WideStage() || Ram8(kGameOn)) ? kSide : 0;
     wide.tile = (wide.side && fixedMap) ? FixedScreenSide : nullptr;
     if (wide.side && !fixedMap && HasBarrelRoof(machine)) wide.tile = BarrelRoof;
     cameraShift = (wide.side && !fixedMap) ? EmptySide(machine, true) - EmptySide(machine, false) : 0;
     wide.scroll[1] = wide.scroll[2] = cameraShift;
     wide.object = wide.side ? ObjectShift : nullptr;
     wide.signedCps1X = wide.side != 0;
+    // (what the game asks of an object's place, whether it is in the picture: enemies fight, shots fly and end by the wide one)
+    const bool played = wide.side && WideStage();
+    wide.text = played && wide::PanelToEdges(true) ? Panel : nullptr;
+    wide.panel = wide.text ? &kPanel : nullptr;
+    wide::TestsReach(played ? kSide + cameraShift : 0, played ? kSide - cameraShift : 0);
 }
 
 void RegisterPunisherWide() {

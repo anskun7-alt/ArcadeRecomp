@@ -57,6 +57,10 @@ public:
         m_backdrop = on;
         m_backdropStrength = strength;
     }
+    // (kept as it is while this is on: Presenter::HoldBlurredBackdrop)
+    void HoldBackdrop(bool on) {
+        m_backdropHeld = on;
+    }
     // For the checks (CPS2RECOMP_SHADER_SHOT): each picture shown kept, and the last one, its first row its top
     bool keepLast = false;
     bool ReadBack(std::vector<uint32_t> &pixels, int &width, int &height);
@@ -84,6 +88,7 @@ private:
     // size it is blurred at (BackdropDivisor), and the program that draws a pass of it)
     bool m_backdrop = false;
     int m_backdropStrength = 0;
+    bool m_backdropHeld = false;
     uint32_t m_bd[4] = {}, m_bdFrame[4] = {}, m_bdProgram = 0, m_bdArray = 0;
     int m_bdW[4] = {}, m_bdH[4] = {};
     void Backdrop(const SDL_FRect &where, int windowWidth, int windowHeight);

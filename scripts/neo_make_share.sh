@@ -15,8 +15,9 @@ mkdir -p "$PKG/tools" "$PKG/src" "$PKG/third_party/neogeorecomp" "$PKG/licenses"
 cp "$BUILD/neogeo-launcher.exe" "$BUILD/m68krecomp.exe" "$BUILD/SDL2.dll" "$PKG/"
 strip "$PKG/neogeo-launcher.exe" "$PKG/m68krecomp.exe"
 mv "$PKG/neogeo-launcher.exe" "$PKG/arcade-launcher.exe"   # (the name people see; what it keeps stays under user/.../neogeo-launcher)
-[ -f "$BASE/share_files/online_service.txt" ] && cp "$BASE/share_files/online_service.txt" "$PKG/"   # our own match service's address, once there is one
+[ -f "$BASE/share_files/online_service.txt" ] && python3 "$BASE/scripts/service_line.py" "$BASE/share_files/online_service.txt" "$PKG/online_service.txt"   # our own match service's address, once there is one
 cp "$ROOT/tools/recomp_ngcd.py" "$ROOT/tools/recomp_z80.py" "$PKG/tools/"   # not update_launcher.py: no self-update
+cp -r "$ROOT/tools/limits" "$PKG/tools/"
 cp "$ROOT/src/recomp_rt.h" "$ROOT/src/z80_game.h" "$PKG/src/" && cp -r "$ROOT/src/rt" "$PKG/src/rt"
 cp -r "$ROOT/third_party/neogeorecomp/include" "$PKG/third_party/neogeorecomp/include"
 cp -r "$ROOT/third_party/shaders" "$PKG/shaders"

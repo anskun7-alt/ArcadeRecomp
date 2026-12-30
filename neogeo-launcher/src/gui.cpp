@@ -64,21 +64,25 @@
 #include <sys/types.h>
 #include <unistd.h>
 #include "platform.h"
+#include "ag_buttons.h"
 #include "ag_adventures.h"
+#include "ag_parts.h"
 #include "ag_paths.h"
 #include "ag_psp.h"
 #include "ag_discovery.h"
 #include "ag_engines.h"
 #include "ag_bios.h"
+#include "ag_guide.h"
 #include "ag_discs.h"
 #include "ag_machines.h"
+#include "ag_options.h"
 #include "ag_sfx.h"
 #include "miniz.h"
 #ifdef AG_CPS_PILOT
 #include "ag_prepare.h"
 #endif
 
-#define ARCADE_RELEASE "0.6"   /* the Arcade Launcher's own release; NGL_VERSION is the Neo Geo Launcher it is built on (both sides of a match compare that one) */
+#include "ag_release.h"
 
 extern "C" {
 #include "recomp_rt.h"
@@ -96,6 +100,7 @@ const char **ngl_translator_argv(const char *disc, bool learn, const char *board
 namespace {
 
 /* ---------- paths ---------------------------------------------------------- */
+const bool g_own_folder_said = (ag::discovery::own_folder = ag::paths::package, true);   /* (what the folders on the way to the launcher are called does not matter) */
 std::string cache_dir() { return ngl::cache_dir(); }
 bool exists(const std::string &p) { return ngl::file_exists(p); }
 void mkdirs(const std::string &p) { ngl::make_dirs(p); }
@@ -160,6 +165,8 @@ struct Game {
     long long size = 0, mtime = 0;
     std::string id;           /* empty until known */
     Status status = Status::Unknown;
+    bool before = false;      /* Neo Geo: it could be played once; a newer launcher gets it ready again */
+    int percent = -1;         /* how far it is while it gets ready; -1: not known */
     bool favourite = false;   /* from the game settings */
     long long play_seconds = 0, last_played = 0;   /* from the play statistics */
     int order = 0;            /* scan order (ROM folders in their order): the first copy of a game wins */
@@ -192,6 +199,15 @@ std::string ext_of(const std::string &p)
 {
     size_t d = p.rfind('.');
     return d == std::string::npos ? "" : lower(p.substr(d + 1));
+}
+/* the same of a packed file, by its first bytes: many a .zip from the internet is a .7z or a .rar with the wrong ending */
+std::string packed_kind(const std::string &p)
+{
+    const std::string x = ext_of(p);
+    if (x != "zip" && x != "7z" && x != "rar") return x;
+    char is[6] = {};
+    if (FILE *f = fopen(p.c_str(), "rb")) { const size_t n = fread(is, 1, sizeof is, f); fclose(f); if (n < sizeof is) return x; }
+    return !memcmp(is, "PK", 2) ? "zip" : !memcmp(is, "7z\xbc\xaf\x27\x1c", 6) ? "7z" : !memcmp(is, "Rar!", 4) ? "rar" : x;
 }
 std::string stem_of(const std::string &p)
 {
@@ -302,7 +318,7 @@ Game other_game(const std::string &p, const struct stat &st, const ag::engines::
 void scan_file(const std::string &p, const struct stat &st, std::vector<Game> &out, Found &found, const std::function<void(Game &)> &use_dat)
 {
     if (ag::bios::take(p, (uint64_t)st.st_size)) return;   /* (a machine's own file, not a game: it is kept for its games) */
-    std::string x = ext_of(p);
+    std::string x = packed_kind(p);
     if (x == "exe") {
         found.programs.push_back(p);
         /* a big one may be a download that unpacks itself: it is looked into like a .rar, and never started */
@@ -409,6 +425,7 @@ void list_folder(const std::string &dir, Found &found)
     while (dirent *e = readdir(d)) {
         std::string p = dir + "/" + e->d_name, x = ext_of(p);
         if ((x != "exe" && x != "zip") || !ag::discovery::child(p)) continue;
+        if (x == "zip" && packed_kind(p) != "zip") continue;
         if (x == "exe") found.programs.push_back(p);
         else if (x == "zip") found.zips.push_back(p);
     }
@@ -727,7 +744,7 @@ std::vector<std::string> unpack_game(const std::string &src, bool folder)
         std::lock_guard<std::mutex> lk(g_mx);
         if (g_unpack_failed.count(src)) { g_packed_said[src] = UNPACK_FAILED; return made; }
     }
-    const std::string x = folder ? "" : ext_of(src), stem = folder ? src.substr(src.rfind('/') + 1) : stem_of(src);
+    const std::string x = folder ? "" : packed_kind(src), stem = folder ? src.substr(src.rfind('/') + 1) : stem_of(src);
     auto roms_of = [](const std::string &d) {
         std::vector<std::string> v;
         if (DIR *o = opendir(d.c_str())) {
@@ -1319,7 +1336,7 @@ Scan scan_all(const std::vector<std::string> &dirs, const std::vector<std::strin
     if (ag::engines::ready("mame")) found.packed.erase(std::remove_if(found.packed.begin(), found.packed.end(), [&](const std::string &p) {
         ag::engines::Match m;
         struct stat st;
-        if (g_scan_stop || ext_of(p) != "zip" || ag::discovery::checked(p).empty() || stat(p.c_str(), &st)) return false;
+        if (g_scan_stop || packed_kind(p) != "zip" || ag::discovery::checked(p).empty() || stat(p.c_str(), &st)) return false;
         for (auto &n : CPS_NAMES) if (zip_has_game(p, n)) return false;
 #ifdef AG_CPS_PILOT
         if (!titles_of(p, false).empty()) return false;
@@ -1333,7 +1350,7 @@ Scan scan_all(const std::vector<std::string> &dirs, const std::vector<std::strin
     found.packed.erase(std::remove_if(found.packed.begin(), found.packed.end(), [&](const std::string &p) {
         ag::engines::Match m;
         struct stat st;
-        if (g_scan_stop || ext_of(p) != "zip" || ag::discovery::checked(p).empty() || stat(p.c_str(), &st) || !ag::engines::console(p, m, ones.count(p) != 0)) return false;
+        if (g_scan_stop || packed_kind(p) != "zip" || ag::discovery::checked(p).empty() || stat(p.c_str(), &st) || !ag::engines::console(p, m, ones.count(p) != 0)) return false;
         r.games.push_back(other_game(p, st, m));
         return true;
     }), found.packed.end());
@@ -1360,9 +1377,10 @@ Scan scan_all(const std::vector<std::string> &dirs, const std::vector<std::strin
         const std::vector<std::string> packed = found.packed, loose = found.loose;
         for (auto &p : packed) {
             bool cps = false;                      /* (a CPS ROM set is a ZIP without a cartridge in it: nothing to unpack) */
-            if (ext_of(p) == "zip") for (auto &n : CPS_NAMES) cps = cps || zip_has_game(p, n);
+            const bool zip = packed_kind(p) == "zip";
+            if (zip) for (auto &n : CPS_NAMES) cps = cps || zip_has_game(p, n);
 #ifdef AG_CPS_PILOT
-            if (ext_of(p) == "zip") cps = cps || !titles_of(p, false).empty();
+            if (zip) cps = cps || !titles_of(p, false).empty();
 #endif
             if (cps) continue;
             take(p, false);
@@ -1421,7 +1439,7 @@ void apply_scan(Scan &r)
         if (it != g_idcache.end()) g.id = it->second;
         if (g.sys == Sys::Other) ag::bios::mark(g.engine, g.need);   /* (a machine whose BIOS the player has not added yet) */
         if (!neo(g)) { g.status = g.checking ? Status::Unknown : g.need.empty() ? Status::Native : Status::Missing; continue; }
-        for (auto &old : g_games) if (old.key() == g.key() && old.sys == g.sys && old.need == g.need) { g.status = old.status; break; }   /* (until the next look) */
+        for (auto &old : g_games) if (old.key() == g.key() && old.sys == g.sys && old.need == g.need) { g.status = old.status; g.before = old.before; g.percent = old.percent; break; }   /* (until the next look) */
     }
     g_games.swap(r.games);
     mark_duplicates();
@@ -1614,16 +1632,28 @@ extern plat_proc *g_game;
 static std::string play_after_translation;
 static std::function<void()> g_when_ready;   /* ArcadeRecomp: what to do then instead of playing alone (host or join a match) */
 static void forget_waiting() { play_after_translation.clear(); g_when_ready = nullptr; }
-static int lib_generation(const std::string &dir)
-{
-    int gen = 1;
-    if (FILE *f = fopen((dir + "/generation.txt").c_str(), "r")) {
-        if (fscanf(f, "%d", &gen) != 1) gen = 1;
-        fclose(f);
-    }
-    return gen;
-}
 static std::set<std::string> g_outdated_queued;   /* paths queued for a rebuild of an outdated library */
+static std::set<std::string> g_behind;            /* paths that the launcher queued by itself: they wait while a game runs, and for a game that is to be played */
+static std::set<std::string> g_stopped;           /* paths that the player does not want to get ready; in a file, one a line */
+static void keep_stopped()
+{
+    const std::string file = ag::paths::stopped_list();
+    if (g_stopped.empty()) { remove(file.c_str()); return; }
+    mkdirs(cache_dir());
+    FILE *f = fopen((file + ".tmp").c_str(), "w");
+    if (!f) return;
+    for (auto &p : g_stopped) fprintf(f, "%s\n", p.c_str());
+    fclose(f);
+    plat_rename((file + ".tmp").c_str(), file.c_str());
+}
+static void load_stopped()
+{
+    FILE *f = fopen(ag::paths::stopped_list().c_str(), "r");
+    if (!f) return;
+    char line[4096];
+    while (fgets(line, sizeof line, f)) { line[strcspn(line, "\r\n")] = 0; if (line[0]) g_stopped.insert(line); }
+    fclose(f);
+}
 
 bool any_running_lock()
 {
@@ -1663,6 +1693,7 @@ void start_job(const Game &g)
         return;
     }
     g_job_lock = dir + "/.running";
+    remove((dir + "/progress.txt").c_str());
     FILE *lf = fopen(g_job_lock.c_str(), "w");
     if (lf) fclose(lf);
     std::string logp = dir + "/recomp.log";
@@ -1681,7 +1712,7 @@ void start_job(const Game &g)
     for (int i = 0; targv[i]; i++) argv.push_back(targv[i]);
     argv.push_back(nullptr);
     /* own session / job: survives the library, and "Cancel" stops the translator with everything it started */
-    g_job = plat_spawn(argv.data(), logp.c_str(), PLAT_DETACH | PLAT_NO_WINDOW);
+    g_job = plat_spawn(argv.data(), logp.c_str(), PLAT_DETACH | PLAT_NO_WINDOW | PLAT_QUIET);
     if (!g_job) {
         launcher_log("translation of %s: could not start %s (%s)", g.path.c_str(), argv[0], plat_spawn_error());
         remove(g_job_lock.c_str());
@@ -1691,22 +1722,36 @@ void start_job(const Game &g)
     g_job_path = g.key();
 }
 
+/* A part of the launcher that a game needs and that still lies packed (ag_parts.h) is opened behind the window. Then the game
+   starts by itself: the one that was chosen last */
+struct Opening { std::future<std::string> work; std::function<void()> then; };
+Opening g_opening;
+std::string part_of(const Game &g)
+{
+#ifdef AG_CPS_PILOT
+    if (const auto *t = g.standalone ? ag::pilot::find(g.set) : nullptr) return ag::pilot::module(*t);
+#endif
+    return g.sys == Sys::Other ? ag::engines::part(g.engine) : "";
+}
+void poll_opening();
+
 void poll_jobs()
 {
+    poll_opening();
     if (g_job && plat_poll(g_job, nullptr)) {
         remove(g_job_lock.c_str());
         /* what only the preparation needed (for a big game 150 MB): the player's disk gets it back */
         if (const std::string d = g_job_lock.substr(0, g_job_lock.rfind('/')); exists(d + "/game.so")) {
             std::error_code e;
             std::filesystem::remove_all(std::filesystem::u8path(d + "/gen"), e);
-        }
+        } else if (g_stopped.count(g_job_path)) remove((d + "/recomp.log").c_str());   /* (stopped by the player: that is no failure) */
         plat_free(g_job);
         g_job = nullptr;
         g_job_path.clear();
     }
     if (g_job || g_queue.empty() || any_running_lock()) return;
     std::string p = g_queue.front();
-    if (g_game && g_outdated_queued.count(p)) return;   /* background rebuilds wait while a game runs */
+    if ((g_game || !play_after_translation.empty()) && (g_outdated_queued.count(p) || g_behind.count(p))) return;   /* what nobody waits for waits while a game runs or is about to */
     std::lock_guard<std::mutex> lk(g_mx);
     for (auto &g : g_games)
         if (g.key() == p) {
@@ -1714,7 +1759,7 @@ void poll_jobs()
             if (g.id.empty()) return;          /* wait for the id */
             g_queue.pop_front();
             std::string d = game_cache(g);
-            if (!exists(d + "/game.so") || exists(d + "/game.so.load_error") || lib_generation(d) != NGL_LIB_GENERATION)
+            if (!exists(d + "/game.so") || exists(d + "/game.so.load_error") || !ngl_library_fresh(d.c_str()))
                 start_job(g);
             return;
         }
@@ -1729,10 +1774,95 @@ void cancel_job()
 
 void enqueue(const std::string &path)
 {
+    g_behind.erase(path);
+    if (g_stopped.erase(path)) keep_stopped();
     if (path == g_job_path) return;
     { std::lock_guard<std::mutex> lk(g_mx); for (auto &g : g_games) if (g.key() == path && !neo(g)) return; }
     if (std::find(g_queue.begin(), g_queue.end(), path) == g_queue.end()) g_queue.push_back(path);
 }
+
+Game game_copy(const std::string &path);
+/* ---- Neo Geo games get ready by themselves, however they came into the list. Until then a game stands over the list, with how
+   far it is, and it comes into the list when Play works at once. One that the player stopped stays so until it is asked for */
+static std::set<std::string> g_tried;             /* paths queued by prepare_by_itself in this run: each one only once */
+static bool g_disk_low = false;
+bool coming(const Game &g)
+{
+#ifdef NGL_AOT_ONLY_68K
+    if (!neo(g) || !counted(g) || g.before) return false;
+    if (g.status == Status::Queued || g.status == Status::Translating) return true;
+    if (g.status == Status::Unknown) return g.id.empty();
+    return g.status == Status::Untranslated && !g_disk_low && !g_tools_missing && !g_stopped.count(g.key()) && !g_tried.count(g.key());
+#else
+    (void)g;
+    return false;
+#endif
+}
+/* it waits for the player: a file is missing, it cannot be read, it could not be made ready, or it was stopped */
+bool needs_player(const Game &g)
+{
+    if (g.dup) return false;
+    if (!g.need.empty() || g.status == Status::Bad || g.status == Status::Failed) return true;
+#ifdef NGL_AOT_ONLY_68K
+    return g.status == Status::Untranslated && !coming(g);
+#else
+    return false;
+#endif
+}
+void prepare_by_itself()
+{
+#ifdef NGL_AOT_ONLY_68K
+    if (g_scan.valid() || g_id_todo > 0 || g_tools_missing || g_queue.size() >= 25) return;
+    std::lock_guard<std::mutex> lk(g_mx);
+    std::vector<Game *> soon;
+    for (auto &g : g_games)
+        if (neo(g) && counted(g) && g.status == Status::Untranslated && !g_stopped.count(g.key()) && !g_tried.count(g.key())) soon.push_back(&g);
+    if (soon.empty()) return;
+    /* about 50 MB each: a disk that is nearly full is left alone, but for a few games there is room */
+    std::error_code e;
+    const auto disk = std::filesystem::space(std::filesystem::u8path(plat_exe_dir()), e);
+    g_disk_low = !e && disk.available < (soon.size() > 3 ? 5ull : 1ull) << 30;
+    if (g_disk_low) return;
+    if (soon.size() > 25) soon.resize(25);        /* (in portions: the disk is looked at again before the next ones) */
+    for (Game *g : soon) {
+        const std::string key = g->key();
+        g_tried.insert(key);
+        g_behind.insert(key);
+        if (std::find(g_queue.begin(), g_queue.end(), key) == g_queue.end()) g_queue.push_back(key);
+        g->status = Status::Queued;
+    }
+#endif
+}
+/* "Cancel" of a game that gets ready */
+void stop_ready(const std::string &key)
+{
+    if (play_after_translation == key) forget_waiting();
+    g_queue.erase(std::remove(g_queue.begin(), g_queue.end(), key), g_queue.end());
+    g_stopped.insert(key);
+    keep_stopped();
+    if (key == g_job_path) cancel_job();
+}
+/* the games that get ready just now: the one at work, then in the order of the queue */
+std::vector<Game> coming_games()
+{
+    std::vector<std::pair<int, Game>> v;
+    std::lock_guard<std::mutex> lk(g_mx);
+    for (auto &g : g_games) if (coming(g)) {
+        const int at = g.status == Status::Translating ? -1 : (int)(std::find(g_queue.begin(), g_queue.end(), g.key()) - g_queue.begin());
+        v.push_back({ g.status == Status::Queued || at < 0 ? at : 100000, g });
+    }
+    std::stable_sort(v.begin(), v.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+    std::vector<Game> games;
+    for (auto &i : v) games.push_back(std::move(i.second));
+    return games;
+}
+static int percent_of(const std::string &dir)
+{
+    int n = -1;
+    if (FILE *f = fopen((dir + "/progress.txt").c_str(), "r")) { if (fscanf(f, "%d", &n) != 1) n = -1; fclose(f); }
+    return n < 0 || n > 100 ? -1 : n;
+}
+static std::string how_far(const Game &g) { return g.status != Status::Translating ? "Next to get ready" : "Getting ready" + (g.percent < 0 ? std::string() : "  " + std::to_string(g.percent) + " %"); }
 
 /* the same game in several files (cartridge set in two folders, a CD as CHD and CUE): one entry, the copy
    found first; the others are hidden. CDs are compared once their id is known. Called with g_mx held. */
@@ -1766,11 +1896,13 @@ void refresh_status()
             continue;
         }
         std::string d = game_cache(g);
-        if (g.key() == g_job_path || lock_active(d)) g.status = Status::Translating;
+        g.before = exists(d + "/game.so");
+        g.percent = -1;
+        if (g.key() == g_job_path || lock_active(d)) { g.status = Status::Translating; g.percent = percent_of(d); }
         else if (std::find(g_queue.begin(), g_queue.end(), g.key()) != g_queue.end()) g.status = Status::Queued;
         else if (exists(d + "/game.so") && !exists(d + "/game.so.load_error")) {
-            if (lib_generation(d) == NGL_LIB_GENERATION) g.status = Status::Native;
-            else if (!g_cfg.auto_retranslate) g.status = Status::Outdated;   /* rebuilt only when asked */
+            if (ngl_library_fresh(d.c_str())) g.status = Status::Native;
+            else if (!g_cfg.auto_retranslate || g_stopped.count(g.key())) g.status = Status::Outdated;   /* rebuilt only when asked */
             else if (!g.dup && !g_outdated_queued.count(g.key())) {
                 outdated.push_back(g.key());
                 g.status = Status::Queued;
@@ -1895,7 +2027,14 @@ bool offline_only(const Game &g)
     }
     if (!g.standalone) return false;
 #ifdef AG_CPS_PILOT
-    if (const auto *t = ag::pilot::find(g.set)) return !t->online;
+    if (const auto *t = ag::pilot::find(g.set)) {   /* (one not tested here is tried by itself before its first match) */
+        static std::map<std::string, std::pair<Uint32, bool>> asked;   /* (asked for every game of a list) */
+        if (t->online) return false;
+        auto &a = asked[g.path];
+        std::string why;
+        if (!a.first || SDL_GetTicks() - a.first > 2000) a = { SDL_GetTicks() | 1, ag::pilot::tried(*t, g.path, why) && !why.empty() };
+        return a.second;
+    }
 #endif
     return true;
 }
@@ -1929,12 +2068,21 @@ void launch(const Game &g, bool interpreter, const std::vector<std::string> &ext
         plat_setenv("ARCADE_LAST_PICTURE", last_picture_file(g).c_str());
     }
     if (!neo(g)) ngl::tell_game(g_cfg.devices);   /* (who plays with which controller and keyboard) */
+    plat_setenv("AG_LOOK", g_cfg.smooth == 2 && !g_cfg.shader_on ? "lines" : "");   /* (LOOK OF THE GAMES, for the consoles: ag_core.cpp) */
     std::vector<std::string> args = { g_exe, g.path, "--scale", std::to_string(g_cfg.scale) };
     std::string log;
+    name_launcher_screen(g_win);
     if (g.sys == Sys::CPS) {
         /* Preserve the same settings location for both launch paths. */
         const std::string keep = ag::paths::cps_settings() + "/" + g.set;
         mkdirs(keep);
+        /* SHAPE and SIDES OF THE SCREEN are for these games too (cps2recomp/runtime/game.cpp). Sides only where there are some: a 4:3 window has none */
+        plat_setenv("AG_GAME_TITLE", g.title.c_str());
+        plat_setenv("AG_CPS_LINES", g_cfg.smooth == 2 && !g_cfg.shader_on ? "1" : "0");
+        plat_setenv("AG_CPS_WIDE", g_cfg.aspect == ngl::ASPECT_MORE ? "1" : "0");
+        plat_setenv("AG_CPS_WALLS", g_cfg.wide_limits ? "0" : "1");      /* (a game's own AG Menu can say otherwise for that game) */
+        plat_setenv("AG_CPS_BARS", g_cfg.wide_hud ? "" : "middle");      /* ("": at the edges in the games where somebody looked at it: cps2recomp/runtime/wide_text.h) */
+        plat_setenv("AG_CPS_SIDES", g_cfg.sides && (g_cfg.aspect >= ngl::ASPECT_WIDE || g_cfg.game_fullscreen) ? "1" : "0");
         if (g.standalone) {
             if (!extra.empty() && extra != std::vector<std::string>{ "--continue" } && offline_only(g)) return;   // (its worker checks every word again)
             args = { g_exe, "--ag-cps", "play", g.set, g.path };
@@ -1950,13 +2098,13 @@ void launch(const Game &g, bool interpreter, const std::vector<std::string> &ext
         else if (match) {
             args = { g_exe, "--ag-online", g.engine, g.set, g.path };
             args.insert(args.end(), extra.begin(), extra.end());
-            if (g_cfg.fullscreen) args.push_back("--fullscreen");
-        } else args = ag::engines::command(g.engine, g.set, g.path, g_cfg.fullscreen, go_on);
+            if (g_cfg.game_fullscreen) args.push_back("--fullscreen");
+        } else args = ag::engines::command(g.engine, g.set, g.path, g_cfg.game_fullscreen, go_on);
         if (args.empty()) return;
         log = match ? ag::paths::online_log() : ag::engines::start_log(g.engine);
         plat_setenv("AG_GAME_TITLE", g.title.c_str());
         plat_setenv("AG_PLAYER_NAME", g_cfg.net_name.c_str());   /* (a PSP has its owner's name) */
-    } else if (g_cfg.fullscreen) args.push_back("--fullscreen");
+    } else if (g_cfg.game_fullscreen) args.push_back("--fullscreen");
     if (neo(g)) {
 #ifdef NGL_AOT_ONLY_68K
     args.push_back("--no-auto-recomp");  // the library owns the queue
@@ -2029,7 +2177,7 @@ void apply_library_fullscreen()
 enum Filter { F_ALL, F_FAVOURITES, F_RECENT, F_NEOGEO, F_CPS, F_CD, F_AES, F_NATIVE, F_NOT_NATIVE, F_MISSING, F_CPS1, F_CPS2, F_ARCADE, F_NINTENDO, F_PS1, F_N64, F_NDS, F_PSP, F_COUNT };
 int g_filter = F_ALL;
 const char *filter_names[] = { "ALL GAMES", "FAVOURITES", "RECENTLY PLAYED", "NEO GEO", "CAPCOM CPS", "NEO GEO CD", "NEO GEO AES/MVS", "READY TO PLAY",
-                               "NOT PREPARED", "MISSING", "CPS1", "CPS2", "ARCADE", "WII AND GAMECUBE", "PLAYSTATION", "NINTENDO 64", "NINTENDO DS", "PSP" };
+                               "STILL GETTING READY", "NOT READY", "CPS1", "CPS2", "ARCADE", "WII AND GAMECUBE", "PLAYSTATION", "NINTENDO 64", "NINTENDO DS", "PSP" };
 /* after those, one for each machine of ag_machines.h: F_COUNT + its place there */
 int machine_filter(const std::string &id)
 {
@@ -2048,11 +2196,11 @@ const char *status_text(Status s)
 {
     switch (s) {
     case Status::Native: return "READY";
-    case Status::Translating: return "TRANSLATING";
-    case Status::Queued: return "QUEUED";
-    case Status::Untranslated: return "UNTRANSLATED";
-    case Status::Failed: return "FAILED";
-    case Status::Outdated: return "OUTDATED";
+    case Status::Translating: return "GETTING READY";
+    case Status::Queued: return "NEXT TO GET READY";
+    case Status::Untranslated: return "NOT READY YET";
+    case Status::Failed: return "COULD NOT BE MADE READY";
+    case Status::Outdated: return "HAS TO GET READY AGAIN";
     case Status::Bad: return "UNSUPPORTED";
     case Status::Missing: return "INCOMPLETE";
     default: return "CHECKING";
@@ -2132,17 +2280,33 @@ static int other_system(const Game &g)
 {
     return g.sys!=Sys::Other?-1:ag::engines::arcade_board(g.engine)?F_ARCADE:g.engine=="ps1"?F_PS1:g.engine=="n64"?F_N64:g.engine=="nds"?F_NDS:g.engine=="psp"?F_PSP:g.engine=="dolphin"?F_NINTENDO:machine_filter(g.engine);
 }
-/* the filters of the other machines there are games of, and how many */
+/* the filters of the other machines the player has games of, and how many. A game that still waits for something (its
+   machine's BIOS, another file) counts too: the player added it, so its machine has a tab */
 static std::map<int,int> other_systems()
 {
     std::map<int,int> there;
-    for(const auto &g:g_games)if(counted(g)&&g.sys==Sys::Other)there[other_system(g)]++;
+    for(const auto &g:g_games)if(!g.dup&&g.sys==Sys::Other)there[other_system(g)]++;
     return there;
 }
+static bool in_filter(const Game &g);
 bool matches(const Game &g)
 {
-    if (g.dup) return false;
-    if (!g.need.empty() || g_filter == F_MISSING) return g_filter == F_MISSING && !g.need.empty();
+    if (g.dup || coming(g)) return false;         /* (what gets ready stands over the list) */
+    if (g_filter == F_MISSING) return needs_player(g);
+    /* only what can be played. A search finds the others too, and so do the player's own lists as long as the files are there */
+    if (needs_player(g) && lib_query.empty() && ((g_filter != F_FAVOURITES && g_filter != F_RECENT) || !g.need.empty())) return false;
+    return in_filter(g);
+}
+/* how many games of this list are left out because they wait for the player */
+static int waiting_here()
+{
+    int n = 0;
+    std::lock_guard<std::mutex> lk(g_mx);
+    for (auto &g : g_games) n += needs_player(g) && in_filter(g);
+    return n;
+}
+static bool in_filter(const Game &g)
+{
     if (g_filter >= F_COUNT) return other_system(g) == g_filter;
     switch (g_filter) {
     case F_CPS1: return cps_family(g)==1;
@@ -2193,6 +2357,7 @@ std::vector<int> visible_games()
         if(matches(g)&&found(g)) v.push_back(i);
     }
     if(g_filter!=F_RECENT)std::stable_sort(v.begin(),v.end(),[](int a,int b){
+        if(needs_player(g_games[a])!=needs_player(g_games[b]))return needs_player(g_games[b]);   /* (what can be played comes first) */
         auto left=neoui::upper(g_games[a].title), right=neoui::upper(g_games[b].title);
         return lib_desc?left>right:left<right;
     });
@@ -2217,6 +2382,9 @@ std::string selected_path()
 }
 
 void play(const std::string &path, bool interpreter, const std::vector<std::string> &extra = {});
+/* what a game may still need before it can start, whether it is played alone or in a match; `then` goes on by itself after it */
+bool looked_at(const Game &g, const std::string &say, std::function<void(const std::string &key)> then);
+static bool opened_first(const Game &g, std::function<void()> then);
 void online_host_page(const std::string &path);
 void online_join_page();
 void online_host(const std::string &path);
@@ -2224,11 +2392,14 @@ void online_join();
 void online_pick_host_page();
 void choose_missing(const Game &g);
 void library_view_rows(std::vector<Row> &rows);
+void ready_page();
 enum class Lack { none, incomplete, unsupported, runtime };
 Lack lack_of(const Game &g);
 std::string lack_text(const Game &g), status_words(const Game &g);
 void look_again();
 void add_files_dialog();
+void guides_page(const std::string &at = "");
+void open_tab(int t);
 void offer_engine(const std::string &id, const std::vector<std::string> &files, const std::string &play_key);
 void add_paths(const std::vector<std::string> &paths);
 bool get_ready(const Game &g, std::function<void()> then, const std::string &say);
@@ -2339,22 +2510,204 @@ void pick(const std::string &title, int what, std::function<void(const std::vect
 }
 
 void devices_changed() { ngl::set_player_devices(g_cfg.devices); save_settings(); }
-std::string library_pad_name(int player)
+/* the keys and buttons that this game has (ag_buttons.h); nothing: a Neo Geo game, or one whose program has its own */
+std::optional<ag::buttons::Kind> buttons_of(const Game &g)
 {
-    SDL_GameController *pads[NGI_PLAYERS];
-    ngl_devices_pads(NGI_PLAYERS, pads);
-    if (player < 0 || player >= NGI_PLAYERS || !pads[player]) return "";
-    const char *name = SDL_GameControllerName(pads[player]);
-    return name ? name : "GAMEPAD";
+    namespace b = ag::buttons;
+    if (g.sys == Sys::CPS) {
+#ifdef AG_CPS_PILOT
+        const auto *t = ag::pilot::find(g.set);
+        for (const auto &o : ag::pilot::titles) for (size_t i = 0; !t && i < o.count; i++) if (g.set == o.sets[i].name) t = &o;
+        if (t) return b::capcom(t->buttons, t->players);
+#endif
+        return b::capcom("", 2);
+    }
+    if (g.sys != Sys::Other) return {};
+    if (g.engine == "mame") return b::arcade(g.set);
+    const auto *k = b::find(g.engine == "dolphin" ? b::dolphin_kind(g.maker == "Wii", ag::engines::wii_controller(g.set)) : g.engine);
+    return k ? std::optional<b::Kind>(*k) : std::nullopt;
+}
+/* AG Settings, Controls: who plays with what, and the keys and buttons of every machine, those of the player's games first */
+void controls_page()
+{
+    std::set<std::string> have = { "cps", "cpsfew" };
+    for (const auto &g : g_games) if (counted(g)) if (const auto k = buttons_of(g)) have.insert(k->id);
+    auto own = std::make_shared<std::map<std::string, bool>>();
+    for (const auto &k : ag::buttons::all()) (*own)[k.id] = ag::buttons::own(k, "");
+    ui.push("KEYS AND GAMEPADS", [have, own]() {
+        std::vector<Row> rows;
+        rows.push_back(neoui::header("PLAYERS"));
+        rows.push_back(neoui::page_row("CONTROLLERS AND KEYBOARDS", []() { controls::open_players(ui, g_cfg.devices, devices_changed); },
+                                       "Who plays with which controller and keyboard. The same in every game.", true, []() {
+            size_t n = 0;
+            for (auto *c : ngl::open_pads()) n += c != nullptr;
+            return !n ? std::string("NO CONTROLLER CONNECTED") : std::to_string(n) + (n > 1 ? " CONTROLLERS" : " CONTROLLER");
+        }));
+        const char *const what = "Keys and buttons in all its games. One game can have its own: on the game's page, under Controls.";
+        rows.push_back(neoui::header("KEYS AND BUTTONS"));
+        rows.push_back(neoui::page_row("NEO GEO", []() { controls::open(ui, controls::neo_geo(g_cfg.input, []() { save_settings(); })); }, what));
+        for (const bool mine : { true, false }) {
+            bool any = false;
+            for (const auto &k : ag::buttons::all()) {
+                if (have.count(k.id) != (size_t)mine) continue;
+                if (!mine && !any) rows.push_back(neoui::header("MORE MACHINES"));
+                any = true;
+                rows.push_back(neoui::page_row(k.name, [&k, own]() { controls::open(ui, controls::machine(k, "", [&k, own]() { (*own)[k.id] = ag::buttons::own(k, ""); })); }, what, true,
+                                               [&k, own]() { return std::string((*own)[k.id] ? "YOUR OWN" : ""); }));
+            }
+        }
+        return rows;
+    });
 }
 
 void updates_page();
 bool typing_key(int key);
 std::string pad_key(int button);
+/* AG Settings, Consoles: what every machine's engine can do, each on a page of its own, those of the player's games first */
+struct Console { std::string id, name; bool mine; };
+plat_proc *g_learning = nullptr;         /* this program again, which asks the engines what can be set (ag_options.h, to_learn) */
+void consoles_look()
+{
+    if (g_learning || !ag::options::to_learn()) return;
+    const auto words = ag::options::learn_command();
+    std::vector<const char *> argv;
+    for (const auto &w : words) argv.push_back(w.c_str());
+    argv.push_back(nullptr);
+    g_learning = plat_spawn(argv.data(), nullptr, PLAT_OUT_NULL | PLAT_NO_WINDOW);
+}
+bool consoles_known()
+{
+    int code = 0;
+    if (g_learning && plat_poll(g_learning, &code)) { plat_free(g_learning); g_learning = nullptr; }
+    return !g_learning;
+}
+std::vector<Console> consoles()
+{
+    std::set<std::string> have;
+    for (const auto &g : g_games) if (counted(g)) have.insert(g.sys == Sys::CPS ? "cps" : neo(g) ? "neogeo" : g.engine == "naomi" ? "dc" : g.engine);
+    std::vector<Console> all = { { "neogeo", "Neo Geo", true }, { "cps", "Capcom", true } };
+    for (const auto &m : ag::machines::all) if (*m.file || ag::options::has(std::string(m.id))) all.push_back({ m.id, m.id == std::string("dc") ? "Dreamcast, NAOMI and Atomiswave" : m.name, have.count(m.id) != 0 });
+    for (const auto &[id, name] : { std::pair<const char *, const char *>{ "psp", "PSP" }, { "dolphin", "Wii and GameCube" }, { "mame", "Other arcade games" } }) all.push_back({ id, name, have.count(id) != 0 });
+    std::stable_sort(all.begin() + 2, all.end(), [](const Console &a, const Console &b) { return lower(a.name) < lower(b.name); });
+    return all;
+}
+void display_rows(std::vector<Row> &rows);
+Row display_page_row()
+{
+    return neoui::page_row("PICTURE", []() { ui.push("PICTURE", []() { std::vector<Row> r; display_rows(r); return r; }); },
+                           "Look, shape, what is at the sides. The Neo Geo and Capcom's games have it together; it is also under Display.");
+}
+void neo_geo_rows(std::vector<Row> &rows)
+{
+    rows.push_back(neoui::choice("DEFAULT REGION", { "JAPAN", "USA", "EUROPE" }, []() { return g_cfg.region; },
+                                 [](int v) { g_cfg.region = v; save_settings(); }, "language, texts and censorship; per game in the game options"));
+    rows.push_back(neoui::choice("CARTRIDGE SYSTEM", { "HOME (AES)", "ARCADE (MVS)" }, []() { return g_cfg.mvs ? 1 : 0; },
+                                 [](int v) { g_cfg.mvs = v != 0; save_settings(); },
+                                 "arcade: coins, credits, attract mode and title as on an arcade board; per game in the game options"));
+    rows.push_back(neoui::choice("FREE PLAY (ARCADE)", { "OFF", "ON" }, []() { return g_cfg.free_play ? 1 : 0; },
+                                 [](int v) { g_cfg.free_play = v != 0; save_settings(); },
+                                 "on: START begins a game; off: insert coins first (COIN, or SELECT)"));
+    rows.push_back(neoui::choice("PICTURE WIDTH", { "AUTO", "304 PIXELS", "320 PIXELS" }, []() { return g_cfg.picture_width; },
+                                 [](int v) { g_cfg.picture_width = v; save_settings(); }, "how many of the game's own points a line has when the wide picture is off"));
+    rows.push_back(neoui::choice("GET OLDER GAMES READY AGAIN", { "OFF", "ON" },
+                                 []() { return g_cfg.auto_retranslate ? 1 : 0; },
+                                 [](int v) {
+                                     g_cfg.auto_retranslate = v != 0; save_settings();
+                                     if (!v) {   /* drop the background rebuilds; requested ones stay queued */
+                                         for (auto &p : g_outdated_queued)
+                                             g_queue.erase(std::remove(g_queue.begin(), g_queue.end(), p), g_queue.end());
+                                         g_outdated_queued.clear();
+                                     }
+                                 },
+                                 "Neo Geo games that an older launcher got ready. On: by themselves, behind the window. Off: when you press Play"));
+}
+Row console_row(const Console &c)
+{
+    Row r = neoui::page_row(c.name, [c]() {
+        ui.push(c.name, [id = c.id]() {
+            namespace o = ag::options;
+            std::vector<Row> rows;
+            const auto *m = ag::machines::find(id);
+            if (id == "neogeo") {
+                rows.push_back(neoui::header("THE CONSOLE"));
+                rows.push_back(display_page_row());
+                neo_geo_rows(rows);
+            } else if (id == "cps") {
+                rows.push_back(neoui::header("THE BOARD"));
+                rows.push_back(display_page_row());
+                rows.push_back(neoui::info("SPEED, DIFFICULTY, LOOK, SOUND", "EACH GAME HAS ITS OWN: AG MENU"));
+            } else if (m && *m->file) {
+                rows.push_back(neoui::header("PICTURE"));
+                for (auto &r : o::picture_rows(ui, *m)) rows.push_back(std::move(r));
+                auto own = o::rows(ui, *m);
+                if (!own.empty()) { rows.push_back(neoui::header("THE CONSOLE")); for (auto &r : own) rows.push_back(std::move(r)); }
+                else if (!consoles_known()) rows.push_back(neoui::info("THE CONSOLE", "ONE MOMENT: LOOKING AT WHAT IT CAN DO"));
+            } else for (auto &r : o::rows(ui, id)) rows.push_back(std::move(r));
+            const auto *k = ag::buttons::find(id);
+            if (id == "neogeo" || k) {
+                rows.push_back(neoui::header("CONTROLS"));
+                rows.push_back(neoui::page_row("KEYS AND BUTTONS", [id, k]() {
+                    if (k) controls::open(ui, controls::machine(*k, "", []() {}));
+                    else controls::open(ui, controls::neo_geo(g_cfg.input, []() { save_settings(); }));
+                }, "In all its games. One game can have its own: on the game's page, under Controls."));
+            }
+            return rows;
+        });
+    }, "Its picture, its sound and everything else its engine can do. It counts for all its games.");
+    r.exact = true;
+    return r;
+}
+/* the picture of Neo Geo and Capcom games: under Display, and from the pages of the two */
+void display_rows(std::vector<Row> &rows)
+{
+    rows.push_back(neoui::number("WINDOW SCALE", []() { return std::to_string(g_cfg.scale) + "X"; },
+                                 [](int d) { g_cfg.scale = std::clamp(g_cfg.scale + d, 1, 8); save_settings(); }));
+    rows.push_back(neoui::choice("LOOK OF THE GAMES", { "SHARP PIXELS", "SMOOTH", "OLD ARCADE SCREEN" }, []() {
+        return g_cfg.shader_on ? 2 : g_cfg.smooth ? 1 : 0;   /* (another shader chosen in a game also reads as the old screen) */
+    }, [](int v) {
+        g_cfg.shader_on = v == 2;
+        g_cfg.smooth = v == 1;
+        if (v == 2) {
+            g_cfg.shader = ngl::preset_to_setting(ngl::bundled_shader_dir() + "/crt/crt-guest-advanced-fast.slangp");
+            g_cfg.shader_params = ngl::ShaderParams();
+        }
+        save_settings();
+    }, "Sharp pixels: the original picture. Smooth: softened all over. Old arcade screen, with its fine dark lines: Neo Geo only. In a game, AG Menu > Display can say otherwise."));
+    rows.push_back(neoui::choice("SHAPE", { "4:3 LIKE THE ARCADE", "SQUARE PIXELS", "STRETCH TO THE WINDOW", "16:9 STRETCHED EDGES", "16:9 ZOOM", "16:9 MORE OF THE STAGE" }, []() { return g_cfg.aspect; },
+                                 [](int v) { g_cfg.aspect = v; save_settings(); },
+                                 "16:9 more of the stage shows more at the left and right where a Neo Geo or Capcom game allows it, else the edges are stretched (Capcom: the sides below). 16:9 zoom cuts the top and bottom. 4:3 is the real shape"));
+    rows.push_back(neoui::choice("SIDES OF THE SCREEN", { "BLACK", "GLOW" }, []() { return g_cfg.sides; },
+                                 [](int v) { g_cfg.sides = v; save_settings(); },
+                                 "a 4:3 game on a wide screen leaves the sides empty: black, or a soft glow of the game's own colours (nothing is stretched)"));
+    rows.push_back(neoui::choice("LIFE BARS ON A WIDE SCREEN", { "IN THE MIDDLE", "AT THE EDGES" }, []() { return g_cfg.wide_hud; },
+                                 [](int v) { g_cfg.wide_hud = v; save_settings(); },
+                                 "16:9 more of the stage: life bars, portraits and power bars at the edges of the screen, whatever its shape, or in the middle as on a 4:3 screen"));
+    rows.push_back(neoui::choice("PLAY ON A WIDE SCREEN", { "AS FAR AS THE ARCADE'S", "TO THE NEW EDGES" }, []() { return g_cfg.wide_limits; },
+                                 [](int v) { g_cfg.wide_limits = v; save_settings(); },
+                                 "16:9 more of the stage, in Metal Slug 5, The King of Fighters '97 and Capcom's games: shots, enemies and players go as far as the picture, or stop where the 4:3 screen of the arcade ended. In an online match both players need the new edges"));
+    rows.push_back(neoui::choice("SIZE", { "AS BIG AS FITS", "WHOLE STEPS ONLY" }, []() { return g_cfg.scale_mode; },
+                                 [](int v) { g_cfg.scale_mode = v; save_settings(); },
+                                 "whole steps: every game pixel is the same size on screen (cleanest with sharp pixels)"));
+    rows.push_back(neoui::choice("FULLSCREEN MODE", { "BORDERLESS", "EXCLUSIVE" },
+                                 []() { return g_cfg.exclusive_fullscreen ? 1 : 0; },
+                                 [](int v) {
+                                     g_cfg.exclusive_fullscreen = v != 0;
+                                     save_settings();
+                                     if (g_cfg.fullscreen) apply_library_fullscreen();
+                                 }, "shared by the library and games"));
+    rows.push_back(neoui::page_row("MY PRESETS FOLDER", []() {
+        pick("", PICK_FOLDER, [](const std::vector<std::string> &d) { g_cfg.shader_dir = d[0]; save_settings(); ui.say("PRESET FOLDER SET"); });
+    }, "optional, next to the bundled Sonkun and guest presets (chosen in the AG Menu)", true,
+       []() { std::string d = g_cfg.shader_dir; return d.empty() ? std::string("NONE") : upper(d.substr(d.rfind('/') + 1)); }));
+    if (!g_cfg.shader_dir.empty())
+        rows.push_back(neoui::action("CLEAR MY PRESETS FOLDER", []() { g_cfg.shader_dir.clear(); save_settings(); }));
+}
 void settings_page()
 {
     settingsSearch={};
-    ui.push("SETTINGS", []() {
+    consoles_look();
+    const auto places = std::make_shared<const std::vector<Console>>(consoles());
+    ui.push("SETTINGS", [places]() {
         std::vector<Row> rows;
         rows.push_back(neoui::header("GENERAL"));
         rows.push_back(neoui::choice("COLOURS", { "DARK", "LIGHT" }, []() { return g_cfg.theme; },
@@ -2362,9 +2715,17 @@ void settings_page()
         rows.push_back(neoui::choice("TEXT SIZE", { "SMALL", "MEDIUM", "LARGE" }, []() { return g_cfg.text_size; },
                                      [](int v) { g_cfg.text_size = v; save_settings(); },
                                      "HOW BIG THE LAUNCHER'S TEXT AND BUTTONS ARE"));
-        rows.push_back(neoui::choice("START FULL SCREEN", { "OFF", "ON" }, []() { return g_cfg.fullscreen ? 1 : 0; },
-                                     [](int v) { g_cfg.fullscreen = v != 0; save_settings(); apply_library_fullscreen(); },
-                                     "THE LAUNCHER AND THE GAMES; F11 SWITCHES IT ANY TIME"));
+        rows.push_back(neoui::choice("GAMES IN FULL SCREEN", { "OFF", "ON" }, []() { return g_cfg.game_fullscreen ? 1 : 0; },
+                                     [](int v) { g_cfg.game_fullscreen = v != 0; save_settings(); },
+                                     "THE WHOLE SCREEN, WITHOUT BORDERS. F11 OR ALT+ENTER SWITCHES IT IN A GAME, AND THAT IS KEPT"));
+        rows.push_back(neoui::choice("LAUNCHER IN FULL SCREEN", { "OFF", "ON" }, []() { return g_cfg.fullscreen ? 1 : 0; },
+                                     [](int v) { g_cfg.fullscreen = v != 0; save_settings(); apply_library_fullscreen(); }));
+        rows.push_back(neoui::header("CONSOLES"));
+        for (const auto &c : *places) if (c.mine) rows.push_back(console_row(c));
+        if (std::any_of(places->begin(), places->end(), [](const Console &c) { return !c.mine; }))
+            rows.push_back(neoui::page_row("ALL OTHER CONSOLES", [places]() {
+                ui.push("ALL OTHER CONSOLES", [places]() { std::vector<Row> r; for (const auto &c : *places) if (!c.mine) r.push_back(console_row(c)); return r; });
+            }, "Those you have no games of yet."));
         rows.push_back(neoui::header("GAME LIBRARY"));
         rows.push_back(neoui::choice("GAME PICTURES", { "OFFICIAL COVERS", "LAST SCREEN PLAYED" }, []() { return g_cfg.covers; },
                                      [](int v) { g_cfg.covers = v; save_settings(); pictures_look_again(); },
@@ -2425,48 +2786,7 @@ void settings_page()
         rows.push_back(neoui::action("ADD GAME FILES", []() { add_files_dialog(); }, "choose one or more game files (.zip, .neo, CD images). they stay where they are"));
         rows.push_back(neoui::action("ADD FOLDER", []() { add_games_dialog(); }, "CD images (.chd, .cue, .iso, or packed in a .zip), cartridge sets (.zip, MAME/FBNeo naming) and .neo files"));
         rows.push_back(neoui::header("DISPLAY"));
-        rows.push_back(neoui::number("WINDOW SCALE", []() { return std::to_string(g_cfg.scale) + "X"; },
-                                     [](int d) { g_cfg.scale = std::clamp(g_cfg.scale + d, 1, 8); save_settings(); }));
-        rows.push_back(neoui::choice("PICTURE WIDTH", { "AUTO", "304 PIXELS", "320 PIXELS" },
-                                     []() { return g_cfg.picture_width; },
-                                     [](int v) { g_cfg.picture_width = v; save_settings(); }));
-        rows.push_back(neoui::choice("LOOK", { "SHARP PIXELS", "SMOOTH", "CRT SCREEN" }, []() {
-            return g_cfg.shader_on ? 2 : g_cfg.smooth ? 1 : 0;   /* (another shader chosen in a game also reads as the CRT look) */
-        }, [](int v) {
-            g_cfg.shader_on = v == 2;
-            g_cfg.smooth = v == 1;
-            if (v == 2) {
-                g_cfg.shader = ngl::preset_to_setting(ngl::bundled_shader_dir() + "/crt/crt-guest-advanced-fast.slangp");
-                g_cfg.shader_params = ngl::ShaderParams();
-            }
-            save_settings();
-        }, "crt screen: like an arcade monitor (scanlines, soft glow). more looks in a game: Esc > shader settings"));
-        rows.push_back(neoui::choice("SHAPE", { "4:3 LIKE THE ARCADE", "SQUARE PIXELS", "STRETCH TO THE WINDOW", "16:9 STRETCHED EDGES", "16:9 ZOOM", "16:9 MORE OF THE STAGE" }, []() { return g_cfg.aspect; },
-                                     [](int v) { g_cfg.aspect = v; save_settings(); },
-                                     "16:9 more of the stage shows more at the left and right where a game allows it, else the edges are stretched. 16:9 zoom cuts the top and bottom. 4:3 is the real shape"));
-        rows.push_back(neoui::choice("SIDES OF THE SCREEN", { "BLACK", "GLOW" }, []() { return g_cfg.sides; },
-                                     [](int v) { g_cfg.sides = v; save_settings(); },
-                                     "a 4:3 game on a wide screen leaves the sides empty: black, or a soft glow of the game's own colours (nothing is stretched)"));
-        rows.push_back(neoui::choice("LIFE BARS ON A WIDE SCREEN", { "IN THE MIDDLE", "AT THE EDGES" }, []() { return g_cfg.wide_hud; },
-                                     [](int v) { g_cfg.wide_hud = v; save_settings(); },
-                                     "16:9 more of the stage: life bars, portraits and power bars at the edges of the screen, whatever its shape, or in the middle as on a 4:3 screen"));
-        rows.push_back(neoui::choice("SIZE", { "AS BIG AS FITS", "WHOLE STEPS ONLY" }, []() { return g_cfg.scale_mode; },
-                                     [](int v) { g_cfg.scale_mode = v; save_settings(); },
-                                     "whole steps: every game pixel is the same size on screen (cleanest with sharp pixels)"));
-        rows.push_back(neoui::info("CPS GAMES", "SET IN THE GAME'S OWN MENU"));
-        rows.push_back(neoui::choice("FULLSCREEN MODE", { "BORDERLESS", "EXCLUSIVE" },
-                                     []() { return g_cfg.exclusive_fullscreen ? 1 : 0; },
-                                     [](int v) {
-                                         g_cfg.exclusive_fullscreen = v != 0;
-                                         save_settings();
-                                         if (g_cfg.fullscreen) apply_library_fullscreen();
-                                     }, "shared by the library and games"));
-        rows.push_back(neoui::page_row("MY PRESETS FOLDER", []() {
-            pick("", PICK_FOLDER, [](const std::vector<std::string> &d) { g_cfg.shader_dir = d[0]; save_settings(); ui.say("PRESET FOLDER SET"); });
-        }, "optional, next to the bundled Sonkun and guest presets (chosen in the AG Menu)", true,
-           []() { std::string d = g_cfg.shader_dir; return d.empty() ? std::string("NONE") : upper(d.substr(d.rfind('/') + 1)); }));
-        if (!g_cfg.shader_dir.empty())
-            rows.push_back(neoui::action("CLEAR MY PRESETS FOLDER", []() { g_cfg.shader_dir.clear(); save_settings(); }));
+        display_rows(rows);
         rows.push_back(neoui::header("AUDIO"));
         rows.push_back(neoui::number("SOUND VOLUME", []() { return std::to_string(g_cfg.volume) + " %"; },
                                      [](int d) { g_cfg.volume = std::clamp(g_cfg.volume + d * 5, 0, 100); save_settings(); },
@@ -2475,36 +2795,15 @@ void settings_page()
                                      [](int v) { g_cfg.ui_sounds = v != 0; ag::sfx::on(g_cfg.ui_sounds); save_settings(); },
                                      "A soft click in the launcher when you move, choose or go back."));
         rows.push_back(neoui::header("CONTROLS"));
-        rows.push_back(neoui::page_row("KEYS AND GAMEPADS", []() {
-            controls::open(ui, g_cfg.input, []() { save_settings(); }, library_pad_name, &g_cfg.devices, devices_changed);
-        }, "WHO HAS WHICH CONTROLLER AND KEYBOARD, AND THE KEYS AND BUTTONS OF ALL FOUR PLAYERS"));
+        rows.push_back(neoui::page_row("KEYS AND GAMEPADS", []() { controls_page(); },
+                                       "WHO HAS WHICH CONTROLLER AND KEYBOARD, AND THE KEYS AND BUTTONS OF EVERY MACHINE: NEO GEO, CAPCOM, ARCADE, PLAYSTATION, NINTENDO, SEGA, PSP"));
         rows.push_back(neoui::header("ONLINE"));
         rows.push_back(neoui::page_row("ONLINE OPTIONS", []() { online_options_page(); }, "INPUT DELAY, THE ROUTER, THE MATCH SERVICE"));
-        rows.push_back(neoui::header("GAMEPLAY"));
-        rows.push_back(neoui::choice("DEFAULT REGION", { "JAPAN", "USA", "EUROPE" }, []() { return g_cfg.region; },
-                                     [](int v) { g_cfg.region = v; save_settings(); }, "language, texts and censorship; per game in the game options"));
-        rows.push_back(neoui::choice("CARTRIDGE SYSTEM", { "HOME (AES)", "ARCADE (MVS)" }, []() { return g_cfg.mvs ? 1 : 0; },
-                                     [](int v) { g_cfg.mvs = v != 0; save_settings(); },
-                                     "arcade: coins, credits, attract mode and title as on an arcade board; per game in the game options"));
-        rows.push_back(neoui::choice("FREE PLAY (ARCADE)", { "OFF", "ON" }, []() { return g_cfg.free_play ? 1 : 0; },
-                                     [](int v) { g_cfg.free_play = v != 0; save_settings(); },
-                                     "on: START begins a game; off: insert coins first (COIN, or SELECT)"));
+        rows.push_back(neoui::header("SAVED GAMES"));
         rows.push_back(neoui::choice("AUTO-LOAD LAST SAVE STATE", { "OFF", "ON" },
                                      []() { return g_cfg.auto_load_state ? 1 : 0; },
                                      [](int v) { g_cfg.auto_load_state = v != 0; save_settings(); },
-                                     "go on from the newest save when starting a game, also the one made when you closed it"));
-        rows.push_back(neoui::choice("AUTO-RETRANSLATE OLD GAMES", { "OFF", "ON" },
-                                     []() { return g_cfg.auto_retranslate ? 1 : 0; },
-                                     [](int v) {
-                                         g_cfg.auto_retranslate = v != 0; save_settings();
-                                         if (!v) {   /* drop the background rebuilds; requested ones stay queued */
-                                             for (auto &p : g_outdated_queued)
-                                                 g_queue.erase(std::remove(g_queue.begin(), g_queue.end(), p), g_queue.end());
-                                             g_outdated_queued.clear();
-                                         }
-                                     },
-                                     "on: rebuild translations from an older launcher version in the background; "
-                                     "off: only when you choose TRANSLATE NOW, TRANSLATE ALL GAMES or PLAY"));
+                                     "go on from the newest save when starting a Neo Geo game, also the one made when you closed it"));
         rows.push_back(neoui::header("ABOUT"));
         rows.push_back(neoui::page_row("UPDATES",[](){updates_page();},"Check for launcher updates."));
         rows.push_back(neoui::info("ARCADE LAUNCHER",ARCADE_RELEASE));
@@ -2518,6 +2817,7 @@ void settings_page()
                 if(row.label=="COLOURS")terms+=" theme appearance dark light";
                 if(row.label=="SHAPE")terms+=" aspect ratio";
                 if(row.label=="LOOK")terms+=" filter";
+                if(row.label=="KEYS AND GAMEPADS")terms+=" mapping remap binding";
                 if(row.enabled && settingsSearch.accepts(terms))found.push_back(row);
             }
             if(found.size()==1)found.push_back(neoui::action("NO RESULTS - CLEAR SEARCH",[](){settingsSearch={};}));
@@ -2587,7 +2887,7 @@ void start_update(bool install, bool automatic = false)
 {
     if (update_job || !updater_available()) return;
     if (install && update_busy()) {
-        if (!automatic) update_status = "WAIT FOR CHECKING AND TRANSLATION TO FINISH";
+        if (!automatic) update_status = "WAIT UNTIL ALL GAMES ARE READY";
         return;
     }
     auto_install_pending = false;
@@ -2658,7 +2958,7 @@ void updates_page()
                 g_cfg.auto_install_updates = v != 0;
                 save_settings();
                 if (v && !update_version.empty()) auto_install_pending = true;
-            }, "install and restart when no game or translation is running"));
+            }, "install and restart when no game runs or gets ready"));
         }
         rows.push_back(neoui::action("CHECK FOR UPDATES", []() { start_update(false); },
                                      "checks GitHub for a newer stable release", !update_job));
@@ -2812,8 +3112,10 @@ void online_start()
     if (g.path.empty()) { ui.say("NO GAME CHOSEN"); return; }
     if (!g_on.hosting && !g_on.have_theirs) { ui.say("PASTE THE CODE FROM YOUR FRIEND FIRST"); return; }
     if (g_probe.valid()) { ui.say("ONE MOMENT: YOUR CODE IS BEING MADE"); return; }
-    if (offline_only(g)) { ui.say("Online play of this game is not tested yet: it plays on this PC only."); return; }
+    if (offline_only(g)) { ui.say("This game does not stay the same each time it is played, so it plays on this PC only."); return; }
+    if (!looked_at(g, "Checking the game first. Then the match starts by itself.", [](const std::string &key) { g_on.path = key; online_start(); })) return;
     if (!get_ready(g, []() { online_start(); }, "Getting the game ready first (a few minutes, only this once). Then the match starts by itself.")) return;
+    if (opened_first(g, []() { online_start(); })) return;
     if (g_on.my_code.empty() && !online_make_code(g_on.hosting ? kHostPort : kJoinPort)) return;
     if (g_on.have_theirs) {
         /* the port must still look the same from outside as when the code was made */
@@ -2904,7 +3206,7 @@ std::string online_not_here(bool cps, const std::string &name, std::string title
     {
         std::lock_guard<std::mutex> lk(g_mx);
         for (auto &g : g_games)
-            if (!g.need.empty() && cps && g.set == name) return "That match is " + g.title + ". On this PC it still needs " + g.need + " (Library > Missing).";
+            if (!g.need.empty() && cps && g.set == name) return "That match is " + g.title + ". On this PC it still needs " + g.need + " (Library > Not ready).";
     }
     const CpsName *n = cps ? cps_name(name) : nullptr;
     const char *known = cps ? (n ? n->title : nullptr) : cart_title(name.c_str(), nullptr, nullptr);
@@ -3069,18 +3371,12 @@ std::string online_service()
             std::string t = line;
             while (!t.empty() && (t.back() == '\n' || t.back() == '\r' || t.back() == ' ' || t.back() == '/')) t.pop_back();
             while (!t.empty() && (t[0] == ' ' || (unsigned char)t[0] >= 0x80)) t.erase(0, 1);   /* (a BOM too) */
+            t = ag::paths::service_line(t);
             if (t.rfind("https://", 0) == 0 || t.rfind("http://", 0) == 0) { found = t; break; }
         }
         fclose(f);
     }
     return found;
-}
-std::string online_service_name()
-{
-    std::string s = online_service();
-    if (s.empty()) return "NOT SET UP";
-    s = s.substr(s.find("//") + 2);
-    return upper(s.substr(0, s.find('/')));
 }
 
 const char kCodeLetters[] = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";   /* the service's: no 0, O, 1, I or L */
@@ -3104,19 +3400,23 @@ std::string code_in(const std::string &text)
 }
 
 /* started for a match with the service: Neo Geo by this program, a CPS game by its own */
+static const char no_public_rooms[] = "Public rooms stand in a list that a match service keeps, and this copy of the launcher has none. A private match works without it.";
 void online_start_with_service(const std::string &path, const std::string &join_code, bool listed=false)
 {
     if (listed) {
-        if (!join_code.empty() || online_service().empty()) { ui.say("PUBLIC HOSTING NEEDS THE MATCH SERVICE"); return; }
+        if (!join_code.empty() || online_service().empty()) { ui.say(no_public_rooms, 12000); return; }
         if (online_name().empty()) { online_name_page(); ui.say("SET YOUR NAME THEN HOST AGAIN"); return; }
     }
     Game g = game_copy(path);
     if (g.path.empty()) { ui.say("NO GAME CHOSEN"); return; }
     if (!g.need.empty()) { ui.say(upper(g.title) + " STILL NEEDS " + upper(g.need), 9000); return; }
-    if (offline_only(g)) { ui.say("Online play of this game is not tested yet: it plays on this PC only."); return; }
+    if (offline_only(g)) { ui.say("This game does not stay the same each time it is played, so it plays on this PC only."); return; }
+    if (!looked_at(g, join_code.empty() ? "Checking the game first. Then it hosts by itself and shows the code." : "Checking the game first. Then it joins by itself.",
+                   [join_code, listed](const std::string &key) { online_start_with_service(key, join_code, listed); })) return;
     if (!get_ready(g, [path, join_code, listed]() { online_start_with_service(path, join_code, listed); },
                    join_code.empty() ? "Getting the game ready first (a few minutes, only this once). Then it hosts by itself and shows the code."
                                      : "Getting the game ready first (a few minutes, only this once). Then it joins by itself.")) return;
+    if (opened_first(g, [path, join_code, listed]() { online_start_with_service(path, join_code, listed); })) return;
     const int places = join_code.empty() ? host_places(g) : 0;   /* hosting: the match begins as a lobby with this many places */
     if (places && online_most_known(g) && places < g_cfg.net_players)
         ui.say("THIS GAME PLAYS ONLINE WITH UP TO " + std::to_string(places), 9000);   /* (and hosts for that many) */
@@ -3233,7 +3533,7 @@ void online_options_page()
         rows.push_back(neoui::header("CONNECTION"));
         rows.push_back(online_delay_row());
         rows.push_back(online_router_row());
-        rows.push_back(neoui::info("MATCH SERVICE", online_service_name()));
+        rows.push_back(neoui::info("MATCH SERVICE", online_service().empty() ? "NOT SET UP" : "READY"));
         rows.push_back(neoui::info("LAST MATCH'S MESSAGES", "USER/CACHE/.../ONLINE_LOG.TXT"));
         return rows;
     });
@@ -3337,8 +3637,9 @@ void host_choice(const std::string &key)
 {
     ui.push("HOST MATCH",[key](){
         std::vector<Row> rows;
-        rows.push_back(neoui::action("PRIVATE MATCH",[key](){online_host(key);},"Unlisted. Share the code with friends."));
-        rows.push_back(neoui::action("PUBLIC MATCH",[key](){online_start_with_service(key,"",true);},public_notice));
+        rows.push_back(neoui::action("PRIVATE MATCH",[key](){online_host(key);},"Only people who have your code can ask to join."));
+        rows.push_back(neoui::action("PUBLIC MATCH",[key](){online_start_with_service(key,"",true);},online_service().empty()?no_public_rooms:public_notice));
+        rows.push_back(neoui::page_row("HOW IT WORKS",[](){guides_page("online");},"What goes over the line, what the match service does, and games with an online mode of their own."));
         return rows;
     });
 }
@@ -3727,12 +4028,12 @@ void main_menu_page()
         std::vector<Row> rows;
         rows.push_back(neoui::action("RESCAN FOLDERS", []() { look_again(); }));
         rows.push_back(neoui::action("OPEN THE GAMES FOLDER", []() { SDL_OpenURL(("file:///" + games_folder()).c_str()); }, "game files pasted there show up in the library by themselves"));
-        rows.push_back(neoui::action("TRANSLATE ALL GAMES", []() {
+        rows.push_back(neoui::action("GET ALL GAMES READY", []() {
             std::vector<std::string> paths;
             { std::lock_guard<std::mutex> lk(g_mx); for (auto &g : g_games) if (!g.dup && (g.status == Status::Untranslated || g.status == Status::Unknown || g.status == Status::Failed || g.status == Status::Outdated)) paths.push_back(g.key()); }
             for (auto &p : paths) enqueue(p);
-            ui.say(paths.empty() ? "Every game is prepared already" : paths.size() == 1 ? "1 game is waiting to get ready" : std::to_string(paths.size()) + " games are waiting to get ready");
-        }, "every game without a current native library, one at a time"));
+            ui.say(paths.empty() ? "Every game is ready" : paths.size() == 1 ? "1 game gets ready now" : std::to_string(paths.size()) + " games get ready now, one after another");
+        }, "also the ones that you stopped, and the ones that could not be made ready"));
         rows.push_back(neoui::page_row("UPDATES", []() { updates_page(); }));
         rows.push_back(neoui::action("BACK TO THE GAMES", []() { ui.pop(); }));
         rows.push_back(neoui::page_row("PUBLIC LOBBY", [](){pop_to(1); public_page();}, "find an open match or host one"));
@@ -3743,7 +4044,7 @@ void main_menu_page()
         rows.push_back(neoui::action("QUIT LAUNCHER", []() {
             ui.push("QUIT LAUNCHER?",[](){
                 return std::vector<Row>{neoui::action("Cancel",[](){ui.pop();}),
-                    neoui::action("Quit launcher",[](){g_quit=true;},"Running translations continue in the background.")};
+                    neoui::action("Quit launcher",[](){g_quit=true;},"A game that is getting ready goes on by itself.")};
             },[](int key,int){
                 if(key!=neoui::K_LEFT && key!=neoui::K_RIGHT)return false;
                 ui.pages.back().sel=key==neoui::K_RIGHT?1:0;
@@ -3764,6 +4065,74 @@ void main_menu_page()
         else return false;
         return true;
     });
+}
+
+/* ---- the guide (ag_guide.h) ----
+   A list of all kinds of games, and beside it what to add for the chosen one, how, and what else it needs. draw_shell() draws it */
+static std::vector<ag::guide::Page> g_guides;
+static float g_guide_down = 0, g_guide_more = 0;   /* how far its text is moved, and how far it can be */
+static void guides_fresh()
+{
+    static Uint32 made = 0;
+    if (!g_guides.empty() && SDL_GetTicks() - made < 2000) return;   /* (a system file may have come meanwhile) */
+    g_guides = ag::guide::pages();
+    made = SDL_GetTicks();
+#ifdef AG_CPS_PILOT
+    for (auto &g : g_guides) if (g.id == "cps") {   /* which of them play online, as the launcher itself knows it */
+        std::vector<std::string> names;
+        for (const auto &t : ag::pilot::titles) if (t.online) if (const auto *n = cps_name(t.id)) names.push_back(std::string(n->title) + (t.players > 2 ? " (up to " + std::to_string(t.players) + ")" : ""));
+        std::sort(names.begin(), names.end());
+        std::string all;
+        for (size_t i = 0; i < names.size(); i++) all += (!i ? "" : i + 1 < names.size() ? ", " : " and ") + names[i];
+        g.online = all.empty() ? "" : all + ". Every other one is tried by itself the first time you host or join with it, and plays online for two when it passes.";
+    }
+#endif
+}
+/* whose page a game's is: "neogeo", "cps", "ps2" */
+static std::string guide_of(const Game &g) { return neo(g) ? "neogeo" : g.sys == Sys::CPS ? "cps" : ag::guide::of(g.engine); }
+void guides_page(const std::string &at)
+{
+    guides_fresh();
+    ui.push("GUIDES", []() {
+        std::vector<Row> rows;
+        std::string group;
+        for (const auto &g : g_guides) {
+            if (g.group != group) rows.push_back(neoui::header(group = g.group));
+            rows.push_back(neoui::action(g.name, []() { ui.pages.back().focus = { true, focus::BODY, "do 0", ImVec2() }; }));   /* (to its buttons) */
+        }
+        return rows;
+    });
+    const auto rows = ui.pages.back().build();
+    for (const auto &g : g_guides) if (g.id == at) for (size_t i = 0; i < rows.size(); i++) if (rows[i].label == g.name) ui.pages.back().sel = (int)i;
+}
+/* every game a list names: its title and its ZIP */
+static void guide_list(const char *title, std::vector<std::pair<std::string, std::string>> names)
+{
+    ui.push(title, [names]() {
+        std::vector<Row> rows;
+        for (const auto &n : names) { rows.push_back(neoui::info(n.first, n.second)); rows.back().exact = true; }
+        return rows;
+    });
+}
+struct GuideDoes { std::string label; std::function<void()> go; };
+static std::vector<GuideDoes> guide_does(const ag::guide::Page &g)
+{
+    if (g.id == "online") return { { "Private match", []() { open_tab(1); } }, { "Public rooms", []() { open_tab(6); } } };
+    if (g.id == "controllers") return { { "Controllers and keyboards", []() { controls::open_players(ui, g_cfg.devices, devices_changed); } } };
+    std::vector<GuideDoes> all = { { g.id == "bios" ? "+ Add a system file" : "+ Add games", []() { add_files_dialog(); } } };
+    if (g.id == "start" || g.id == "scummvm") all.push_back({ "Add folder", []() { add_games_dialog(); } });
+#ifdef AG_CPS_PILOT
+    if (g.id == "cps") all.push_back({ "Which games", []() {
+        std::vector<std::pair<std::string, std::string>> names;
+        for (const auto &t : ag::pilot::titles) if (const auto *n = cps_name(t.id)) names.emplace_back(n->title, std::string(n->set) + ".zip");
+        std::sort(names.begin(), names.end());
+        guide_list("CAPCOM GAMES", names);
+    } });
+#endif
+    if (g.id == "naomi") all.push_back({ "Which games", []() { guide_list("NAOMI AND ATOMISWAVE GAMES", ag::engines::arcade_games("naomi")); } });
+    if (g.buttons == "neogeo") all.push_back({ "Keys and buttons", []() { controls::open(ui, controls::neo_geo(g_cfg.input, []() { save_settings(); })); } });
+    else if (const auto *k = ag::buttons::find(g.buttons)) all.push_back({ "Keys and buttons", [k]() { controls::open(ui, controls::machine(*k, "", []() {})); } });
+    return all;
 }
 
 /* the game's soft DIPs (read from its ROM) and region */
@@ -3882,6 +4251,14 @@ void game_options_page(const std::string &path)
                                            "Choose a private code or a public listing."));
             rows.push_back(neoui::page_row("ONLINE: JOIN A MATCH", []() { online_join(); }, "the code the host's game shows"));
         };
+        const auto controls_row = [&rows, &g]() {
+            const auto kind = buttons_of(g);
+            if (!kind) return;
+            rows.push_back(neoui::page_row("CONTROLS", [kind, set = g.set]() { controls::open(ui, controls::machine(*kind, set)); },
+                                           g.engine == "mame" && !ag::buttons::arcade_known(g.set) ? "Keys and buttons for this game. How many it has shows here when it has been played once."
+                                                                                                  : "Keys and buttons for this game only. Those of all games are in AG Settings, Controls.",
+                                           true, [kind, set = g.set]() { return std::string(ag::buttons::own(*kind, set) ? "THIS GAME'S OWN" : "THE SAME AS ALL GAMES"); }));
+        };
         if (g.sys == Sys::Other) {
             std::string why;
             const bool tried = cart(g) && ag::engines::match_tested(g.engine, g.set, why), online = !offline_only(g);
@@ -3894,6 +4271,7 @@ void game_options_page(const std::string &path)
                 rows.push_back(neoui::choice("PLAYED WITH", { "WII REMOTE AND NUNCHUK", "WII REMOTE HELD SIDEWAYS", "CLASSIC CONTROLLER", "GAMECUBE CONTROLLER" },
                                              [g]() { return ag::engines::wii_controller(g.set); }, [g](int v) { ag::engines::set_wii_controller(g.set, v); },
                                              "What the game sees when you play with your own controllers. The game's box says which ones it takes."));
+            controls_row();
             rows.push_back(neoui::header("INFO"));
             rows.push_back(neoui::info("SYSTEM", library_system(g)));
             rows.push_back(neoui::info("PLAYED BY", ag::engines::name(g.engine)));
@@ -3909,11 +4287,13 @@ void game_options_page(const std::string &path)
             return rows;
         }
         if (offline_only(g)) {
+            if (g.sys == Sys::CPS) controls_row();
             rows.push_back(neoui::info("PLAY MODE", "OFFLINE"));
             return rows;
         }
         if (cart(g)) online_rows();
         if (g.sys == Sys::CPS) {
+            controls_row();
             rows.push_back(neoui::header("INFO"));
             rows.push_back(neoui::info("SYSTEM", "CAPCOM CPS (CPS2RECOMP)"));
             rows.push_back(neoui::info("SET", upper(g.set)));
@@ -3922,15 +4302,20 @@ void game_options_page(const std::string &path)
             /* every program cps2recomp makes plays online for two; more: the tag games, and Cadillacs with our change */
             const std::string tag = g.set.rfind("mvsc", 0) == 0 || g.set.rfind("mshvsf", 0) == 0 || g.set.rfind("xmvsf", 0) == 0 ? "2, OR 4 IN TEAMS" : "";
             rows.push_back(neoui::info("PLAYERS ONLINE", !tag.empty() ? tag : cps_online_most(g) == 4 ? "2 TO 4" : cps_online_most(g) == 3 ? "2 OR 3" : "2"));
+#ifdef AG_CPS_PILOT
+            std::string why;
+            if (const auto *t = g.standalone ? ag::pilot::find(g.set) : nullptr; t && !t->online && !ag::pilot::tried(*t, g.path, why))
+                rows.push_back(neoui::info("BEFORE THE FIRST MATCH", "THE GAME IS TRIED BY ITSELF FOR HALF A MINUTE"));
+#endif
             rows.push_back(neoui::info("ASK ME BEFORE A PLAYER JOINS", cps_has_our_change(cps_code(g)) ? "YES" : "NOT WITH THIS GAME PROGRAM"));
             return rows;
         }
         rows.push_back(neoui::page_row("GAME SETTINGS", [path]() { game_settings_page(path); }, "region, system, CPU speed and soft DIPs"));
         rows.push_back(neoui::page_row("CONTROLS", [g]() {
             auto settings = std::make_shared<GameSettings>(load_game_settings(g));
-            controls::open_game(ui, g_cfg.input, settings->input, [g, settings]() {
+            controls::open(ui, controls::neo_geo(g_cfg.input, settings->input, [g, settings]() {
                 ngl::save_game_controls(settings_name(g), g.title, settings->input);
-            }, library_pad_name, &g_cfg.devices, devices_changed);
+            }));
         }, "keyboard and gamepad bindings for this game"));
         rows.push_back(neoui::choice("FAVORITE", { "NO", "YES" }, [g]() { return g.favourite ? 1 : 0; }, [path](int v) {
             Game gg = game_copy(path);
@@ -3940,25 +4325,24 @@ void game_options_page(const std::string &path)
             std::lock_guard<std::mutex> lk(g_mx);
             for (auto &x : g_games) if (x.key() == path) x.favourite = gs.favourite;
         }, "Favorites have their own page in the menu at the left."));
-        if (g.status == Status::Untranslated || g.status == Status::Unknown || g.status == Status::Failed)
-            rows.push_back(neoui::action(g.status == Status::Failed ? "PREPARE AGAIN" : "PREPARE NOW",
-                                         [path]() { enqueue(path); ui.say("QUEUED"); },
-                                         "Gets the game ready to play. It takes a few minutes, once."));
-        if (g.status == Status::Outdated)
-            rows.push_back(neoui::action("PREPARE NOW", [path]() { enqueue(path); ui.say("QUEUED"); },
-                                         "It was prepared by an older launcher and has to be done again."));
+        if (g.status == Status::Untranslated || g.status == Status::Unknown || g.status == Status::Failed || g.status == Status::Outdated)
+            rows.push_back(neoui::action(g.status == Status::Failed ? "TRY AGAIN" : g.status == Status::Outdated ? "GET IT READY AGAIN" : "GET IT READY",
+                                         [path, title = g.title]() { enqueue(path); ui.say(title + " gets ready now."); },
+                                         g.status == Status::Outdated ? "An older launcher got it ready. It has to be done once more." : "It takes a minute or a few, only once."));
         if (g.status == Status::Native)
-            rows.push_back(neoui::action("PREPARE AGAIN", [path]() {
+            rows.push_back(neoui::action("GET IT READY AGAIN", [path, title = g.title]() {
                 Game gg = game_copy(path);
                 if (!gg.id.empty()) remove((game_cache(gg) + "/game.so").c_str());
-                enqueue(path); ui.say("QUEUED");
-            }, "Gets the game ready again from its files. Use it when the game does not start."));
-        if (g.status == Status::Queued)
-            rows.push_back(neoui::action("REMOVE FROM QUEUE", [path]() {
-                if (play_after_translation == path) forget_waiting();
+                enqueue(path); ui.say(title + " gets ready now.");
+            }, "Does it once more from the game's files. Use it when the game does not start."));
+        if (g.status == Status::Queued && !g_queue.empty() && g_queue.front() != path)
+            rows.push_back(neoui::action("DO THIS ONE FIRST", [path, title = g.title]() {
                 g_queue.erase(std::remove(g_queue.begin(), g_queue.end(), path), g_queue.end());
-            }));
-        if (path == g_job_path) rows.push_back(neoui::action("STOP PREPARING", []() { cancel_job(); ui.say("CANCELLED"); }));
+                g_queue.push_front(path);
+                ui.say(title + " comes next.");
+            }, "Before the other games that wait."));
+        if (g.status == Status::Queued || path == g_job_path)
+            rows.push_back(neoui::action("CANCEL", [path, title = g.title]() { stop_ready(path); ui.say(title + " is stopped. It stands under \"Not ready\"."); }, "It does not get ready now. You can start it again at any time."));
 #ifndef NGL_AOT_ONLY_68K
         rows.push_back(neoui::action("PLAY IN INTERPRETER", [path]() { play(path, true); }, "reference mode without translated code"));
 #endif
@@ -4011,9 +4395,9 @@ static std::vector<LibraryTab> library_tabs()
     int missing=0;
     {
         std::lock_guard<std::mutex> lock(g_mx);
-        for(const auto &g:g_games)missing+=!g.need.empty();
+        for(const auto &g:g_games)missing+=needs_player(g);
     }
-    const std::string lost="Missing ("+std::to_string(missing)+")";
+    const std::string lost="Not ready ("+std::to_string(missing)+")";
     if(missing||g_filter==F_MISSING)tabs.push_back({F_MISSING,lost,lost});
     if(g_filter==F_CD||g_filter==F_AES||g_filter==F_CPS||g_filter==F_NATIVE||g_filter==F_NOT_NATIVE)
         tabs.push_back({g_filter,arcade::nice(filter_names[g_filter]),arcade::nice(filter_names[g_filter])});
@@ -4172,10 +4556,6 @@ std::string status_line()
     std::string s = std::to_string(total) + (total == 1 ? " GAME  " : " GAMES  ") + std::to_string(native) + " READY";
     if (g_id_todo > 0) s += "  CHECKING " + std::to_string((int)g_id_todo);
     if (!unpacked_now.empty()) s += "  UNPACKING " + unpacked_now;
-    if (g_job) {
-        s += "  TRANSLATING " + stem_of(g_job_path);
-        if (!g_queue.empty()) s += " +" + std::to_string(g_queue.size());
-    }
     return s;
 }
 
@@ -4446,7 +4826,7 @@ std::string lack_text(const Game &g)
     if (g.status == Status::Bad) return g.why;
     switch (lack_of(g)) {
     case Lack::runtime:
-        if (neo(g)) return "This copy of the launcher cannot prepare Neo Geo games: " + g_tool_named + " is not in its folder. Use the whole Arcade Launcher folder, then choose Retry.";
+        if (neo(g)) return "This copy of the launcher cannot get Neo Geo games ready: " + g_tool_named + " is not in its folder. Use the whole Arcade Launcher folder, then choose Retry.";
         return "The launcher's own file for this game is not in its runtime folder. Unpack the whole Arcade Launcher folder again, then choose Retry.";
     case Lack::unsupported: return "This launcher does not play this set by itself yet. It plays with a game program of its own, " + g.need + ".";
     case Lack::incomplete:
@@ -4482,11 +4862,10 @@ std::string status_words(const Game &g)
     if (!play_after_translation.empty() && g_when_ready && g.key() == play_after_translation) return "Getting ready, then it goes online";
     switch (g.status) {
     case Status::Native: return "Ready";
-    case Status::Translating: return "Getting ready...";
-    case Status::Queued: return "Waiting to get ready";
-    case Status::Untranslated: return "Not prepared yet";
-    case Status::Failed: return "Could not be prepared";
-    case Status::Outdated: return "Needs preparing again";
+    case Status::Translating: case Status::Queued: return how_far(g);
+    case Status::Untranslated: return g_disk_low ? "Not ready yet: the disk is nearly full" : "Not ready yet";
+    case Status::Failed: return "Could not be made ready";
+    case Status::Outdated: return "Has to get ready again";
     default: return "Checking...";
     }
 }
@@ -4502,20 +4881,23 @@ ImU32 status_colour(const Game &g)
 
 /* ---- adding games: files or folders, chosen in Windows' own window or dropped on the launcher. The files stay where
    they are. What came of each is said, and the (first) new game is chosen in the list. */
+/* false: it is not in the list that is shown */
+static bool choose_game(const std::string &key)
+{
+    const std::vector<int> v = visible_games();
+    std::lock_guard<std::mutex> lk(g_mx);
+    for (size_t i = 0; i < v.size(); i++) if (g_games[(size_t)v[i]].key() == key) { ui.pages.front().sel = (int)i; return true; }
+    return false;
+}
+/* the game that was added last: when it is ready it becomes the chosen one, if the player has not chosen another meanwhile */
+static std::string g_choose_ready, g_chosen_then;
 void select_game(const std::string &key, bool missing)
 {
     if (ui.pages.empty() || ui.pages.front().title != "GAMES") return;
     pop_to(1);
-    Page &pg = ui.pages.front();
-    auto find = [&]() {
-        std::vector<int> v = visible_games();
-        std::lock_guard<std::mutex> lk(g_mx);
-        for (size_t i = 0; i < v.size(); i++) if (g_games[(size_t)v[i]].key() == key) { pg.sel = (int)i; return true; }
-        return false;
-    };
     lib_query.clear(); lib_focus=false;
     if (missing) g_filter = F_MISSING;
-    if (!find()) { g_filter = missing ? F_MISSING : F_ALL; find(); }
+    if (!choose_game(key)) { g_filter = missing ? F_MISSING : F_ALL; choose_game(key); }
     g_home_seen_sel = -2;
 }
 const char PLAYS[] = "This launcher plays arcade games (Neo Geo, Neo Geo CD, Capcom CPS-1 and CPS-2, others with MAME), the discs of PlayStation, PlayStation 2, PSP, Dreamcast, Saturn, Sega CD, PC Engine CD, Wii and GameCube, the games of Nintendo 64, Nintendo DS and the older consoles and handhelds, and MSX, DOS and adventure games.";
@@ -4635,7 +5017,7 @@ void add_paths(const std::vector<std::string> &paths)
                     bad_files.push_back(f);
                     /* a disc in a packed file: what it is, or why it was not unpacked */
                     if (const auto told = g_packed_said.find(f); told != g_packed_said.end() && !told->second.empty()) { add(name + told->second); continue; }
-                    const std::string is = what_it_is(f), x = ext_of(f);
+                    const std::string is = what_it_is(f), x = packed_kind(f);
                     add(name + (!is.empty() ? (x == "zip" ? " holds " : " is ") + not_played(is) :
                                 x == "7z" || x == "rar" ? " has no game in it that the launcher knows, or this Windows cannot open it. Unpack it and add the file that is in it." :
                                 " is not a game this launcher plays yet. " + std::string(PLAYS)));
@@ -4658,15 +5040,14 @@ void add_paths(const std::vector<std::string> &paths)
                 g_cfg.rom_files.erase(std::remove(g_cfg.rom_files.begin(), g_cfg.rom_files.end(), f), g_cfg.rom_files.end());
             save_settings();
         }
-        /* a few new Neo Geo games are made ready at once, so that Play need not wait (a big folder: each at its first Play) */
-        std::vector<std::string> soon;
+        /* (new Neo Geo games get ready by themselves: prepare_by_itself) */
+        int soon = 0;
         {
             std::lock_guard<std::mutex> lk(g_mx);
-            for (auto &g : g_games) if (counted(g) && !before->count(g.key()) && neo(g) && g.need.empty() && g.status != Status::Native && g.status != Status::Bad) soon.push_back(g.key());
+            for (auto &g : g_games) soon += !before->count(g.key()) && coming(g);
         }
-        if (soon.size() <= 3) for (auto &k : soon) enqueue(k);
-        if (fresh.size() == 1) add("Added: " + fresh[0] + ".");
-        else if (fresh.size() > 1) add(std::to_string(fresh.size()) + " games added.");
+        if (fresh.size() == 1) add("Added: " + fresh[0] + "." + (soon ? " It gets ready now, and is in your library in about a minute." : ""));
+        else if (fresh.size() > 1) add(std::to_string(fresh.size()) + " games added." + (soon > 1 ? " The Neo Geo games get ready one after another and come into your library by themselves." : ""));
         int lacking = 0, there = 0;
         std::string waits;   /* a game of the folder that lacks something */
         std::vector<std::string> strange;
@@ -4684,7 +5065,7 @@ void add_paths(const std::vector<std::string> &paths)
         }
         if (fresh.empty() && !dirs.empty() && !there && !waits.empty()) { add(waits); lacking = lacking > 1 ? lacking : 0; }
         else if (fresh.empty() && !dirs.empty()) add(there == 1 ? "The game in " + dirs[0] + " is already in your list." : there ? "All " + std::to_string(there) + " games in " + dirs[0] + " are already in your list." : "No game this launcher plays is in " + dirs[0] + ".");
-        if (lacking) text += "  " + std::to_string(lacking) + (lacking == 1 ? " game cannot be played yet: open the Missing tab to see what it needs." : " games cannot be played yet: open the Missing tab to see what they need.");
+        if (lacking) text += "  " + std::to_string(lacking) + (lacking == 1 ? " game cannot be played yet: the tab \"Not ready\" says what it needs." : " games cannot be played yet: the tab \"Not ready\" says what they need.");
         if (!strange.empty()) {
             text += "  Not played yet: ";
             for (size_t i = 0; i < strange.size() && i < 3; i++) text += (i ? ", " : "") + strange[i];
@@ -4692,7 +5073,7 @@ void add_paths(const std::vector<std::string> &paths)
         }
         if (text.empty() && off && off == (int)files.size() && dirs.empty()) return;   /* (all of them were taken off again: that was said) */
         ui.say(text.empty() ? "Done" : text, said.empty() && !fresh.empty() ? 8000 : 14000);
-        if (!first.empty()) select_game(first, false);
+        if (!first.empty()) { select_game(first, false); g_choose_ready = first; g_chosen_then = selected_path(); }
         else if (!first_need.empty()) select_game(first_need, true);
     });
 }
@@ -4975,6 +5356,7 @@ int current_tab()
     for (size_t i = 1; i < ui.pages.size(); i++) {   /* wherever it was opened from */
         const std::string &t = ui.pages[i].title;
         if (t == "PUBLIC LOBBY") return 6;
+        if (t == "GUIDES") return 7;
         if (t == "HOST MATCH") return 0;
         if (t == "FRIENDS") return 4;
         if (t == "PROFILE") return 5;
@@ -4993,6 +5375,7 @@ void open_tab(int t)
     else if (t == 4) online_people_page();
     else if (t == 5) profile_page();
     else if (t == 6) public_page();
+    else if (t == 7) guides_page();
 }
 static void show_collection(int f)
 {
@@ -5071,6 +5454,15 @@ static void shell_icon(ImDrawList *dl, ImVec2 center, float s, int id, ImU32 col
     case 14:
         dl->PathArcTo(at(0,1),7*s,-.85f,3.992f,28);dl->PathStroke(color,weight,0);
         stroke(0,-9,0,0);break;
+    case 18: // Guides: an open book
+        for(int i:{-1,1}){
+            dl->PathLineTo(at(0,-5));
+            dl->PathBezierCubicCurveTo(at(i*3.f,-7.5f),at(i*6.f,-7.5f),at(i*9.f,-6.5f));
+            dl->PathLineTo(at(i*9.f,5.5f));
+            dl->PathBezierCubicCurveTo(at(i*6.f,4.5f),at(i*3.f,4.5f),at(0,7));
+            dl->PathStroke(color,weight,0);
+        }
+        stroke(0,-5,0,7);break;
     }
 }
 
@@ -5220,7 +5612,8 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
         label(51,h-52,15,ink,fit_end(fb,15*s,g_cfg.net_name,(side-69)*s),true);
         label(51,h-32,12,muted,"#"+g_cfg.net_tag);
     }
-    box(19,h-145,side-38,1,line);
+    box(19,h-185,side-38,1,line);
+    if(nav(h-176,"Guides",18,sidebar_tab==7))after=[](){open_tab(7);};
     if(nav(h-136,"AG Settings",4,sidebar_tab==2))after=[](){open_tab(2);};
     if(nav(h-96,"More",5,sidebar_tab==3))after=[](){open_tab(3);};
     if(!update_version.empty())dl->AddCircleFilled(p(side-23,h-77),3*s,ruby);
@@ -5244,6 +5637,149 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
             if(page.sel==i&&!focus::now.keys)box(bx+4,y+151,106,2,ruby);
         }
         if(io.MouseClicked[1])after=rows[0].activate;
+        return;
+    }
+    if(!home && !ui.capturing() && online_page_is("GUIDES")){
+        guides_fresh();
+        auto &page=ui.pages.back();
+        const auto rows=page.build();
+        const int count=(int)rows.size();
+        if(page.sel<1 || page.sel>=count || rows[page.sel].kind==neoui::ROW_HEADER)page.sel=focus::now.sel=1;
+        label(X,18,26,ink,"Guides",true);
+        spot(R-70,17,70,32,focus::TOP,"back");
+        if(btn(R-70,17,70,32,"Back") || io.MouseClicked[1])after=[](){ui.pop();};
+        box(X,65,W,1,line);
+        /* at the left all kinds of games, under their headings */
+        const float top=76,low=h-14,room=low-top,navW=std::clamp(W*.3f,176.f,250.f),rowH=31,headH=34;
+        std::vector<float> at(1,0.f);
+        for(const auto &r:rows)at.push_back(at.back()+(r.kind==neoui::ROW_HEADER?headH:rowH));
+        static float down=0;
+        if(page.seen!=page.sel){                   /* the chosen one is in view, with its heading */
+            down=std::clamp(down,at[page.sel+1]-room,at[rows[page.sel-1].kind==neoui::ROW_HEADER?page.sel-1:page.sel]);
+            g_guide_down=0;
+        }
+        page.seen=page.sel;
+        if(hit(X,top,navW,room))down-=io.MouseWheel*rowH*2;
+        down=std::clamp(down,0.f,std::max(0.f,at.back()-room));
+        page.visible=std::max(1,int(room/rowH)-1);
+        focus::list(p(X,top),p(X+navW,low),0,count);
+        dl->PushClipRect(p(X,top),p(X+navW,low),true);
+        for(int i=0;i<count;++i){
+            const float y=top+at[i]-down;
+            if(y+headH<top||y>low)continue;
+            if(rows[i].kind==neoui::ROW_HEADER){
+                std::string wide;
+                for(char c:rows[i].label)(wide+=c)+=' ';
+                label(X+3,y+13,11,muted,wide,true);
+                continue;
+            }
+            const bool on=page.sel==i,hot=hit(X,std::max(y,top),navW,std::min(y+rowH,low)-std::max(y,top));
+            if(on||hot)box(X,y,navW-2,rowH-2,on?active:rail,4);
+            if(on)box(X,y,3,rowH-2,focus::elsewhere()?muted:ruby,1);
+            label(X+14,y+5,15,on||hot?ink:muted,fit_end(on?fb:fr,15*s,rows[i].label,(navW-24)*s),on);
+            if(hot && io.MouseClicked[0])page.sel=i;
+        }
+        dl->PopClipRect();
+        if(at.back()>room)box(X+navW+3,top+room*down/at.back(),3,room*room/at.back(),line,1);
+        const auto chosen=std::find_if(g_guides.begin(),g_guides.end(),[&](const ag::guide::Page &g){return g.name==rows[page.sel].label;});
+        if(chosen==g_guides.end())return;
+        const ag::guide::Page &g=*chosen;
+        /* at the right what the chosen one needs */
+        const float dx=X+navW+26,dw=std::min(R-dx,680.f);
+        auto words=[&](float x,float y,float fs,ImU32 c,const std::string &t,float width){
+            dl->AddText(fr,fs*s,p(x,y),c,t.c_str(),nullptr,width*s);
+            return fr->CalcTextSizeA(fs*s,FLT_MAX,width*s,t.c_str()).y/s;
+        };
+        float y=top-2;
+        label(dx,y,23,ink,fit_end(fb,23*s,g.name,dw*s),true);
+        y+=35;
+        y+=words(dx,y,15,muted,g.lead,dw)+13;
+        const auto does=guide_does(g);
+        float bx=dx;
+        for(size_t i=0;i<does.size();++i){
+            const float bw=std::max(108.f,text_w(fb,14*s,does[i].label)/s+30);
+            if(bx+bw>R&&bx>dx){bx=dx;y+=42;}
+            spot(bx,y,bw,34,focus::BODY,"do "+std::to_string(i),-1,i?0:focus::HOME);
+            if(btn(bx,y,bw,34,does[i].label,!i))after=does[i].go;
+            bx+=bw+10;
+        }
+        y+=50;
+        const float from=y,space=low-from;         /* (from here on it can be longer than the window) */
+        if(hit(dx,from,R-dx,space))g_guide_down-=io.MouseWheel*60;
+        g_guide_down=std::clamp(g_guide_down,0.f,g_guide_more);
+        dl->PushClipRect(p(dx-2,from),p(R,low),true);
+        y-=g_guide_down;
+        auto heading=[&](const char *name){box(dx,y+3,3,16,ruby);label(dx+12,y,17,ink,name,true);y+=29;};
+        /* on every console's page in this order: what you need, how to add it, what happens then */
+        const bool console=!g.machines.empty();
+        auto system_files=[&](){
+            for(const auto &n:g.needs){
+                const bool has=n.here>=n.files;
+                const ImU32 c=has?SUCCESS:n.must&&g.id!="bios"?ACCENT:muted;
+                if(has){                           /* it is there: a tick. Else an empty ring */
+                    dl->AddCircleFilled(p(dx+11,y+10),8.5f*s,c,24);
+                    const ImVec2 tick[]={p(dx+7,y+10.5f),p(dx+10,y+13.5f),p(dx+15.5f,y+7)};
+                    dl->AddPolyline(tick,3,bg,0,1.9f*s);
+                }else dl->AddCircle(p(dx+11,y+10),7.6f*s,c,24,1.8f*s);
+                const std::string state=has?"you have it":n.here?std::to_string(n.here)+" of "+std::to_string(n.files)+" files are here":!n.must?"the games start without it":g.id=="bios"?"not added yet":"still needed";
+                y+=words(dx+32,y,15,ink,n.what+(n.called.empty()?"":", "+n.called)+": "+state,dw-32)+8;
+            }
+            if(!g.without.empty())y+=words(dx,y,14.5f,muted,g.without,dw)+2;
+        };
+        if(console||!g.files.empty()||!g.packed.empty()){
+            heading("What you need");
+            float x=dx;
+            for(const auto &ending:g.files){
+                const float cw=text_w(fb,15*s,ending)/s+22;
+                if(x+cw>dx+dw){x=dx;y+=34;}
+                box(x,y,cw,28,shade,5);
+                dl->AddRect(p(x,y),p(x+cw,y+28),line,5*s);
+                label(x+11,y+5,15,ink,ending,true);
+                x+=cw+8;
+            }
+            if(!g.files.empty())y+=36;
+            if(!g.packed.empty())y+=words(dx,y,14.5f,muted,g.packed,dw);
+            if(console&&(!g.needs.empty()||!g.without.empty())){
+                y+=14;
+                label(dx,y,15,ink,"System file (BIOS)",true);
+                y+=25;
+                system_files();
+            }
+            y+=18;
+        }
+        heading(console||g.id=="start"?"How to add it":"How to do it");
+        for(size_t i=0;i<g.steps.size();++i){
+            const std::string number=std::to_string(i+1);
+            dl->AddCircleFilled(p(dx+11,y+10),11*s,active,28);
+            label(dx+11-text_w(fb,13*s,number)/(2*s),y+2,13,ink,number,true);
+            y+=std::max(22.f,words(dx+32,y,15,ink,g.steps[i],dw-32))+9;
+        }
+        y+=11;
+        if(!console&&!g.needs.empty()){
+            heading("Which consoles have one");
+            system_files();
+            y+=11;
+        }
+        if(!g.then.empty()||!g.online.empty()){
+            heading("What happens then");
+            auto point=[&](const std::string &name,const std::string &what){
+                label(dx,y,15,ink,name,true);
+                y+=words(dx+94,y,15,ink,what,dw-94)+10;
+            };
+            for(const auto &[name,what]:g.then)point(name,what);
+            if(!g.online.empty())point("Online",g.online);
+            y+=9;
+        }
+        if(!g.notes.empty()){
+            heading("Good to know");
+            for(const auto &note:g.notes){
+                dl->AddCircleFilled(p(dx+11,y+10.5f),2.6f*s,muted,12);
+                y+=words(dx+32,y,15,ink,note,dw-32)+8;
+            }
+        }
+        dl->PopClipRect();
+        g_guide_more=std::max(0.f,y+g_guide_down-low);
+        if(g_guide_more>0)box(R+7,from+space*g_guide_down/(space+g_guide_more),3,space*space/(space+g_guide_more),muted,1);
         return;
     }
     if(!home && !ui.capturing() && !ui.pages.empty() &&
@@ -5270,10 +5806,10 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
             // Row order follows the visible grid: tools, shortcuts, exit.
             page.visible=count;
             heading(69,"Library & maintenance");
-            const char *names[]={"Rescan folders","Open games folder","Prepare games","Updates",
+            const char *names[]={"Rescan folders","Open games folder","Get all games ready","Updates",
                 "Back to games","Public rooms","Private match","My profile","Friends","AG Settings","Quit launcher"};
             const char *details[]={"Look for new games in all folders","Browse local game files",
-                "Queue games that need translation","Check for launcher updates"};
+                "Also the ones you stopped","Check for launcher updates"};
             const int icons[]={9,11,12,13,0,8,3,7,6,4,14};
             float cardH=std::clamp((h-400)/2,84.f,115.f);
             float links=104+2*cardH+42;
@@ -5431,6 +5967,7 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
         }
         if(end-first>visible)box(R+7,top+room*(start-first)/(end-first),3,room*visible/(end-first),muted,1);
         box(panel,h-93,panelW,1,line);
+        ui.foot_room=93;
         std::string help=nice(rows[page.sel].desc);
         if(rows[page.sel].label=="COLOURS")help="Choose a dark or light theme for the launcher.";
         if(rows[page.sel].label=="GAME PICTURES")help="Official covers download once per game. Custom artwork in Game options takes priority.";
@@ -5940,6 +6477,7 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
         if(pads)st.pad=pad_key;
         st.bar=pads;
         st.help="Enter: select    Esc: back    Left / Right: change";
+        st.quiet=true;
         ui.draw_page(dl,p(L,0),ImVec2(size.x-L*s,size.y),st,s,redraw_in_ms);
         return;
     }
@@ -6052,13 +6590,23 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
             }
             if(!historyView&&!g.year.empty())meta+="   /   "+g.year;
             if(!historyView&&!g.maker.empty()&&g.engine!="dolphin")meta+="   /   "+g.maker;
+            const bool waited=!play_after_translation.empty()&&key==play_after_translation;
             if(const std::string lack=lack_short(g);!lack.empty())meta=lack;
+            else if(waited)meta=how_far(g)+(g_when_ready?".  Then the match starts.":".  Then it starts by itself.");
+            else if(needs_player(g))meta=status_words(g);
             label(tx,top+hero-77,14,muted,fit_end(fr,14*s,meta,tw*s));
 
             bool bad=g.status==Status::Bad,need=!bad&&lack_of(g)!=Lack::none;
             const bool ready=!need&&!bad&&(g.status==Status::Native||g.checking);   /* (a ZIP-only game is only looked at: nothing is prepared) */
-            spot(tx,by,104,34,focus::HERO,"play",-1,focus::HOME);
-            if(btn(tx,by,104,34,need?(lack_of(g)==Lack::runtime?"Retry":"Locate file"):bad?"Replace":g.status==Status::Failed?"Retry":ready?(historyView?"    Play again":"   Play"):"Prepare & play",true)){
+            const bool later=!need&&!bad&&!ready&&g.status!=Status::Failed;   /* (it gets ready first) */
+            const float main=waited||later?136.f:104.f;
+            spot(tx,by,main,34,focus::HERO,"play",-1,focus::HOME);
+            if(waited){
+                box(tx,by,main,34,rail,4);
+                label(tx+(main-text_w(fb,14*s,"Starts when ready")/s)/2,by+9,14,muted,"Starts when ready",true);
+                spot(tx+main+8,by,84,34,focus::HERO,"cancel");
+                if(btn(tx+main+8,by,84,34,"Cancel"))after=[title=g.title](){forget_waiting();ui.say(title+" does not start by itself now. It still gets ready.");};
+            }else if(btn(tx,by,main,34,need?(lack_of(g)==Lack::runtime?"Retry":"Locate file"):bad?"Replace":g.status==Status::Failed?"Retry":ready?(historyView?"    Play again":"   Play"):"Play when ready",true)){
                 if(need)after=[g](){choose_missing(g);};
                 else if(bad)after=[](){add_files_dialog();};
                 else after=[key](){play(key,false);};
@@ -6067,7 +6615,7 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
                 float px=tx+(historyView?10:23);   /* (the triangle of Play) */
                 dl->AddTriangleFilled(p(px,by+10),p(px,by+24),p(px+11,by+17),IM_COL32_BLACK);
             }
-            float bx=tx+112;
+            float bx=tx+main+8+(waited?92:0);
             if(ready&&has_progress(g)){
                 spot(bx,by,104,34,focus::HERO,"continue");
                 if(btn(bx,by,104,34,"Continue"))after=[key](){play(key,false,{"--continue"});};
@@ -6076,6 +6624,11 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
             if((need&&lack_of(g)!=Lack::runtime)||bad){
                 spot(bx,by,80,34,focus::HERO,"rescan");
                 if(btn(bx,by,80,34,"Rescan"))after=[](){look_again();};
+                bx+=88;
+            }
+            if(need&&lack_of(g)==Lack::incomplete){   /* what it lacks, and how to add it */
+                spot(bx,by,80,34,focus::HERO,"guide");
+                if(btn(bx,by,80,34,"Guide"))after=[at=guide_of(g)](){guides_page(at);};
                 bx+=88;
             }
             if(!bad&&!need&&!offline_only(g)&&cart(g)){
@@ -6090,16 +6643,28 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
             if(btn(bx+44,by,36,34,""))after=[key](){game_options_page(key);};
             shell_icon(dl,p(bx+62,by+17),s,5,ink);
         }else{
-            const bool fav=g_filter==F_FAVOURITES, recent=g_filter==F_RECENT, none=imports&&g_filter==F_ALL&&lib_query.empty();
+            const bool fav=g_filter==F_FAVOURITES, recent=g_filter==F_RECENT;
+            const char *system=g_filter==F_NEOGEO?"neogeo":g_filter==F_CPS1||g_filter==F_CPS2?"cps":"";   /* (their tabs are there before they have a game) */
+            const bool here=imports&&(g_filter==F_ALL||*system)&&lib_query.empty();
+            const bool first=here&&g_filter!=F_CPS1&&g_filter!=F_CPS2&&!coming_games().empty();   /* (nothing to play yet, but soon) */
+            const int waits=first||fav||recent||g_filter==F_MISSING||!lib_query.empty()?0:waiting_here();
+            const bool none=here&&!waits,done=g_filter==F_MISSING&&lib_query.empty();
+            const std::string yet=first?"Your first game gets ready":std::string("No ")+(g_filter==F_NEOGEO?"Neo Geo ":g_filter==F_CPS1?"CPS1 ":g_filter==F_CPS2?"CPS2 ":"")+"games yet";
             label(X+24,top+30,24,ink,!lib_query.empty()?"No matching games":
-                  fav?(favoriteSystem?"No favorites for this system":"No favorites yet"):recent?(historyDays?"No games in this period":"Nothing played yet"):none?"No games yet":"No games in this view",true);
+                  fav?(favoriteSystem?"No favorites for this system":"No favorites yet"):recent?(historyDays?"No games in this period":"Nothing played yet"):none||first?yet:
+                  waits?(waits==1?std::string("1 game is not ready yet"):std::to_string(waits)+" games are not ready yet"):done?"Nothing is missing":"No games in this view",true);
             label(X+24,top+71,14,muted,!lib_query.empty()?"Try a shorter title or clear your search.":
                   fav?(favoriteSystem?"Try All games below.":"Choose the heart of a game to keep it here."):
                   recent?(historyDays?"Change the date filter to see older games.":"Launch a game from your library to see it here."):
-                  none?"Add game files, or a folder with games in it. They stay where they are.":"Add game files or select a different filter.");
-            spot(X+24,top+104,129,34,focus::HERO,"all",-1,focus::HOME);
-            if(none){
+                  first?"About a minute, only once. Then it stands here, and Play starts it at once.":none?"Add game files, or a folder with games in it. They stay where they are.":
+                  waits?"Something is still needed before Play works.":done?(coming_games().empty()?"Every game is ready to play.":"What still gets ready comes into your library by itself."):"Add game files or select a different filter.");
+            spot(X+24,top+104,waits?165:129,34,focus::HERO,"all",-1,focus::HOME);
+            if(waits){
+                if(btn(X+24,top+104,165,34,"See what is needed",true))after=[](){show_collection(F_MISSING);};
+            }else if(none||first){
                 if(btn(X+24,top+104,129,34,"+ Add games",true))after=[](){add_files_dialog();};
+                spot(X+163,top+104,146,34,focus::HERO,"how");
+                if(btn(X+163,top+104,146,34,"How to add games"))after=[at=std::string(system)](){guides_page(at);};
             }else if(btn(X+24,top+104,129,34,"Show all games"))after=[](){show_collection(F_ALL);};
         }
     }
@@ -6237,7 +6802,35 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
         shell_icon(dl,p(x+16,ty+14),s,16+mode,selected?ACCENT:ink);
         if(hot&&io.MouseClicked[0])after=[mode](){g_cfg.library_list=mode!=0;save_settings();g_home_seen_sel=-2;};
     }
-    const float y=ty+50,bottom=h-28,area=bottom-y,gap=10;
+    float y=ty+50;
+    if(!savedView)if(const auto soon=coming_games();!soon.empty()){   /* what gets ready: one line over the list, with a button of its own to stop it */
+        const Game &g=soon[0];
+        const std::string key_=g.key();
+        const bool waited=key_==play_after_translation,one=soon.size()==1;
+        const float play_=R-8-84-8-136,text_=play_-X-58;
+        box(X,y,W,48,rail,6);
+        if(!one)spot(X,y,play_-X-8,48,focus::READY,"all");
+        if(!one&&hit(X,y,play_-X-8,48)){box(X,y,play_-X-8,48,active,6);if(io.MouseClicked[0])after=[](){ready_page();};}
+        draw_pic(dl,g,p(X+7,y+5),p(X+39,y+42),3*s,0,true);
+        label(X+50,y+6,15,ink,fit_end(fb,15*s,g.title,text_*s),true);
+        std::string say=g.status==Status::Unknown?"Looking at it":how_far(g);
+        if(waited)say+=g_when_ready?".  Then the match starts.":".  Then it starts by itself.";
+        if(!one)say+="   /   "+std::to_string(soon.size()-1)+(soon.size()==2?" more game waits":" more games wait");
+        label(X+50,y+25,13,muted,fit_end(fr,13*s,say,text_*s));
+        if(g.percent>=0){box(X+3,y+45,W-6,3,shade,1.5f);box(X+3,y+45,(W-6)*std::max(1,g.percent)/100.f,3,ruby,1.5f);}
+        spot(play_,y+8,136,30,focus::READY,"play",-1,focus::HOME);
+        if(waited){
+            box(play_,y+8,136,30,shade,4);
+            label(play_+(136-text_w(fr,13*s,"Starts when ready")/s)/2,y+15,13,muted,"Starts when ready");
+        }else if(btn(play_,y+8,136,30,"Play when ready"))after=[key_](){play(key_,false);};
+        spot(R-92,y+8,84,30,focus::READY,"cancel");
+        if(btn(R-92,y+8,84,30,"Cancel"))after=[key_,waited,title=g.title](){
+            if(waited){forget_waiting();ui.say(title+" does not start by itself now. It still gets ready.");}
+            else{stop_ready(key_);ui.say(title+" is stopped. It stands under \"Not ready\", where you can start it again.");}
+        };
+        y+=58;
+    }
+    const float bottom=h-28,area=bottom-y,gap=10;
     const bool lib_list=g_cfg.library_list;
     const int size_=g_cfg.thumb_size;
     int cols=lib_list?1:size_==0?std::clamp(int((W+gap)/(104+gap)),5,12):size_==2?std::clamp(int((W+gap)/(176+gap)),3,6):std::clamp(int((W+gap)/(136+gap)),4,6);
@@ -6270,8 +6863,8 @@ void draw_shell(bool home, ImDrawList *dl, ImVec2 pos, ImVec2 size, float s, Uin
             const Pic *cover=!lib_list&&g_cfg.thumb_style==1?picture_for(g):nullptr;
             if(cover){   /* filled: cut at the sides or at the foot, never squeezed */
                 const float ratio=pw/bh,u=.92f*std::min(1.f,ratio/cover->shape),v=.92f*std::min(1.f,cover->shape/ratio),y0=(1-v)*.3f;
-                dl->AddImageRounded((ImTextureID)(intptr_t)cover->tex,p(x,cy),p(x+pw,cy+bh),ImVec2((1-u)/2,y0),ImVec2((1+u)/2,y0+v),IM_COL32(255,255,255,g.need.empty()?255:120),3*s);
-            }else draw_pic(dl,g,p(x,cy),p(x+pw,cy+bh),3*s,0,g.need.empty(),true,g_cfg.thumb_style==2);
+                dl->AddImageRounded((ImTextureID)(intptr_t)cover->tex,p(x,cy),p(x+pw,cy+bh),ImVec2((1-u)/2,y0),ImVec2((1+u)/2,y0+v),IM_COL32(255,255,255,needs_player(g)?120:255),3*s);
+            }else draw_pic(dl,g,p(x,cy),p(x+pw,cy+bh),3*s,0,!needs_player(g),true,g_cfg.thumb_style==2);
         }
         if(sel||hot)dl->AddRect(p(x-1,cy-1),p(x+cw+1,cy+bh+1),sel&&!focus::elsewhere()?ruby:muted,3*s,0,2*s);
         float lx=lib_list?x+pw+15:x+3,ly=lib_list?cy+7:cy+ph+6;
@@ -6456,6 +7049,13 @@ static bool focus_key(int key)
     const bool home = ui.pages.size() == 1 && pg.title == "GAMES";
     if (home && ui.pad_used && (key == neoui::K_PGUP || key == neoui::K_PGDN)) { pg.focus = {}; library_next(key == neoui::K_PGUP ? -1 : 1); return true; }
     if (!home && pg.tabs > 1 && (key == neoui::K_PGUP || key == neoui::K_PGDN)) { pg.focus = {}; return false; }   /* another category: on its rows */
+    if (pg.title == "GUIDES" && g_guide_more > 0) {   /* the text beside the list goes on: the right stick moves it, and up and down from its buttons */
+        const bool stick = key == neoui::K_FAST_UP || key == neoui::K_FAST_DOWN;
+        const int d = key == neoui::K_FAST_UP || key == neoui::K_UP ? -1 : key == neoui::K_FAST_DOWN || key == neoui::K_DOWN ? 1 : 0;
+        const int at = pg.focus.on && pg.focus.part == focus::BODY ? focus::find(focus::now.spots, pg.focus) : -1;
+        const bool own = at >= 0 && d && focus::nearest(focus::now.spots, focus::now.spots[(size_t)at], focus::BODY, 0, d) < 0 && (d < 0 ? g_guide_down > 0 : g_guide_down < g_guide_more);
+        if (d && (stick || own)) { g_guide_down = std::clamp(g_guide_down + 48 * d, 0.f, g_guide_more); return true; }
+    }
     if (key == neoui::K_FAST_UP || key == neoui::K_FAST_DOWN || key == neoui::K_LT || key == neoui::K_RT) {
         if (focus::now.end <= focus::now.first && pg.extent <= 0) return true;   /* (nothing to go through) */
         pg.focus = {};
@@ -6555,7 +7155,8 @@ static Bar bar_items()
         t.push_back(b + "back");
     }
     if (typing && !(at >= 0 && (focus::now.spots[(size_t)at].is & focus::TYPES))) t.push_back(x + (typing == 1 ? "search" : "type"));
-    if (home && at < 0) { if (g_home.lines.size() > (g_filter == F_RECENT ? 4 : 1)) t.push_back(g_filter == F_RECENT ? "{RS} scroll" : "{RS} next letter"); }
+    if (pg.title == "GUIDES") { if (g_guide_more > 0) t.push_back("{RS} read on"); }
+    else if (home && at < 0) { if (g_home.lines.size() > (g_filter == F_RECENT ? 4 : 1)) t.push_back(g_filter == F_RECENT ? "{RS} scroll" : "{RS} next letter"); }
     else if (at < 0 && pg.informs()) { if (pg.extent > 0) t.push_back("{^v} read on"); }
     else if (at < 0 && focus::now.end > focus::now.first && (pg.tabs > 1 ? pg.tab_end - pg.tab_first : focus::now.end - focus::now.first) > pg.visible) t.push_back("{RS} scroll");
     return bar;
@@ -6597,6 +7198,7 @@ static void draw_frame(ImDrawList *dl, float s)
 
 std::function<void()> draw_ui(Uint32 *redraw_in_ms)
 {
+    ui.foot_room = 0;
     ImGuiViewport *vp = ImGui::GetMainViewport();
     ImDrawList *dl = ImGui::GetBackgroundDrawList();
     const float s = arcade::scale(vp->Size, g_cfg.text_size);
@@ -6645,22 +7247,14 @@ std::function<void()> draw_ui(Uint32 *redraw_in_ms)
     }
     draw_typing(dl,pos,size,s);
     if (bar > 0) draw_bar(dl, vp->Pos, vp->Size, bar, bs);
-    if (home || online_page_is("SETTINGS") || online_page_is("MAIN MENU") || online_page_is("PROFILE") || online_page_is("PROFILE PREVIEW") ||
-        online_page_is("EDIT PROFILE") || online_page_is("GAME ARTWORK") || online_page_is("FRIENDS") ||
-        online_page_is("ONLINE") || online_page_is("PUBLIC LOBBY") || online_page_is("CHOOSE PUBLIC GAME") ||
-        online_page_is("MY NAME ONLINE") || online_page_is("ADD A FRIEND") || online_page_is("JOIN PUBLIC MATCH") ||
-        online_page_is("REMOVE FRIEND?") || online_page_is("HOST A MATCH: WHICH GAME?")) {
+    {   /* a message: over the foot of every page, not over the menu at the left */
+        const float side = (g_panel.beside ? Panel::kWide : 0) * s;
+        const ImVec2 at(pos.x + side, pos.y), room(size.x - side, size.y - (ui.foot_room + 16) * s);
         std::string note;
-        if (ui.note(&note)) {   /* a message: in a box of its own over the foot of the list */
-            note = arcade::message(note);
-            ImFont *f = arcade::semibold();
-            const float fs = 14.5f * s, side = (g_panel.beside ? Panel::kWide : 0) * s, room = size.x - side,   /* (not over the menu at the left) */
-                        most = std::min(room - 48 * s, 900 * s) - 44 * s;
-            ImVec2 ts = f->CalcTextSizeA(fs, FLT_MAX, most, note.c_str(), note.c_str() + note.size());
-            ImVec2 b(std::floor(pos.x + side + (room + ts.x) / 2 + 22 * s), pos.y + size.y - 44 * s), a(std::floor(b.x - ts.x - 44 * s), b.y - ts.y - 26 * s);
-            dl->AddRectFilled(a, b, arcade::SURFACE_HI, 5 * s);
-            dl->AddRect(a, b, arcade::ACCENT, 5 * s, 0, 1.5f * s);
-            dl->AddText(f, fs, ImVec2(a.x + 22 * s, a.y + 13 * s), arcade::TEXT, note.c_str(), note.c_str() + note.size(), most);
+        Uint32 age = 0, left = 0;
+        if (ui.note(&note, &age, &left)) {
+            g_draw_again |= arcade::note(dl, at, room, s, arcade::message(note), age, left);
+            if (redraw_in_ms) *redraw_in_ms = std::min(*redraw_in_ms, left > 220 ? left - 220 : 16);
         }
     }
     return after;
@@ -6678,13 +7272,17 @@ bool get_ready(const Game &g, std::function<void()> then, const std::string &say
     if (!g.id.empty()) {
         const std::string dir = game_cache(g);
         busy |= lock_active(dir);
-        if (!busy && exists(dir + "/game.so") && !exists(dir + "/game.so.load_error") && lib_generation(dir) == NGL_LIB_GENERATION) {
+        if (!busy && exists(dir + "/game.so") && !exists(dir + "/game.so.load_error") && ngl_library_fresh(dir.c_str())) {
             forget_waiting();
             return true;
         }
     }
     if (!busy) {
         g_queue.erase(std::remove(g_queue.begin(), g_queue.end(), key), g_queue.end());
+        g_behind.erase(key);
+        if (g_stopped.erase(key)) keep_stopped();
+        /* another one is being made ready that nobody waits for: it gives way and comes next */
+        if (const std::string other = g_job_path; g_job && (g_behind.count(other) || g_outdated_queued.count(other))) { cancel_job(); g_queue.push_front(other); }
         g_queue.push_front(key);
     }
     play_after_translation = key;
@@ -6697,13 +7295,111 @@ bool get_ready(const Game &g, std::function<void()> then, const std::string &say
 #endif
 }
 
-/* how a running game is left */
-static std::string way_out(const Game &g, bool pad)
+void poll_opening()
 {
-    const bool our_menu = g.sys != Sys::Other || ag::engines::in_our_player(g.engine);
-    if (!pad) return our_menu ? "F1 opens the AG Menu" : g.engine == "mame" || g.engine == "dolphin" ? "Esc closes the game" : g.engine == "psp" ? "Esc opens the PSP's menu" : "Alt+F4 closes the game";
-    const std::string back = pad_key(SDL_CONTROLLER_BUTTON_BACK), both = pad_key(SDL_CONTROLLER_BUTTON_START) + " and " + (back == "Back" ? "Select" : back);
-    return our_menu ? both + " together open the AG Menu" : "Hold " + both + " for 2 seconds to close the game";
+    if (!g_opening.work.valid() || g_opening.work.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    const std::string why = g_opening.work.get();
+    const auto then = std::move(g_opening.then);
+    g_opening.then = nullptr;
+    if (!then) return;                            /* (opened before anybody asked for it: open_behind) */
+    if (!why.empty()) ui.say(why, 20000);
+    else if (!g_game) then();
+}
+static void open_part(const std::string &part) { g_opening.work = std::async(std::launch::async, [at = part]() mutable { std::string why; return ag::parts::open(at, why) ? std::string() : why; }); }
+/* what the player's games need and still lies packed is opened behind the window, one part after the other: so Play starts at once */
+static void open_behind()
+{
+    static std::set<std::string> known;
+    if (g_opening.work.valid() || g_scan.valid()) return;
+    std::set<std::string> parts;
+    {
+        std::lock_guard<std::mutex> lk(g_mx);
+        for (auto &g : g_games) if (counted(g) && !g.checking) if (const std::string part = part_of(g); !part.empty()) parts.insert(part);
+    }
+    for (auto &part : parts) if (known.insert(part).second && ag::parts::waits(part)) { g_opening.then = nullptr; open_part(part); return; }
+}
+/* true: its part is being opened, and then the game starts by itself */
+static bool opened_first(const Game &g, std::function<void()> then)
+{
+    const std::string part = part_of(g);
+    if (part.empty() || !ag::parts::waits(part)) return false;
+    g_opening.then = std::move(then);
+    ui.say("Getting " + (g.sys == Sys::Other ? system_name(other_system(g)) : std::string("the game")) + " ready. Only the first time, a few seconds. Then " + g.title + " starts by itself.", 180000);
+    if (!g_opening.work.valid())   /* (else the one before is still at it: play() comes back here after it) */
+        open_part(part);
+    return true;
+}
+
+/* how a running game is left */
+static bool our_menu(const Game &g) { return g.sys != Sys::Other || ag::engines::in_our_player(g.engine); }
+static std::string way_out(const Game &g, const controls::Used &used)
+{
+    const std::string keys = controls::menu_keys(used);
+    if (used.pad) return our_menu(g) ? keys + "  open the AG Menu" : "Hold  " + keys + "  for 2 seconds to close the game";
+    return our_menu(g) ? keys + "  opens the AG Menu" : g.engine == "mame" || g.engine == "dolphin" ? "{key:Esc}  closes the game" : g.engine == "psp" ? "{key:Esc}  opens the PSP's menu" : "{key:Alt} + {key:F4}  closes the game";
+}
+/* false: a game that was added just now is still being looked at. `then` gets it when that is done */
+bool looked_at(const Game &g, const std::string &say, std::function<void(const std::string &key)> then)
+{
+    static std::string waiting;
+    static std::function<void(const std::string &)> after;
+    if (!g.checking) return true;
+    const bool asked = !waiting.empty();
+    waiting = g.set;
+    after = std::move(then);
+    ui.say(say, 20000);
+    if (!asked) rescan_behind([]() {
+        const std::string set = std::move(waiting);
+        const auto go = std::move(after);
+        waiting.clear();
+        after = nullptr;
+        std::string key;
+        { std::lock_guard<std::mutex> lk(g_mx); for (auto &x : g_games) if (x.standalone && x.set == set && !x.checking) key = x.key(); }
+        if (!key.empty() && go) go(key);
+    });
+    return false;
+}
+void ready_page()
+{
+    ui.push("GETTING READY", []() {
+        std::vector<Row> rows;
+        const auto all = coming_games();
+        for (const auto &g : all)
+            rows.push_back(neoui::page_row(g.title, [key = g.key()]() { game_options_page(key); }, "Do this one first, or cancel it.", true,
+                                           [say = g.status == Status::Unknown ? std::string("Waits") : g.status == Status::Queued ? "Waits" : how_far(g)]() { return say; }));
+        if (all.empty()) rows.push_back(neoui::info("EVERY GAME IS READY", ""));
+        else rows.push_back(neoui::action("CANCEL ALL", [all]() {
+            for (const auto &g : all) stop_ready(g.key());
+            ui.pop();
+            ui.say("Stopped. The games stand under \"Not ready\", where you can start them again.");
+        }, "None of them gets ready now."));
+        return rows;
+    });
+}
+/* the states of the games, once a second. A game that comes into the list, or leaves it, never moves the choice to another one */
+static void look_at_states()
+{
+    const bool home = !ui.pages.empty() && ui.pages.front().title == "GAMES";
+    const std::string chosen = home ? selected_path() : "";
+    refresh_status();
+    static std::set<std::string> were;
+    std::string ready, title;
+    {
+        std::set<std::string> now;
+        std::lock_guard<std::mutex> lk(g_mx);
+        for (auto &g : g_games) {
+            const std::string key = neo(g) ? g.key() : "";
+            if (key.empty()) continue;
+            if (coming(g)) now.insert(key);
+            else if (g.status == Status::Native && were.count(key)) { ready = key; title = g.title; }
+        }
+        were.swap(now);
+    }
+    if (!home) return;
+    if (!chosen.empty() && selected_path() != chosen) choose_game(chosen);
+    if (ready.empty() || ready == play_after_translation) return;
+    ui.say(title + " is ready to play.", 8000);
+    if (ready == g_choose_ready && selected_path() == g_chosen_then && ui.pages.size() == 1) choose_game(ready);
 }
 void play(const std::string &path, bool interpreter, const std::vector<std::string> &extra)
 {
@@ -6711,34 +7407,21 @@ void play(const std::string &path, bool interpreter, const std::vector<std::stri
     if (g.path.empty()) return;
     if (!g.need.empty()) { choose_missing(g); return; }
     if (g.sys == Sys::Other && !ag::engines::ready(g.engine)) { ui.say(engine_gone(g.engine), 14000); return; }
-    if (g.checking) {                         /* its first check is still running: then it starts by itself */
-        static std::string waiting;
-        if (waiting == g.set) { waiting.clear(); ui.say("AUTO PLAY CANCELLED"); return; }
-        const bool asked = !waiting.empty();
-        waiting = g.set;
-        ui.say("Checking the game first. Then it starts by itself. Press Play again to cancel.", 20000);
-        if (!asked) rescan_behind([]() {
-            const std::string set = waiting;
-            waiting.clear();
-            std::string key;
-            { std::lock_guard<std::mutex> lk(g_mx); for (auto &x : g_games) if (x.standalone && x.set == set && !x.checking) key = x.key(); }
-            if (!key.empty()) play(key, false);
-        });
-        return;
-    }
+    if (!looked_at(g, "Looking at the game first. Then it starts by itself.", [extra](const std::string &key) { play(key, false, extra); })) return;
     if (neo(g) && play_after_translation == path && !g_when_ready) {
-        forget_waiting();
-        ui.say("AUTO PLAY CANCELLED");
+        ui.say(g.title + " starts by itself as soon as it is ready.");
         return;
     }
-    if (!interpreter && !get_ready(g, nullptr, "Getting the game ready first (a few minutes, only this once). Then it starts by itself. Press Play again to cancel.")) return;
+    if (!interpreter && !get_ready(g, nullptr, g.title + " gets ready first. About a minute, only this once. Then it starts by itself.")) return;
+    if (opened_first(g, [path, interpreter, extra]() { play(path, interpreter, extra); })) return;
     /* Release the display before starting the child. Keep the library visible for the focus handoff. */
     bool released = (SDL_GetWindowFlags(g_win) & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN;
     if (released) {
         if (const char *message = set_window_fullscreen(g_win, false, false)) { ui.say(message); return; }
     }
-    ui.say("Starting " + g.title + "...  " + way_out(g, ui.pad_used) + ".", 10000);
-    plat_setenv("AG_BY_PAD", pads_shown() ? "1" : "");   /* (the game's menu and cards name the same buttons: neoui::in_use) */
+    const controls::Used used{ pads_shown(), ngl::open_pads(), ui.used_pad };
+    ui.say("Starting " + g.title + "...  " + way_out(g, used), 20000);
+    plat_setenv("AG_BY_PAD", used.pad ? "1" : "");       /* (the game's menu and cards name the same buttons: neoui::in_use) */
     launch(g, interpreter, extra);
     if (!g_game && released) apply_library_fullscreen();
     if (!g_game) ui.say("COULD NOT START THE GAME");
@@ -6787,7 +7470,8 @@ int gui_main(const char *argv0)
     g_ready.load(ag::paths::library_ready());
 #endif
     check_tools();
-    rescan(); refresh_meta();
+    load_stopped();
+    rescan(); refresh_status(); refresh_meta();
     start_id_worker();
     rescan_behind(nullptr);          /* selected sources and packed games: shown as soon as it is there */
 
@@ -6845,6 +7529,7 @@ int gui_main(const char *argv0)
         if (!found.empty()) { refresh_status(); g_host_key = found; online_host_page(found); }
     }
     if (const char *t = getenv("ARCADERECOMP_NET_FORWARD")) g_net_forward = strcmp(t, "off") != 0;   /* test: the router not asked */
+    if (const char *t = getenv("NGL_GUI_TEST_SAY")) ui.say(t, 60000);    /* test: a message */
     if (getenv("NGL_GUI_TEST_ONLINE_JOIN")) { refresh_status(); if (online_service().empty()) online_join_page(); else online_join(); }   /* test: open Join a match */
     if (const char *t = getenv("NGL_GUI_TEST_ONLINE_HOST_NOW")) {              /* test: host a game with the service */
         std::string found;
@@ -6852,9 +7537,9 @@ int gui_main(const char *argv0)
         if (!found.empty()) { refresh_status(); online_host(found); }
     }
     std::string keys_later = getenv("NGL_GUI_KEYS_LATER") ? getenv("NGL_GUI_KEYS_LATER") : "";   /* test: "MS:keys;MS:keys" */
-    if (const char *keys = getenv("NGL_GUI_KEYS"))   /* test: menu input (neoui::Key codes as letters a=1...); queued events:
+    auto test_keys = [](const std::string &keys) {   /* test: menu input (neoui::Key codes as letters a=1...); queued events:
                                                         #<scancode>, key press; !<button>, gamepad button press */
-        for (const char *c = keys; *c; c++) {
+        for (const char *c = keys.c_str(); *c; c++) {
             if (*c >= 'a' && *c <= 'k') ui.input(*c - 'a' + 1);
             else if (*c == '#' || *c == '!') {
                 SDL_Event ev{};
@@ -6866,6 +7551,8 @@ int gui_main(const char *argv0)
                 c = end - 1;
             }
         }
+    };
+    if (const char *keys = getenv("NGL_GUI_KEYS")) test_keys(keys);
     const char *shot = getenv("NGL_GUI_SHOT");
     std::string shot_path = shot ? shot : "";
     int shot_after = 2000;
@@ -6994,7 +7681,7 @@ int gui_main(const char *argv0)
                     else if (code && !why.empty()) ui.say(why, 15000);
                     else if (code) ui.say(g.title + " did not start, or it stopped by itself.", 12000);
                 }
-                else if (code == 2 || code == 3) ui.say("GAME STOPPED. CHECK THE TRANSLATION");
+                else if (code == 2 || code == 3) ui.say("The game stopped. Its options have \"Get it ready again\".");
                 if (g_online_game) {              /* a match: why it could not be made, if the game said */
                     g_online_game = false;
                     online::service_stop();
@@ -7030,6 +7717,7 @@ int gui_main(const char *argv0)
                     else if (!since) since = t;
                     else if (t - since > 2000) { since = 0; plat_close(g_game); }
                 }
+                redraw |= g_draw_again;
                 if ((redraw || ui.revision() != drawn_revision) && !(SDL_GetWindowFlags(win) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED))) paint(false);   /* "Starting..." */
                 if (shot && t - shot_t0 >= (Uint32)shot_after) { paint(true); plat_stop(g_game); }
                 poll_jobs();
@@ -7040,7 +7728,7 @@ int gui_main(const char *argv0)
         Uint32 now = SDL_GetTicks();
         if (!keys_later.empty() && now - shot_t0 >= (Uint32)atol(keys_later.c_str())) {   /* test: NGL_GUI_KEYS_LATER */
             size_t colon = keys_later.find(':'), end = std::min(keys_later.find(';'), keys_later.size());
-            if (colon < end) for (size_t i = colon + 1; i < end; i++) if (keys_later[i] >= 'a' && keys_later[i] <= 'k') ui.input(keys_later[i] - 'a' + 1);
+            if (colon < end) test_keys(keys_later.substr(colon + 1, end - colon - 1));
             keys_later.erase(0, std::min(end + 1, keys_later.size()));
             redraw = true;
         }
@@ -7087,15 +7775,20 @@ int gui_main(const char *argv0)
             }
             start_cover_worker();   /* covers the listed games still lack (does nothing when there are none to fetch) */
             if (g_cover_new.exchange(false)) { pictures_look_again(); redraw = true; }
-            refresh_status();
+            look_at_states();
+            prepare_by_itself();
+            open_behind();
             if (!play_after_translation.empty()) {
                 Game pending = game_copy(play_after_translation);
                 if (pending.status != Status::Queued && pending.status != Status::Translating) {
                     std::function<void()> then = g_when_ready;
                     forget_waiting();
-                    if (pending.status == Status::Native) { if (then) then(); else play(pending.key(), false); }
+                    if (pending.status == Status::Native) {
+                        if (ui.pages.size() == 1) choose_game(pending.key());   /* (it stands in the list now) */
+                        if (then) then(); else play(pending.key(), false);
+                    }
                     else ui.say(pending.status == Status::Bad ? pending.why : lack_of(pending) == Lack::runtime ? lack_text(pending)
-                                : std::string("The game could not be got ready. Its Game options say why."), 12000);
+                                : std::string("The game could not be made ready. Its options say why."), 12000);
                 }
             }
             if (g_id_dirty.exchange(false)) { std::lock_guard<std::mutex> lk(g_mx); save_idcache(); }

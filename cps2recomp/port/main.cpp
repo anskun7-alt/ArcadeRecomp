@@ -24,6 +24,7 @@
 #include "../model/image_files.h"
 #include "present.h"
 #include "gpu_picture.h"
+#include "../runtime/beside.h"
 #include "../runtime/spare.h"
 #include "../runtime/guest.h"
 #include "port.h"
@@ -809,6 +810,7 @@ bool BoardTimingWanted() {
 
 #ifndef __ANDROID__
 // (side_art_blur: how wide Blurred game's blur is, backdrop.h's BackdropDivisor; changed live, as Side art is)
+static bool LinesEverywhere();
 static void SideArtBlurFeature() {
     TheGame().features.push_back({"side_art_blur", kBesidePage, "Side art blur",
                                   "With Side art on Blurred game: how blurred the sides are. Medium: the game still made "
@@ -940,18 +942,20 @@ void RegisterPortFeatures() {
                                   "including the chat button. Your keyboard bindings still work."});
     // (socd: port/socd.h, in the window's reading of the controls, so online the other side gets them cleaned)
     TheGame().features.push_back({"socd", "Game", "SOCD cleaner",
-                                  "What holding opposite directions does. Neutral: they cancel. Hit box: up beats down, "
-                                  "left and right cancel. 4-way: no diagonals, the last pressed wins.",
-                                  0, {"Off", "Neutral (U+D=N, L+R=N)", "Hit box (U+D=U, L+R=N)", "4-way, no diagonals"}});
+                                  "What holding opposite directions does. Last pressed: the newer one counts. Neutral: they cancel. "
+                                  "Hit box: up beats down, left and right cancel. 4-way: no diagonals, the last pressed wins. Off: "
+                                  "the game gets both, which some do strange things with.",
+                                  0, {"Last pressed", "Neutral (U+D=N, L+R=N)", "Hit box (U+D=U, L+R=N)", "4-way, no diagonals", "Off"}});
     // (rapid_fire: Port::RapidFire)
     TheGame().features.push_back({"rapid_fire", "Game", "Rapid fire",
                                   "A button held down is pressed again and again (fifteen times a second), for the first button or "
                                   "for all of them. The first press is seen at once, as without it.",
                                   0, {"Off", "First button", "Every button"}});
     // (display_*: how the picture is fitted to the window, present.h; the first of each is how it always was)
-    TheGame().features.push_back({"display_scaling", "Display", "Scaling",
-                                  "Sharp: as large as fits, each pixel a crisp block. Whole pixels: every pixel the same whole "
-                                  "number of the screen's pixels tall (a border round it). Smooth: softened all over.",
+    TheGame().features.push_back({"display_scaling", "Display", "Look",
+                                  "Sharp: each pixel a crisp block, the original picture. "
+                                  "Whole pixels: every pixel the same whole number of the screen's pixels tall (a border round "
+                                  "it). Smooth: softened all over.",
                                   0, {"Sharp", "Whole pixels", "Smooth"}});
     TheGame().features.push_back({"display_shape", "Display", "Picture shape",
                                   "4:3: as the arcade's monitor showed it. Square pixels: each pixel as wide as it is tall, "
@@ -1279,8 +1283,19 @@ void RegisterPortFeatures() {
     }
 }
 
+// (ArcadeRecomp: AG Settings > Display say how games look, AG_CPS_LINES=1: clean lines; a game's own choice goes before)
+static bool LinesEverywhere() {
+    static const char *const said = getenv("AG_CPS_LINES");
+    return said && *said == '1';
+}
 Scaling DisplayScaling() {
-    return static_cast<Scaling>(std::clamp(FeatureValue("display_scaling"), 0, 2));
+    switch (FeatureValue("display_scaling")) {
+    case 1: return Scaling::WholePixels;
+    case 2: return Scaling::Smooth;
+    case 3: return Scaling::Lines;
+    case 4: return Scaling::Sharp;
+    default: return LinesEverywhere() ? Scaling::Lines : Scaling::Sharp;
+    }
 }
 Bezel DisplayBezel() {
     return static_cast<Bezel>(std::clamp(FeatureValue("display_bezel"), 0, static_cast<int>(std::size(kBezelChoices)) - 1));
@@ -2646,7 +2661,8 @@ void Port::Overlays(const arcaderecomp::Ink &ink, std::vector<SDL_Rect> *panels,
             return height; // (a video's picture: Port::VideoFrame)
         }
         const float room = small ? 2 : 3;
-        const auto widthOf = [&](const std::string &text) { return small ? ink.SmallTextWidth(text) - 1 : ink.TextWidth(text); };
+        const auto widthOf = [&](const std::string &text) { return small ? ink.SmallTextWidth(text) - 1 : steady ? ink.TextWidth(text) : ink.SaidWidth(text); };
+        const int lift = !steady && up == (matches.playing ? matches.reach : 0) && ink.Beside(tall) > 0 ? 4 : 0; // (the lowest card is not at the very edge)
         // (one too long for this picture, an arcade monitor's above all, in two or more: parted where it has two spaces)
         std::vector<std::string> lines{ink.Said(small ? nameOf(said) : said)};
         for (size_t at; ink.over && widthOf(lines.back()) + 6 * room > W;) {
@@ -2662,22 +2678,25 @@ void Port::Overlays(const arcaderecomp::Ink &ink, std::vector<SDL_Rect> *panels,
             lines.push_back(whole.substr(next));
         }
         for (auto line = lines.rbegin(); line != lines.rend(); ++line, up += height) {
-            const float width = widthOf(*line), x = (W - width) / 2, top = static_cast<float>(H - 1 - bottomInset - up) - tall;
+            const bool marked = !steady && line + 1 == lines.rend(); // (its first line has the mark)
+            const float width = widthOf(*line), x = (W - width) / 2 + (marked ? ink.Beside(tall) : 0), top = static_cast<float>(H - 1 - bottomInset - up - lift) - tall;
             if (steady) {
                 ink.Box(x - room, top, width + 2 * room, tall, opacity.panel);
             } else {
-                ink.Note(x - room, top, width + 2 * room, tall, opacity.panel);
+                ink.Note(x - room, top, width + 2 * room, tall, opacity.panel, marked ? said : std::string());
             }
             if (small) {
                 ink.SmallText(x, top + 1, {255, 255, 255, opacity.ink}, *line);
-            } else {
+            } else if (steady) {
                 ink.Text(x, top + 2, {255, 255, 255, opacity.ink}, *line);
+            } else {
+                ink.SaidText(x, top + 2, {255, 255, 255, opacity.ink}, *line);
             }
             if (panels) {
                 panels->push_back({static_cast<int>(x - room), static_cast<int>(top), static_cast<int>(width + 2 * room) + 1, static_cast<int>(tall)});
             }
         }
-        return height * static_cast<int>(lines.size());
+        return height * static_cast<int>(lines.size()) + lift;
     };
     // Stopped or fast-forwarded: said at the bottom all the while (stopped, with the frame's number, for counting
     // frames by stepping); slowed or sped up, for a few seconds after the speed changes (speedTicks)
@@ -2838,10 +2857,13 @@ void Port::Overlays(const arcaderecomp::Ink &ink, std::vector<SDL_Rect> *panels,
         };
         // Each teammate keeps their player number; first-to scores remain team scores.
         const bool teams = tag::Chosen() != tag::kOff;
-        const bool hidden = FeatureOn("online_hide_names");
+        bool hidden = FeatureOn("online_hide_names");
         int room[2] = {W / 2, W - W / 2};
         // (the score: a set's, or in Casual the games each side has won, in a fighting game: FirstTo::Counting)
         const bool strip = net->Set().Counting();
+        // (ArcadeRecomp: in a game played together the players' faces and scores are where the names are, and no score of the
+        // match: they are there for the first ten seconds, and while the menu is open)
+        hidden = hidden || (!strip && !menu.IsOpen() && tick - namesFrom > 600);
         if (strip) {
             std::string names[2];
             if (!teams && !hidden) {
@@ -3047,10 +3069,10 @@ void Port::Overlays(const arcaderecomp::Ink &ink, std::vector<SDL_Rect> *panels,
                 const std::string name = net->MachineName(other);
                 const std::string who = name.empty() ? (other == 0 ? recomp::Tr("The host") : recomp::Tr("The other player")) : name;
                 const std::string text = recomp::i18n::TrFormat("{} is changing their settings", {who});
-                const float width = ink.TextWidth(text);
-                const float x = (W - width) / 2, top = H / 2.0f - 40;
-                ink.Note(x - 6, top - 4, width + 12, 16, 235);
-                ink.Text(x, top, {255, 210, 80, 255}, text);
+                const float width = ink.SaidWidth(text);
+                const float x = (W - width) / 2 + ink.Beside(16), top = H / 2.0f - 40;
+                ink.Note(x - 6, top - 4, width + 12, 16, 235, text);
+                ink.SaidText(x, top, {255, 210, 80, 255}, text);
                 if (panels) {
                     panels->push_back({static_cast<int>(x) - 6, static_cast<int>(top) - 4, static_cast<int>(width) + 13, 16});
                 }
@@ -4416,7 +4438,11 @@ void Port::Step(const uint16_t *players) {
     if (scores.Any() && ScoresOn()) {
         scores.BeforeFrame(); // (the kept ranking in place of the one the game has just made: runtime/score_table.h)
     }
+    LookBeside();
     machine->RunFrame();
+    if (beside::Wanted()) {
+        beside::FrameRan(*machine);
+    }
     // (for tests, CPS2RECOMP_COURT_LOG=1: where the Ball battle is looked at through a frame (Port::Framed: the 4:3 picture of a
     // wider court), the picture it is made from, the one without the panel, must have the fighters in it: how many pixels it
     // differs in from the game's own picture, but for the panel's pixels; tools/check_online.sh)
@@ -4441,6 +4467,59 @@ void Port::Step(const uint16_t *players) {
     }
     boardTime.ns += NowNs() - boardFrom; // (run-ahead's Auto: every frame run, a rollback's too: AutoAheadFrame)
     boardTime.count++;
+}
+
+// The copy of a frame (runtime/beside.h): run from the machine as it is, unseen and unheard, as run-ahead's frames are; then
+// the machine and the game's sources are put back. Its CPU is twice as fast: it has more objects to work out than the
+// board's, and must have its list ready in the same frame.
+void Port::LookBeside() {
+    // (a machine without the time goes on without: a copy takes as long as the frame itself. Three seconds of copies too slow
+    // and there are none for half a minute, then a minute; after that no more)
+    static struct {
+        uint64_t ns = 0, until = 0;
+        int copies = 0, slow = 0;
+    } pace;
+    const bool looks = beside::Wanted() && machine->video.wide.side > 0 && !machine->HasExtra() && tick >= pace.until;
+    machine->video.fuller = looks ? beside::Fuller : nullptr;
+    if (!looks || !(machine->drawing || soonShown)) {
+        return;
+    }
+    const uint64_t began = NowNs();
+    static std::vector<uint8_t> kept;
+    KeepState(kept);
+    const size_t sound = machine->audio.size();
+    uint16_t held[Machine::kMaxPlayers];
+    memcpy(held, machine->players, sizeof(held));
+    const bool drawing = machine->drawing, inSpare = NativeVideo::inSpare, keepLast = NativeVideo::keepLastFrame, ahead = RunningAhead();
+    const int speed = machine->cpuSpeed;
+    SetRunningAhead(true);
+    NativeVideo::inSpare = true; // (not the picture shown: video/native.h, ShownFrame)
+    machine->drawing = false;
+    machine->cpuSpeed = 2 * speed;
+    beside::Start(*machine);
+    machine->RunFrame();
+    beside::Done(*machine);
+    machine->cpuSpeed = speed;
+    machine->drawing = drawing;
+    NativeVideo::keepLastFrame = true; // (the frame shown is still the last one drawn)
+    PutBackState(kept);
+    NativeVideo::keepLastFrame = keepLast;
+    NativeVideo::inSpare = inSpare;
+    SetRunningAhead(ahead);
+    machine->audio.resize(sound);
+    memcpy(machine->players, held, sizeof(held));
+    pace.ns += NowNs() - began;
+    if (++pace.copies == 180) {
+        static const double test = getenv("CPS2RECOMP_BESIDE_MOST") ? atof(getenv("CPS2RECOMP_BESIDE_MOST")) : 0;
+        const double each = static_cast<double>(pace.ns) / 180e6, most = test > 0 ? test : net ? 3.5 : 6; // (online a frame may be run several times)
+        if (each > most && (!opt.headless || test > 0)) {
+            pace.slow++;
+            pace.until = pace.slow < 3 ? tick + 1800ull * static_cast<uint64_t>(pace.slow) : ~0ull;
+            fprintf(stderr, "beside: %.1f ms for a copy of a frame is too slow (%d)\n", each, pace.slow);
+        }
+        pace.ns = 0;
+        pace.copies = 0;
+    }
 }
 
 // Early frame (early_frame.h, Port::Early). Not where run-ahead may not be (other machines' states there are not kept), nor
@@ -4652,7 +4731,11 @@ void Port::RunAhead() {
         if (TheGame().beforeFrame) {
             TheGame().beforeFrame(*machine);
         }
+        LookBeside();
         machine->RunFrame();
+        if (beside::Wanted()) {
+            beside::FrameRan(*machine);
+        }
         if (TheGame().frame) {
             TheGame().frame(*machine);
         }
@@ -6002,6 +6085,7 @@ void Port::Matched() {
     }
     startedAtTitle = false;
     connecting = false;
+    namesFrom = tick;
     if (net && !net->Watching()) { // (ArcadeRecomp: the others are people played with from now on)
         for (int m = 0; m < net->Machines(); ++m) {
             if (m != net->Local()) arcaderecomp::DoorRemember(net->MachineName(m));

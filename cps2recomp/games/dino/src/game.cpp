@@ -19,6 +19,8 @@ void ModesFrame(Machine &machine);
 void ModesState(Archive &ar);
 void BoardFrame(Machine &machine);
 void RegisterFour(); // four.cpp
+void RegisterWide(); // widescreen.cpp
+void WideFrame(Machine &machine);
 void FourFrame(Machine &machine);
 bool FourPlayers();
 uint32_t FourthRecord();
@@ -116,6 +118,7 @@ void RegisterGame() {
     RegisterBoard();
     RegisterModes();
     RegisterFour();
+    RegisterWide();
     game.features.push_back({"free_play", "Game", "Free play", "Start works without a coin.", kFeatureEnhanced});
     game.features.push_back({"skip_intro", "Game", "Straight to the title",
                              "Goes straight to the title when the game starts or resets.",
@@ -127,7 +130,10 @@ void RegisterGame() {
     game.features.push_back({"infinite_lives", "Cheats", "Infinite lives", "A player who goes down always has another life."});
     game.features.push_back({"infinite_time", "Cheats", "Infinite time", "The stage's clock stands still."});
     AddHook(At(0x00A9F2), "GameBegins", GameBegins);
-    game.beforeFrame = ModesBeforeFrame;
+    game.beforeFrame = [](Machine &machine) {
+        ModesBeforeFrame(machine);
+        WideFrame(machine);
+    };
     game.frame = Frame;
     game.state = ModesState;
     OwnFeatures({"start_stage"});

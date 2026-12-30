@@ -11,7 +11,7 @@ arcade-launcher.exe, as a whole: GNU General Public License version 3 (GPL-3.0.t
   neogeorecomp, Musashi, chips, ymfm, Dear ImGui, dr_mp3, libchdr (with LZMA SDK, zstd, miniz)
                                                                the files of those names here
 
-runtime\ag-<game>-v1.dll, one for each Capcom game, each as a whole: GPL-3.0 (cps2recomp-LICENSE-GPL-3.0.txt)
+runtime\ag-<game>-v1.part, one for each Capcom game (packed; with capcom.whole it becomes ag-<game>-v1.dll), each as a whole: GPL-3.0 (cps2recomp-LICENSE-GPL-3.0.txt)
   cps2recomp, by tmcleroy, built as interpreters without any game's code
       https://github.com/tmcleroy/cps2recomp                   its parts: cps2recomp-THIRD_PARTY_NOTICES.md
   Switchres 2.2.2, by Antonio Giner and others                 GPL-2.0-or-later   source\switchres-2.2.2.tar.gz
@@ -19,7 +19,6 @@ runtime\ag-<game>-v1.dll, one for each Capcom game, each as a whole: GPL-3.0 (cp
 
 What prepares Neo Geo games on your PC:
   m68krecomp.exe, tools\, src\, third_party\neogeorecomp\      as the launcher: its MIT and GPL-3.0 parts above
-  shaders\  read by the launcher, not linked into it           as shaders\LICENSES.md says
   tcc\  TinyCC, commit 79ba9908, built unchanged               LGPL-2.1  tinycc-COPYING-LGPL-2.1.txt
                                                                          source\tinycc-79ba9908.tar.gz
   python\  Python 3.14 as built by MSYS2, without some modules  PSF       python-LICENSE.txt
@@ -27,9 +26,11 @@ What prepares Neo Geo games on your PC:
 
 What plays PlayStation games, loaded by the launcher in the window of such a game:
   cores\pcsx_rearmed_libretro.dll  PCSX ReARMed, by notaz, the PCSX team and the libretro team, commit e18c5746,
-      built unchanged                                          GPL-2.0-or-later  pcsx_rearmed-COPYING-GPL-2.0.txt
+      changed by us in December 2026                           GPL-2.0-or-later  pcsx_rearmed-COPYING-GPL-2.0.txt
       https://github.com/libretro/pcsx_rearmed                 source\pcsx_rearmed-e18c5746.tar.gz
       with GNU lightning, Lightrec, libchdr                    lightning- and lightrec-COPYING-LGPL-*.txt, libchdr-LICENSE.txt
+      what is changed: a wider view for one game (plugins\gpulib\ag_wide.c), and a choice whether the controller's sticks are
+      on (libpcsxcore\pad.c, frontend\libretro.c)
   libretro.h, the way it is spoken to, by the RetroArch team   MIT, as that file says (in the source)
 
 What plays the older consoles and DOS games, loaded in the same way. Each was built from the commit in the name of its source;
@@ -77,11 +78,14 @@ from where: source\packaging\build_cores.sh.
       with Musashi, by Karl Stenerud, libchdr (BSD), FLAC (BSD), LZMA SDK (public domain), zlib
   cores\dosbox_pure_libretro.dll     DOSBox Pure, by Bernhard Schelling and the DOSBox team: DOS  GPL-2.0-or-later   dosbox-pure
   BlastEm also plays the Sega 32X, and Beetle PCE the PC Engine's CD games. The GNU Affero GPL of ClownMDEmu asks for
-  the same as the GPL here: its source is in this package.
+  the same as the GPL here: its source is offered with this package.
   All were made into such libraries by the libretro team. The GPL-2.0 and LGPL-2.1 texts: pcsx_rearmed- and tinycc-COPYING-*.txt
 
-engines\  programs of their own, as their makers publish them. The launcher starts them; it is not linked with them. The addresses
-and checksums they were fetched with are in source\packaging\get_engines.sh.
+engines\  programs of their own, as their makers publish them, but for what is said to be left out. The launcher starts them; it is
+not linked with them. Only the two parts for the Nintendo 64 are no program: the launcher loads them for such a game.
+Each is packed into one file, engines\<name>.part, with its licences beside it in engines\<name>\. The launcher opens it,
+unchanged, when a game first needs it: into user\cache\neogeo-launcher\parts. The addresses and checksums they were
+fetched with are in source\packaging\get_engines.sh.
   mame\     MAME 0.289, by the MAMEdev team                    GPL-2.0-or-later  engines\mame\COPYING
       source: https://github.com/mamedev/mame/archive/refs/tags/mame0289.tar.gz
       left out: its tools for developers, documents and software lists. arcade-games.tsv is made from its own list.
@@ -89,9 +93,13 @@ and checksums they were fetched with are in source\packaging\get_engines.sh.
       source: https://github.com/dolphin-emu/dolphin/tree/2612
       left out: its updater and DolphinTool
       msvcp140*.dll, vcruntime140*.dll beside it: Microsoft Visual C++ runtime, redistributable files of Visual Studio
-  n64\      RMG 0.9.1, by Rosalie Wanders, with mupen64plus    GPL-3.0           engines\n64\COPYING-GPL-3.0.txt
+  n64\      mupen64plus (GPL-2.0-or-later) and GLideN64 (GPL-2.0), as built for RMG 0.9.1 (GPL-3.0)
+                                                                                 engines\n64\COPYING-GPL-3.0.txt
+      (the text of version 2: engines\dc\COPYING-GPL-2.0.txt)
+      by Rosalie Wanders and the makers of both parts
       source: https://github.com/Rosalie241/RMG/archive/refs/tags/v0.9.1.tar.gz
-      left out: the angrylion picture part (its licence allows no commercial use) and the voice control data
+      left out: the program RMG itself, its other picture parts and its voice control; libicudt78.dll is an empty one of ours
+      (no_icu_data.c in the source below) in place of ICU's data about languages
   nds\      melonDS 1.1, by the melonDS team                   GPL-3.0-or-later  engines\nds\COPYING-GPL-3.0.txt
       source: https://github.com/melonDS-emu/melonDS/archive/refs/tags/1.1.tar.gz
   psp\      PPSSPP 2.0.2, by Henrik Rydgard and contributors   GPL-2.0-or-later  engines\psp\COPYING-GPL-3.0.txt
@@ -105,10 +113,12 @@ and checksums they were fetched with are in source\packaging\get_engines.sh.
       arcade-sets.tsv is made from its own list of arcade games (source\packaging\flycast_list.py).
   ps2\      PCSX2 2.8.2, by the PCSX2 team                     GPL-3.0-or-later  engines\ps2\docs\GPL.html, ThirdPartyLicenses.html
       source: https://github.com/PCSX2/pcsx2/tree/v2.8.2
-      left out: its updater
+      left out: its updater, and its menus in other languages than English
       msvcp140*.dll, vcruntime140*.dll beside it: Microsoft Visual C++ runtime, redistributable files of Visual Studio
   scummvm\  ScummVM 2026.4.0, by the ScummVM team              GPL-3.0-or-later  engines\scummvm\COPYING.txt, COPYING.*.txt
       source: https://downloads.scummvm.org/frs/scummvm/2026.4.0/scummvm-2026.4.0.tar.xz
+      left out of its program (exe_without.py in the source below): fonts-cjk.dat, the letters for Chinese, Japanese and Korean;
+      gui-icons.dat and fonts-imgui.dat, pictures and signs for windows of its own that the launcher does not open
       adventure-files.tsv is made from its own two lists (source\packaging\scummvm_list.py).
   msx\      openMSX 22.0, by the openMSX team                  GPL-2.0           engines\msx\doc\GPL.txt
       source: https://github.com/openMSX/openMSX/releases/download/RELEASE_22_0/openmsx-22.0.tar.gz
@@ -127,6 +137,8 @@ each package at https://packages.msys2.org (search the package name); the versio
 fonts\  Press Start 2P                                         SIL Open Font License   ..\fonts\OFL.txt
 
 SOURCE
+It is in a ZIP of its own, whose name is this package's with "-source" at its end. It is offered at the same place as this package;
+who passes this package on passes that one on too. Unpacked at the same place as this one, it lies beside the rest:
   source\ArcadeRecomp-source.zip   the whole source at the commit named in build.txt
   source\*.tar.gz                  what was downloaded while building: TinyCC, PCSX ReARMed and two linked libraries
   source\cores\                    the engines of the older consoles and of DOS games

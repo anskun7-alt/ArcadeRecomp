@@ -8,6 +8,8 @@
 
 #include "shading.h"
 
+#include "ag_lines.h"
+
 #include <SDL3/SDL.h>
 
 #include <cstdint>
@@ -24,6 +26,7 @@ enum class Scaling {
     Sharp,       // as large as fits; each pixel a sharp block, only the edges between blocks blended
     WholePixels, // as tall as a whole number of the picture's rows fits (a border round it); across, the shape
     Smooth,      // as large as fits, blended all over
+    Lines,       // as large as fits, the steps of slanted lines drawn as lines (ArcadeRecomp: ag_lines.h)
 };
 enum class Shape {
     Arcade,       // 4:3 for the board's 384 columns, as its monitor showed them (the pixels narrower than tall)
@@ -115,6 +118,9 @@ public:
     // passes, nothing read back and no pixel blurred on the processor. Off: the backdrop's pixels again. `strength`:
     // Side art blur's choice (backdrop.h, BackdropDivisor)
     void SetBlurredBackdrop(bool on, int strength = 0);
+    // The blurred backdrop stays as the last picture made it while this is on (ArcadeRecomp: the menu is shown as a picture of its own,
+    // and a blur of its words and buttons beside it is only restless)
+    void HoldBlurredBackdrop(bool on);
 
     // For tests: the GPU path with no window. The picture is drawn into `outWidth` x `outHeight` at `where`
     // as Show would draw it, and read back. False (with the reason) where there is no GPU device.
@@ -128,6 +134,7 @@ private:
     // picture as the window shows it, its shader's pipeline, and what the window's pass stretches from them)
     bool m_blur = false;
     int m_blurStrength = 0;
+    bool m_blurHeld = false;
     SDL_GPUTextureFormat m_targetFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
     SDL_GPUGraphicsPipeline *m_blurPipeline = nullptr;
     SDL_GPUTexture *m_bd[4] = {};
@@ -152,6 +159,7 @@ private:
 
     SDL_Window *m_window = nullptr;
     Scaling m_scaling = Scaling::Sharp;
+    ag::lines::Picture m_lines;
     bool m_vsync = false;
     void ApplyVsync();
     // GPU

@@ -47,9 +47,8 @@ Get `ArcadeLauncher-0.6-windows.zip` from the [Releases](../../releases) page, u
 - 16:9 (with more of the stage where a Neo Geo game allows it), 4:3 and screen filters
 
 It is a test build. Online play was tested with several copies on one PC, not yet between two homes.
-For now the short codes use the match service of cps2recomp (thanks to its author); a service of our own
-comes later ([service/README.txt](service/README.txt)). When no service answers, the launcher uses longer direct
-codes. The full guide is [share_files/GUIDE.txt](share_files/GUIDE.txt).
+The short codes come from a match service on the internet, which only tells the players where to find each other. When
+no service answers, the launcher uses longer direct codes. The full guide is [share_files/GUIDE.txt](share_files/GUIDE.txt).
 
 ## What is in this repository
 
@@ -58,7 +57,6 @@ codes. The full guide is [share_files/GUIDE.txt](share_files/GUIDE.txt).
 | `neogeo-launcher/` | [Neo Geo Launcher](https://github.com/vornoff/neogeo-launcher) 0.19 by vornoff (commit 34b670f) with our changes: the new look, online play, faster save states |
 | `cps2recomp/` | [cps2recomp](https://github.com/tmcleroy/cps2recomp) by tmcleroy (commit 9b61346) with our changes: the host's say, more players |
 | `patches/` | our changes as patch files on those two commits (as of release 0.6) |
-| `service/` | the match service of cps2recomp, to run on your own Cloudflare account |
 | `share_files/` | the guide and text files that go beside the launcher |
 | `scripts/` | build and test scripts |
 

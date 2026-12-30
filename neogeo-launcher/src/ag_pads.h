@@ -10,6 +10,7 @@ namespace ag::pads {
 // a pad's buttons by their place, numbered as libretro numbers them
 enum Button { SOUTH, WEST, SELECT, START, UP, DOWN, LEFT, RIGHT, EAST, NORTH, L1, R1, L2, R2, L3, R3, GUIDE, kButtons };
 constexpr int kPlayers = 4;
+inline long test_frame = -1;       // tests: made-up controllers (AG_TEST_PADS) go by the game's pictures, not by the clock
 
 struct Pad {
     bool there = false;            // a controller is connected and this player's
@@ -34,13 +35,22 @@ bool holds(int player, SDL_GameController *c);
 bool plays(int player);            // has something of their own to play with: a controller or a keyboard
 void rumble(int player, uint16_t strong, uint16_t weak);
 
-// one half of a keyboard as a controller: the button's keys, and those of the two sticks (up, down, left, right)
-struct Keymap { SDL_Scancode button[16], stick[2][4]; };
-Pad hands(int player, const Keymap (&layout)[2], const unsigned char *typed = nullptr);   // the player's controller and keys as one; typed: a test's keys
+// What a game gets from its players' controllers and keys, as chosen for it (ag_buttons.h): one line for each thing it has
+enum { STICK = 32 };               // Control::to for the ways of a stick: up, down, left, right of the left one, then of the right one
+struct Control {
+    int to;                        // a Button, STICK + a way, or a bit of Cabinet
+    SDL_Scancode key[kPlayers];    // who has a keyboard of their own plays with the first player's
+    int pad[kPlayers];             // the Button of the controller that does it; below 0: none
+};
+using Controls = std::vector<Control>;
+// The player's controller and keys as one. A button that the game has not got and that does nothing else here goes through as it
+// is. beside: somebody else at the same keyboard, whose keys are not this player's then. typed: a test's keys
+Pad hands(int player, const Controls &controls, int beside = -1, const unsigned char *typed = nullptr);
+bool uses(const Controls &controls, SDL_Scancode key);
 
 // The controls of an arcade cabinet: 1 << these. Buttons 1 to 8 are CB1 + n; a game with a second stick has it in the
 // place of 5 to 8
 enum Cabinet { CUP, CDOWN, CLEFT, CRIGHT, CB1, CSTART = 12, CCOIN };
 enum { SIX_BUTTONS = 1, TWO_STICKS = 2 };           // what the game has
-uint16_t cabinet(int player, int has);
+uint16_t cabinet(int player, int has, const Controls &controls);
 }

@@ -1324,6 +1324,12 @@ Menu::Chosen Menu::MouseTabbed(MenuMouse what, float x, float y) {
             over = &hit;
         }
     }
+    // (a click on the game beside the menu: back to the game)
+    if (what == MenuMouse::Click && !over && m_panelRight > m_panelLeft &&
+        (x < m_panelLeft || x >= m_panelRight || y < m_panelTop || y >= m_panelBottom)) {
+        m_open = false;
+        return {};
+    }
     if (what == MenuMouse::WheelUp || what == MenuMouse::WheelDown) {
         // (the wheel goes through the rows wherever it is, but over the tabs, which it goes through)
         if (over && (over->what == kHitTab || over->what == kHitTabPrev || over->what == kHitTabNext)) {
@@ -1468,6 +1474,7 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
         px = std::round((width - pw) / 2);
         py = std::round((height - ph) / 2);
     }
+    m_panelLeft = px, m_panelRight = px + pw, m_panelTop = py, m_panelBottom = py + ph;
     canvas.Fill(0, 0, static_cast<float>(width), static_cast<float>(height), look.shade);
     if (crt) {
         canvas.Fill(px, py, pw, ph, look.panel);

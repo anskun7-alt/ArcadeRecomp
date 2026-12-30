@@ -10,6 +10,7 @@
 #include "ag_play.h"
 #include "ag_engines.h"
 #include "ag_link.h"
+#include "ag_buttons.h"
 #include "ag_pads.h"
 #include "ag_psp.h"
 #include "miniz.h"
@@ -107,15 +108,21 @@ struct Dsu {
     }
 };
 
-// Dolphin's: a GameCube pad on the keys. Player 1: arrows, A S D Z (A B X Y), C (Z), Q W (L R), 1 or Enter (Start), I J K L
-// (C stick), T F G H (cross). Player 2 on the same keyboard, after pressing 2: I J K L, F G H V, N, R T, 2
-const ag::pads::Keymap kDolphin[2] = {
-    { { SDL_SCANCODE_A, SDL_SCANCODE_S, SDL_SCANCODE_5, SDL_SCANCODE_1, SDL_SCANCODE_T, SDL_SCANCODE_G, SDL_SCANCODE_F, SDL_SCANCODE_H, SDL_SCANCODE_D, SDL_SCANCODE_Z,
-        SDL_SCANCODE_X, SDL_SCANCODE_C, SDL_SCANCODE_Q, SDL_SCANCODE_W, SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_UNKNOWN },
-      { { SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT }, { SDL_SCANCODE_I, SDL_SCANCODE_K, SDL_SCANCODE_J, SDL_SCANCODE_L } } },
-    { { SDL_SCANCODE_F, SDL_SCANCODE_G, SDL_SCANCODE_6, SDL_SCANCODE_2, SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_H, SDL_SCANCODE_V,
-        SDL_SCANCODE_B, SDL_SCANCODE_N, SDL_SCANCODE_R, SDL_SCANCODE_T, SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_UNKNOWN },
-      { { SDL_SCANCODE_I, SDL_SCANCODE_K, SDL_SCANCODE_J, SDL_SCANCODE_L }, { SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_UNKNOWN, SDL_SCANCODE_UNKNOWN } } } };
+// the names an arcade game has for its buttons, as the script inside MAME wrote them into the log (ag_engines.cpp)
+std::vector<std::string> button_names(const std::string &log)
+{
+    std::vector<std::string> names;
+    std::ifstream f(std::filesystem::u8path(log));
+    for (std::string line; std::getline(f, line);) {
+        int n = 0, at = 0;
+        const size_t start = line.find("link: button ");
+        if (start == line.npos || sscanf(line.c_str() + start, "link: button %d is %n", &n, &at) != 1 || !at || n < 1 || n > 8) continue;
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (names.size() < (size_t)n) names.resize((size_t)n);
+        if (start + (size_t)at < line.size()) names[(size_t)n - 1] = line.substr(start + (size_t)at);
+    }
+    return names;
+}
 }
 
 int ag_play_main(int argc, char **argv)
@@ -150,12 +157,16 @@ int ag_play_main(int argc, char **argv)
 
     ag::Link link;
     Dsu dsu;
+    ag::pads::Controls keys;       // the players' keys and buttons in this game (ag_buttons.h). An arcade game's: once it said what it has
+    SDL_Scancode join = SDL_SCANCODE_UNKNOWN;   // the second player's start: with it they come in at the same keyboard
     bool joined[4] = { true, false, false, false };
     how.port = dolphin ? dsu.open() : link.open();
     if (dolphin) {
         ag::engines::Match m;
         how.wii = ag::engines::nintendo_disc(game, m) && m.maker == "Wii";
         how.mouse = !ag::pads::pad(0).there;
+        keys = ag::buttons::controls(ag::buttons::dolphin_kind(how.wii, ag::engines::wii_controller(set)), set);
+        for (const auto &c : keys) if (c.to == ag::pads::START) join = c.key[1];
         for (int p = 0; p < 4; p++) {
             how.plays[p] = joined[p] = !p || ag::pads::plays(p);
             how.rumble[p] = -1;
@@ -204,30 +215,29 @@ int ag_play_main(int argc, char **argv)
                 for (int i = 0; i < 4; i++) {
                     int half = 0;
                     const unsigned char *k = ag::pads::keys(i, half);
-                    joined[i] = !i || ag::pads::plays(i) || (joined[i] && !how.wii) || (i == 1 && half == 1 && front && k[SDL_SCANCODE_2]);
+                    joined[i] = !i || ag::pads::plays(i) || (joined[i] && !how.wii) || (i == 1 && half == 1 && front && join && k[join]);
                     dsu.there[i] = joined[i];
                     ag::pads::Pad d;
                     if (front) {
-                        d = ag::pads::hands(i, kDolphin);
-                        if (!i && half == 0 && k[SDL_SCANCODE_RETURN] && !k[SDL_SCANCODE_LALT] && !k[SDL_SCANCODE_RALT]) d.held |= 1u << ag::pads::START;
-                        if (!i && joined[1] && !ag::pads::plays(1)) {   /* a second player on this keyboard: these keys are theirs */
-                            d.stick[1][0] = ag::pads::pad(0).stick[1][0]; d.stick[1][1] = ag::pads::pad(0).stick[1][1];
-                            d.held &= ~(1u << ag::pads::UP | 1u << ag::pads::DOWN | 1u << ag::pads::LEFT | 1u << ag::pads::RIGHT) | ag::pads::pad(0).held;
-                        }
+                        /* (with a second player on this keyboard, keys that both have are theirs) */
+                        d = ag::pads::hands(i, keys, !i && joined[1] && !ag::pads::plays(1) ? 1 : -1);
+                        if (!i && half == 0 && k[SDL_SCANCODE_RETURN] && !k[SDL_SCANCODE_LALT] && !k[SDL_SCANCODE_RALT] && !ag::pads::uses(keys, SDL_SCANCODE_RETURN)) d.held |= 1u << ag::pads::START;
                     }
                     dsu.pad(i, d);
                 }
             } else if (how.port) {
                 link.poll();
                 if (link.told) {
+                    if (keys.empty()) keys = ag::buttons::controls(ag::buttons::arcade_kind(link.has), set);
                     uint16_t v[4] = {};
-                    if (front) for (int i = 0; i < 4; i++) v[i] = ag::pads::cabinet(i, link.has);
+                    if (front) for (int i = 0; i < 4; i++) v[i] = ag::pads::cabinet(i, link.has, keys);
                     if (memcmp(v, last, sizeof v) || now - said_at > 1000) { link.controls(v); memcpy(last, v, sizeof v); said_at = now; }
                 } else if (now - began > 90000) { plain = true; plat_stop(p); break; }   /* its script never came */
             }
             SDL_Delay(2);
         }
         plat_free(p);
+        if (!dolphin && link.told) ag::buttons::arcade_is(set, link.has, button_names(ag::engines::log(engine)));
         if (!dolphin && how.port && !link.told && !plain) {   /* (something on this PC does not let the two talk) */
             std::ifstream f(std::filesystem::u8path(ag::engines::log(engine)));
             for (std::string line; std::getline(f, line);) plain |= line.find("link: no way") != std::string::npos;

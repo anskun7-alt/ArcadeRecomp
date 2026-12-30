@@ -21,11 +21,15 @@
 // and keeping the players inside the picture (64 further out on each side; the ring out lets one over an end).
 #include "alternative.h"
 #include "battle.h"
+#include "beside.h"
 #include "court.h"
 #include "sfa.h"
 #include "state.h"
+#include "wide_behind.h"
 #include "wide_ends.h"
 #include "wide_near.h"
+#include "wide_tests.h"
+#include "wide_text.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -331,6 +335,22 @@ namespace {
         SetRam8(other + kAtEdge, 2);
     }
 
+    // Moves that go by the picture's edges themselves: a jump to the wall behind (02BB7C: D0 the wall, as a long), a flight in from
+    // past the edge (02BC3A), a turn when the edge is near (02C534), a drop in from the side (033952: D2). The edge is the camera's
+    // place, or 0x180 right of it for one who faces left; played wide it is the wide picture's.
+    template <int Reg, int Shift>
+    bool ToEdge(M68K &c) {
+        if (const int margin = Margin()) {
+            const bool left = Ram8((c.a[6] & 0xFFFFFF) + 0x0B) != 0;
+            if (Shift) {
+                c.d[Reg] += static_cast<uint32_t>(left ? -margin : margin) << 16;
+            } else {
+                SetLow16(c.d[Reg], static_cast<uint16_t>(c.d[Reg] + (left ? -margin : margin)));
+            }
+        }
+        return false;
+    }
+
     // --- the picture ---
 
     int CameraLeftEnd() {
@@ -342,13 +362,45 @@ namespace {
     bool InFight() {
         return Ram16(kMode) == 2 && Ram16(kGameStep) == kGameMatch && Ram16(kMatchStep) == kMatchRound;
     }
+    // The choice of characters is painted for the whole of the raster: shown so, nothing in it moved
+    bool Choosing() {
+        return Ram16(kMode) == 2 && Ram16(kGameStep) == kGameChoosing && !court::On();
+    }
     bool OnStage(int camera) {
         return CameraRightEnd() >= CameraLeftEnd() + 2 * kSide && camera >= CameraLeftEnd() && camera <= CameraRightEnd();
     }
 
-    // An object's place: the panel's stay in the middle, the stage's and the fighters' go with the view
+    // The bars, names and the clock at the top (scroll screen 1)
+    void Panel(uint8_t *map, int column, int row) {
+        // (the marks of rounds won stay beside the clock)
+        wide::PlaceText(map, column, row, 0x0020,
+                        {{0, 2, 0, 15, -8}, {0, 2, 33, 48, 8}, {2, 4, 0, 22, -8}, {2, 4, 26, 48, 8}, {4, 5, 0, 21, -8}, {4, 5, 27, 48, 8}, {5, 9, 0, 24, -8}, {5, 9, 24, 48, 8}});
+    }
+    // The bars at the top (on the text screen) and the gauges at the bottom, from the picture's edges to the middle
+    constexpr native_video::PanelBar kBars[] = {{16, 32, -64, 128, -32, 112, -32, 176, 0x0280, 0x0380},
+                                                {16, 32, 256, 448, 272, 416, 208, 416, 0x0280, 0x0380},
+                                                {200, 216, -64, 128, -32, 112, -32, 176},
+                                                {200, 216, 256, 448, 272, 416, 208, 416}};
+    constexpr native_video::PanelShape kPanel = {kBars, 4};
+
+    // An object's place: the panel's stay in the middle or go to the edges, the stage's and the fighters' go with the view
     int MoveObject(uint32_t tile, uint16_t attributes, int) {
-        return ThePanel(tile, attributes) ? 0 : g_shift;
+        return ThePanel(tile, attributes) && !Choosing() ? wide::PanelPlace(true) : g_shift;
+    }
+
+    // The Japanese street, by day and at sunset: the houses far behind its alley are painted (on the third scroll screen, from its map's
+    // column 14) only as far as the board shows them, with a bare sky beside them. With the camera at the right the wide picture still has the
+    // alley at its left edge and looks past them: there they go on, mirrored. (What the picture asks, Video::wide.tile, for a tile outside
+    // the board's own columns.)
+    constexpr int kStreetByDay = 0, kStreetAtSunset = 7, kHousesFrom = 14, kHousesWide = 6;
+    const Machine *g_machine = nullptr;
+    bool HousesBehind(int which, int column, int row, int at, uint16_t &code, uint16_t &attributes) {
+        if (which != 2 || !g_machine || column < kHousesFrom - kHousesWide || column >= kHousesFrom || at + 32 > g_side + g_machine->video.wide.scroll[2]) {
+            return false;
+        }
+        wide::MapTile(*g_machine, which, 2 * kHousesFrom - 1 - column, row, code, attributes);
+        attributes = static_cast<uint16_t>(attributes ^ 0x20); // (flipped across)
+        return true;
     }
 
     // The wide picture's switches for the frame about to run (the port's, or a spare's): the camera's place now and
@@ -356,7 +408,10 @@ namespace {
     void SetWide(Machine &machine, int camera, int shown) {
         g_side = g_shift = 0;
         int far = 0;
-        if (g_shown && OnStage(camera) && OnStage(shown)) {
+        const bool choosing = FeatureOn("widescreen") && Choosing() && !modes::StageViewer();
+        if (choosing) {
+            g_side = kSide;
+        } else if (g_shown && OnStage(camera) && OnStage(shown)) {
             g_side = Side();
             // (the view's left edge is 64 left of the camera, and no nearer the camera's own end than the stage's art
             // lets it: nearer the end than that, the stage is drawn to the side by what is missing. Played in the wide
@@ -376,8 +431,12 @@ namespace {
         wide.scroll[1] = g_shift;
         wide.scroll[2] = far;
         wide.object = g_side ? MoveObject : nullptr;
-        wide.tile = nullptr;
-        wide.fillHoles = g_side != 0;
+        wide.text = g_side && !choosing && wide::PanelToEdges(true) ? Panel : nullptr;
+        wide.panel = g_side && !choosing ? wide::PanelBars(kPanel) : nullptr;
+        const int stage = Ram16(kStage) / 2;
+        g_machine = &machine;
+        wide.tile = g_side && !choosing && !court::On() && (stage == kStreetByDay || stage == kStreetAtSunset) ? HousesBehind : nullptr;
+        wide.fillHoles = g_side != 0 && !choosing;
     }
 
     struct Kept {
@@ -418,7 +477,9 @@ void WidescreenBeforeFrame(Machine &machine) {
     const bool court = court::On();
     g_shown = (FeatureOn("widescreen") || court) && InFight() && !modes::StageViewer();
     g_play = g_shown && (!FeatureOn("widescreen_walls") || court);
+    wide::TestsReach(WideMargin(), WideMargin()); // (shots and the rest count its columns too: wide_tests.h)
     SetWide(machine, camera, shown);
+    beside::Want(g_shown && !g_play, g_shift); // (what stands beside the board's picture, with invisible walls)
 }
 
 // A spare machine's frame (the modes' other machines) is drawn as wide as the port's picture is, so that the two can
@@ -462,8 +523,13 @@ void RegisterWidescreen() {
     // and played wide that counts the added columns too: fight/wide_near.h)
     // (015BA6: D0 the object's place less its scroll screen's; drawn at 015BC4, not at 015BE4)
     AddHook(0x015BBA, "NearPicture", [](M68K &c) {
-        return Margin() && wide::NearPicture(c, static_cast<int16_t>(c.d[0]), 0x40, 0x200, Margin(), 0x015BC4, 0x015BE4);
+        const int reach = beside::Reach(Margin());
+        return reach && wide::NearPicture(c, static_cast<int16_t>(c.d[0]), 0x40, 0x200, reach, 0x015BC4, 0x015BE4);
     });
+    AddHook(0x02BB7C, "ToEdgeJump", ToEdge<0, 16>);
+    AddHook(0x02BC3A, "ToEdgeFlight", ToEdge<0, 0>);
+    AddHook(0x02C534, "ToEdgeTurn", ToEdge<0, 0>);
+    AddHook(0x033952, "ToEdgeDrop", ToEdge<2, 0>);
     // (not in the Enhanced preset: it shows more of the stage than the board does, and a player who wants the game as
     // it is played in competition must not get that without asking)
     TheGame().features.push_back({"widescreen", "Display", "Widescreen",

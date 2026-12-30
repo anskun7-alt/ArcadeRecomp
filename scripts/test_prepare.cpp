@@ -10,6 +10,12 @@ using ag::pilot::Part;
 using ag::pilot::Set;
 static std::string root;
 extern "C" const char *plat_exe_dir(void) { return root.c_str(); }
+// Nothing is packed here: a Capcom part is the DLL in runtime (what is packed: scripts/test_parts.sh)
+std::string ag::parts::capcom(const std::string &name)
+{
+    const std::string file = root + "/runtime/" + name + ".dll";
+    return fs::exists(fs::u8path(file)) ? file : "";
+}
 extern "C" const char *plat_exe_path(void) { static std::string exe; exe = root + "/launcher.exe"; return exe.c_str(); }
 
 static const std::string one = "tiny fixture", two = "second fixture", bad = "tiny fixturf";

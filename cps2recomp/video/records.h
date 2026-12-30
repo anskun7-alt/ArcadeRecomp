@@ -55,6 +55,81 @@ namespace native_video {
         }
         return !flipped ? (first & ~0xFu) + ((first + static_cast<uint32_t>(cx)) & 0xF) + down : first + static_cast<uint32_t>(cx) + down;
     }
+    // What PictureOptions::object says of a piece of the panel that is to go to the wide picture's edges: above and below the
+    // fight, what is left of the board's middle goes left and what is right of it right; the clock, and the words in the
+    // middle of the screen, stay. PanelSide: which way (-1, 0, 1), from the middle of the entry's block in the picture.
+    // kToEdgesHigh: in a game with the high score between the players' own in the top row: it stays too (PanelSide: -2, 2).
+    // kToEdgesHalf: a word on a bar that is drawn longer: it goes half as far, to the bar's middle.
+    constexpr int kToEdges = 0x4000, kToEdgesHigh = 0x4001, kToEdgesHalf = 0x4002;
+    // A bar of the panel, drawn longer in the wide picture so that it goes from the picture's edge to the clock as the board's
+    // does. In the board's lines and columns (the picture's edges are -64 and 448) once its pieces are where the panel's go:
+    // on the lines `top` up to `bottom`, columns `from` up to `fromEnd` are drawn over `to` up to `toEnd`; what is beside
+    // them, from `area` up to `areaEnd`, stays beside them. `tile` up to `tileEnd`: a bar on the text screen, its tiles.
+    struct PanelBar {
+        int16_t top, bottom, area, areaEnd, from, fromEnd, to, toEnd;
+        uint16_t tile = 0, tileEnd = 0;
+    };
+    // Pieces beside the clock, which stay there: those with their middle on these lines, no further than `reach` from the
+    // picture's middle
+    struct PanelInner {
+        int16_t top, bottom, reach;
+    };
+    struct PanelShape {
+        const PanelBar *bars;
+        int count;
+        const PanelInner *inner = nullptr;
+        int inners = 0;
+    };
+    inline const PanelBar *BarAt(const PanelShape *shape, int line, int column) {
+        for (int n = 0; shape && n < shape->count; n++) {
+            const PanelBar &b = shape->bars[n];
+            if (line >= b.top && line < b.bottom && column >= b.area && column < b.areaEnd) {
+                return &b;
+            }
+        }
+        return nullptr;
+    }
+    // Where a bar's column starts in the longer one (the next one's start is its end)
+    inline int BarColumn(const PanelBar &b, int column) {
+        return column < b.from      ? column + b.to - b.from
+               : column >= b.fromEnd ? column + b.toEnd - b.fromEnd
+                                     : b.to + (column - b.from) * (b.toEnd - b.to) / (b.fromEnd - b.from);
+    }
+    // The picture's columns that column `px` of a piece on a bar goes over, first and last + 1 (`side`: the added columns)
+    inline void BarPixel(const PanelShape *shape, int line, int side, int px, int &first, int &end) {
+        const PanelBar *b = BarAt(shape, line, px - side);
+        first = b ? BarColumn(*b, px - side) + side : px;
+        end = b ? BarColumn(*b, px - side + 1) + side : px + 1;
+    }
+    inline int PanelSide(int x, int y, const PanelShape *shape) {
+        constexpr int kTop = 84, kBottom = 176, kMiddle = 192, kClock = 24, kHigh = 70, kHighRow = 20;
+        x = ((x + 256) & 0x3FF) - 256;
+        y = ((y + 256) & 0x3FF) - 256;
+        if ((y >= kTop && y < kBottom) || (y < kTop && x > kMiddle - kClock && x < kMiddle + kClock)) {
+            return 0;
+        }
+        for (int n = 0; shape && n < shape->inners; n++) {
+            const PanelInner &i = shape->inner[n];
+            if (y >= i.top && y < i.bottom && x > kMiddle - i.reach && x < kMiddle + i.reach) {
+                return 0;
+            }
+        }
+        const int way = y < kHighRow && x > kMiddle - kHigh && x < kMiddle + kHigh ? 2 : 1;
+        return x < kMiddle ? -way : way;
+    }
+    inline int PanelShift(int shift, int panelSide, int pictureSide) {
+        if (shift != kToEdges && shift != kToEdgesHigh && shift != kToEdgesHalf) {
+            return shift;
+        }
+        const bool stays = panelSide == 0 || (shift == kToEdgesHigh && (panelSide == 2 || panelSide == -2));
+        const int most = (pictureSide < 64 ? pictureSide : 64) / (shift == kToEdgesHalf ? 2 : 1);
+        return stays ? 0 : panelSide < 0 ? -most : most;
+    }
+    // Whether a piece's pixels follow the longer bars (`shift`: what the game's sources said of it)
+    inline bool OnBars(const PanelShape *shape, int shift, int moved) {
+        return shape && moved != 0 && (shift == kToEdges || shift == kToEdgesHigh);
+    }
+
     struct ObjectList {
         uint16_t words[kObjectWords] = {};
         uint16_t priority = 0, xOffset = 0, yOffset = 0;
@@ -87,9 +162,12 @@ namespace native_video {
         int (*object)(uint32_t tile, uint16_t attributes, int entry) = nullptr;
         bool (*tile)(int which, int column, int row, int at, uint16_t &code, uint16_t &attributes) = nullptr;
         bool fillHoles = false;
+        const PanelShape *panel = nullptr; // (the panel's longer bars)
+        const uint8_t *textMap = nullptr; // (scroll screen 0's map, drawn in place of the one in video RAM: Video::Wide::text)
         bool signedCps1X = false; // keep software sprite positions beyond the edges of the 512-column raster
         bool (*hideObject)(uint32_t tile, uint16_t attributes) = nullptr;
         void (*objectsTaken)(uint16_t *list, int &last) = nullptr;
+        void (*fuller)(uint16_t *list, int &last) = nullptr;
         bool markObjects = false;
         unsigned markLayers = 0;
         unsigned layerMask = 0xF;

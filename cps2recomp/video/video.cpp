@@ -98,8 +98,18 @@ void Video::LatchObjects(const uint8_t *objectRam, const uint8_t *fromExtra, con
             break;
         }
     }
+    if (fuller) {
+        fuller(m_objects, m_lastObject);
+    }
     if (objectsTaken) {
         objectsTaken(m_objects, m_lastObject);
+    }
+}
+
+void Video::MakeText() {
+    if (wide.text) {
+        memcpy(m_text, &m_src.videoRam[(static_cast<uint32_t>(m_src.cpsA[kScroll1Base]) * 256) & ~0x3FFFu & 0x3FFFF], sizeof(m_text));
+        wide.text(m_text, (m_src.cpsA[kScroll1X] + kFirstColumn) >> 3, (m_src.cpsA[kScroll1X + 1] + kFirstLine) >> 3);
     }
 }
 
@@ -108,7 +118,7 @@ template <bool kWide>
 void Video::DrawScroll(int which, int rasterLine, uint16_t *pens, uint8_t *priority, uint8_t mark, uint8_t *high) {
     const uint16_t *a = m_src.cpsA;
     const uint32_t base = (static_cast<uint32_t>(a[kScroll1Base + which]) * 256) & ~0x3FFFu & 0x3FFFF;
-    const uint8_t *map = &m_src.videoRam[base];
+    const uint8_t *map = kWide && which == 0 && wide.text ? m_text : &m_src.videoRam[base];
     const int shift = 3 + which;              // tile size as a power of two
     const int size = 1 << shift;
     const uint32_t mapMask = (64u << shift) - 1; // the map is 64 x 64 tiles
@@ -193,18 +203,23 @@ void Video::DrawScroll(int which, int rasterLine, uint16_t *pens, uint8_t *prior
         if (at + rowBytes > (extra ? m_extraGraphicsSize : m_src.graphicsSize)) {
             continue;
         }
+        const native_video::PanelBar *const bar = kWide && which == 0 ? native_video::BarAt(wide.panel, rasterLine - kFirstLine, out - wide.side) : nullptr;
         const uint16_t colour = static_cast<uint16_t>(((attr & 0x1F) + colourBase) * 16);
         uint8_t pixels[32];
         for (int part = 0; part < size / 8; part++) {
             Unpack(&graphics[at + part * 4], &pixels[part * 8]);
         }
+        const bool onBar = bar && code >= bar->tile && code < bar->tileEnd;
         for (int k = 0; k < size; k++) {
-            const int x = out + k;
-            if (x < 0 || x >= width) {
+            const uint8_t pen = pixels[flipX ? size - 1 - k : k];
+            if (pen == 15) {
                 continue;
             }
-            const uint8_t pen = pixels[flipX ? size - 1 - k : k];
-            if (pen != 15) {
+            int x = out + k, end = x + 1;
+            if (onBar) {
+                native_video::BarPixel(wide.panel, rasterLine - kFirstLine, wide.side, out + k, x, end);
+            }
+            for (x = std::max(x, 0), end = std::min(end, width); x < end; x++) {
                 pens[x] = static_cast<uint16_t>(colour + pen);
                 priority[x] |= mark;
                 if (high) {
@@ -250,7 +265,11 @@ void Video::DrawObjects(int rasterLine, uint16_t *pens, uint8_t *priority, const
         const uint8_t *graphics = extra ? m_extraGraphics : m_src.graphics;
         const size_t graphicsSize = extra ? m_extraGraphicsSize : m_src.graphicsSize;
         // (where the first column drawn is in the object's own count across, which wraps at 1024)
-        const int first = kWide ? kFirstColumn - wide.side - (wide.object ? wide.object(code, attr, i / 4) : 0) - 16 : 0;
+        const int asked = kWide && wide.object ? wide.object(code, attr, i / 4) : 0;
+        const int moved = native_video::PanelShift(
+            asked, native_video::PanelSide(x + xOffset - kFirstColumn + across * 8, y + yOffset - kFirstLine + down * 8, wide.panel), wide.side);
+        const bool onBars = kWide && native_video::OnBars(wide.panel, asked, moved);
+        const int first = kWide ? kFirstColumn - wide.side - moved - 16 : 0;
         for (int ty = 0; ty < down; ty++) {
             const int sy = (y + ty * 16 + yOffset) & 0x3FF;
             if (rasterLine < sy || rasterLine >= sy + 16) {
@@ -278,12 +297,15 @@ void Video::DrawObjects(int rasterLine, uint16_t *pens, uint8_t *priority, const
                 Unpack(&graphics[at], pixels);
                 Unpack(&graphics[at + 4], pixels + 8);
                 for (int k = 0; k < 16; k++) {
-                    const int px = sx + k;
-                    if (px < 0 || px >= width) {
+                    const uint8_t pen = pixels[flipX ? 15 - k : k];
+                    if (pen == 15) {
                         continue;
                     }
-                    const uint8_t pen = pixels[flipX ? 15 - k : k];
-                    if (pen != 15) {
+                    int px = sx + k, end = px + 1;
+                    if (onBars) {
+                        native_video::BarPixel(wide.panel, rasterLine - kFirstLine, wide.side, sx + k, px, end);
+                    }
+                    for (px = std::max(px, 0), end = std::min(end, width); px < end; px++) {
                         const bool shown = !((mask >> (priority[px] & 0x1F)) & 1);
                         if (shown) {
                             pens[px] = static_cast<uint16_t>(colour + pen);
@@ -314,6 +336,9 @@ void Video::LatchObjectsCps1(int register_, const uint8_t *kept) {
             break;
         }
     }
+    if (fuller) {
+        fuller(m_objects, m_lastObject);
+    }
     if (objectsTaken) {
         objectsTaken(m_objects, m_lastObject);
     }
@@ -336,7 +361,11 @@ void Video::DrawObjectsCps1(int rasterLine, uint16_t *pens, const uint8_t *high,
         const int across = blocks ? ((attr >> 8) & 0x0F) + 1 : 1, down = blocks ? ((attr >> 12) & 0x0F) + 1 : 1;
         const bool flipX = attr & 0x20, flipY = attr & 0x40;
         const uint16_t colour = static_cast<uint16_t>((attr & 0x1F) * 16);
-        const int shift = wide.side - kFirstColumn - (wide.object ? wide.object(code, attr, i / 4) : 0);
+        const int asked = wide.object ? wide.object(code, attr, i / 4) : 0;
+        const int moved =
+            native_video::PanelShift(asked, -native_video::PanelSide(x - kFirstColumn + across * 8, y - kFirstLine + down * 8, wide.panel), wide.side);
+        const bool onBars = native_video::OnBars(wide.panel, asked, moved);
+        const int shift = wide.side - kFirstColumn - moved;
         for (int ty = 0; ty < down; ty++) {
             const int sy = (y + ty * 16) & 0x1FF;
             if (rasterLine < sy || rasterLine >= sy + 16) {
@@ -368,12 +397,18 @@ void Video::DrawObjectsCps1(int rasterLine, uint16_t *pens, const uint8_t *high,
                 Unpack(&m_src.graphics[at], pixels);
                 Unpack(&m_src.graphics[at + 4], pixels + 8);
                 for (int k = 0; k < 16; k++) {
-                    const int px = sx + k;
-                    if (px < 0 || px >= width || claimed[px]) {
+                    const uint8_t pen = pixels[flipX ? 15 - k : k];
+                    if (pen == 15) {
                         continue;
                     }
-                    const uint8_t pen = pixels[flipX ? 15 - k : k];
-                    if (pen != 15) {
+                    int px = sx + k, end = px + 1;
+                    if (onBars) {
+                        native_video::BarPixel(wide.panel, rasterLine - kFirstLine, wide.side, sx + k, px, end);
+                    }
+                    for (px = std::max(px, 0), end = std::min(end, width); px < end; px++) {
+                        if (claimed[px]) {
+                            continue;
+                        }
                         claimed[px] = 1;
                         if (!high[px]) {
                             pens[px] = static_cast<uint16_t>(colour + pen);

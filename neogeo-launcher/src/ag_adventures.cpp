@@ -3,6 +3,8 @@
 #include "ag_adventures.h"
 #include "ag_discovery.h"
 #include "ag_engines.h"
+#include "ag_options.h"
+#include "ag_parts.h"
 #include "ag_paths.h"
 #include "platform.h"
 #include "miniz.h"
@@ -30,7 +32,7 @@ std::string lower(std::string s) { for (auto &c : s) if (c >= 'A' && c <= 'Z') c
 std::string windows(std::string p) { std::replace(p.begin(), p.end(), '/', '\\'); return p; }
 std::string slashes(std::string p) { std::replace(p.begin(), p.end(), '\\', '/'); return p; }
 std::string home() { return paths::data() + "/engines/scummvm-saves"; }
-std::string place() { const auto *e = engines::find("scummvm"); return e ? engines::folder(*e) : ""; }
+std::string place() { return paths::package() + "/engines/scummvm"; }   /* of the list, which is never packed */
 uint32_t mix(uint32_t h, const std::string &s) { for (const unsigned char c : s) h = (h ^ c) * 16777619u; return (h ^ 0xffu) * 16777619u; }
 std::string hex(uint32_t v) { char b[12]; snprintf(b, sizeof b, "%08x", (unsigned)v); return b; }
 bool is_zip(const std::string &p) { return p.size() > 4 && lower(p.substr(p.size() - 4)) == ".zip"; }
@@ -240,7 +242,8 @@ bool g_loaded = false, g_changed = false;
 std::string build_mark()   /* of the ScummVM that is there: another one may know other games */
 {
     const auto *e = engines::find("scummvm");
-    return e ? zip_mark(engines::folder(*e) + "/" + e->program) : "";
+    const std::string packed = parts::mark("scummvm");
+    return !packed.empty() ? packed : e ? zip_mark(engines::folder(*e) + "/" + e->program) : "";
 }
 void load()
 {
@@ -307,6 +310,7 @@ Asked ask(const std::string &dir, const std::atomic<bool> *stop, std::vector<Rec
 {
     const auto *e = engines::find("scummvm");
     if (!e) return Asked::Failed;
+    if (std::string there = engines::folder(*e), why; !parts::open(there, why)) return Asked::Failed;   /* (it lies packed until it is needed) */
     make_folders();
     const std::string ini = home() + "/ask/found.ini", said = home() + "/ask/found.txt";
     std::error_code x;
@@ -637,6 +641,7 @@ std::vector<std::string> command(const std::string &program, const std::string &
         std::ofstream out(ini, std::ios::binary | std::ios::trunc);
         out << text;
     }
+    options::settle("scummvm", home() + "/scummvm.ini");
     std::vector<std::string> a = { program, "-c", windows(home() + "/scummvm.ini"), "--logfile=" + windows(home() + "/scummvm.log"),
                                    "--savepath=" + windows(home() + "/saves/" + set), "--screenshotpath=" + windows(home() + "/pictures"),
                                    "--path=" + windows(r.folder), fullscreen ? "-f" : "-F" };

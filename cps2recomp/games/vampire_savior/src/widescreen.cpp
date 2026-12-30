@@ -30,6 +30,7 @@
 // map a 32-pixel strip at a time as the camera moves, from the stage's plan in the ROM, keeping up what the
 // board shows. The wide picture's sides are read from that plan here instead (StagePlanTile).
 #include "widescreen.h"
+#include "beside.h"
 
 #include "court.h"
 
@@ -39,6 +40,8 @@
 #include "state.h"
 #include "vsav.h"
 #include "wide_ends.h"
+#include "wide_tests.h"
+#include "wide_text.h"
 
 #include <algorithm>
 #include <iterator>
@@ -121,7 +124,7 @@ namespace {
 
     // An object's place: the panel's objects stay, the stage's and the fighters' go with the view
     int MoveObject(uint32_t tile, uint16_t attributes, int) {
-        return ThePanel(tile, attributes) ? 0 : g_shift;
+        return ThePanel(tile, attributes) ? wide::PanelPlace(false) : g_shift;
     }
 
     Machine *g_machine = nullptr; // (for the picture's questions, which come while a frame runs)
@@ -272,6 +275,8 @@ void WidescreenBeforeFrame(Machine &machine) {
     // (a stage whose 8-pixel scroll screen is a whole picture in the map needs no help: it goes round)
     g_machine = &machine;
     wide.tile = g_side && Ram8(kBackLayer + kLayerDrawnAsItGoes) ? SideTile : nullptr;
+    wide::TestsReach(g_side ? WideMargin() : 0, g_side ? WideMargin() : 0); // (shots and the rest count its columns too: wide_tests.h)
+    beside::Want(g_side && !g_play, g_shift); // (what stands beside the board's picture, with invisible walls: beside.h)
     CheckPlan(machine);
 }
 

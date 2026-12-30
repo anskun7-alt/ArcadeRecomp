@@ -40,6 +40,8 @@ int      recomp_learned_new(void);                   /* new entries in this run 
 void     recomp_on_load(const char *name, uint32_t offset, const uint8_t *data, size_t size);
 int      recomp_run_to(int pos);
 void     recomp_line_begin(void);
+bool     recomp_waits(bool anew);                /* ArcadeRecomp, the wider view: see there */
+void     recomp_skip_line(void);
 int      recomp_line_now(void);
 void     recomp_stats(void);
 void     recomp_enable_verify(void);
@@ -57,5 +59,15 @@ void     recomp_set_overshoot(int c);
 uint32_t recomp_hash(const uint8_t *p, size_t n);
 uint64_t recomp_map_gen(void);                 /* ArcadeRecomp, rollback: see recomp_rt.c */
 void     recomp_state_loaded_mem(uint64_t gen);
+/* ArcadeRecomp: the limits a game's own program has (where a shot is taken away, where enemies are made), moved
+   outwards for the wider view. Only for games with a table (tools/limits): a margin at the left and one at the right for each of its
+   four groups, 0 = the original */
+#define NGL_LIMITS 8
+bool     ngl_limits_there(void);
+bool     ngl_limits_camera(int *stop, int *left);   /* where the game's camera stops at the right, and how far it is till there (the table's @camera) */
+void     ngl_limits_set(const int margin[NGL_LIMITS]);
+void     ngl_limits_get(int margin[NGL_LIMITS]);
+uint32_t ngl_limits_signature(void);           /* of the loaded library's table; 0: none */
+bool     ngl_library_fresh(const char *dir);   /* main.c: dir (named after the game's id) holds a library of today's rules and table */
 void     recomp_hold_page(bool on);             /* ArcadeRecomp, the wider view: see ngl_hold_cell */
 #endif

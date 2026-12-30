@@ -316,6 +316,18 @@ inline constexpr uint32_t kPlayerSets[2] = {1u << 1, 1u << 2};
 // court is the widescreen picture, 64 a side, on every stage, or the fighters went undrawn in its outer columns
 #define SSF2T_FAMILY_COURT_MOST 64
 
+// The wide picture: stages whose wall behind goes slower than the floor and ends in it (black down the right side): its
+// places across with the camera at the board's two ends, by scroll screen (kStage; games/ssf2t/src/widescreen.cpp):
+// E. Honda's bath house and Balrog's casino. The other ten are drawn on
+#define SSF2T_FAMILY_FAR_PLANES {{1, {{334, 531}, {0, 0}, {344, 502}}}, {10, {{377, 404}, {0, 0}, {341, 511}}}}
+// ... and one whose wall is the floor's own screen, slowed by its row scroll: the stage, the table's row where the floor
+// starts, the wall's two places
+#define SSF2T_FAMILY_FAR_ROWS {{10, 0x3C0, {355, 470}}}
+// ... and where only a few columns are missing the camera stops a little further in: Honda's floor, Sagat's temple
+#define SSF2T_FAMILY_ENDS {{1, {0, 20}}, {9, {0, 4}}}
+// The stage whose sky (scroll 1) has blank tiles beside the board's picture as a round starts (Ryu's), and the blank
+#define SSF2T_FAMILY_SKY_HOLES {0, 0x4020}
+
 // The Ball battle's hit sounds (games/ssf2t/src/court.cpp): light, medium, hard, specials and supers as hard ones
 // (queued as the training's dummy was hit by each button, against the strength the hit leaves at the victim's +4C)
 #define SSF2T_FAMILY_HIT_SOUNDS {0x002B, 0x002C, 0x002A, 0x002A, 0x002A}

@@ -19,6 +19,8 @@
 #include "cybots.h"
 #include "state.h"
 #include "wide_ends.h"
+#include "wide_tests.h"
+#include "wide_text.h"
 
 #include <algorithm>
 #include <iterator>
@@ -182,9 +184,9 @@ namespace {
         return CameraRightEnd() >= CameraLeftEnd() + 2 * kSide && camera >= CameraLeftEnd() && camera <= CameraRightEnd();
     }
 
-    // An object's place: the panel's stay in the middle, the stage's and the fighters' go with the view
+    // An object's place: the panel's stay in the middle or go to the edges, the stage's and the fighters' go with the view
     int MoveObject(uint32_t tile, uint16_t attributes, int) {
-        return ThePanel(tile, attributes) ? 0 : g_shift;
+        return ThePanel(tile, attributes) ? wide::PanelPlace(false) : g_shift;
     }
 
     // The wide picture's switches for the frame about to run (the port's, or a spare's): the camera's place now and
@@ -240,6 +242,7 @@ void WidescreenBeforeFrame(Machine &machine) {
     // (fights only; the stage viewer keeps the board's picture. With invisible walls the rules stay the board's)
     g_shown = FeatureOn("widescreen") && InFight() && !modes::StageViewer();
     g_play = g_shown && !FeatureOn("widescreen_walls");
+    wide::TestsReach(WideMargin(), WideMargin()); // (shots and the rest count its columns too: wide_tests.h)
     SetWide(machine, camera, shown);
 }
 

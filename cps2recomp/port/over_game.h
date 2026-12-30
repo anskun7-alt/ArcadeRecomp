@@ -8,9 +8,11 @@
 #include "../recomp-common/text.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <iterator>
 #include <string>
 #include <utility>
@@ -92,6 +94,23 @@ inline std::string ReadoutLine(const std::string &text) {
     return out;
 }
 
+// What a message is, for the mark at its left, as over every other game (neogeo-launcher/src/arcade_look.cpp, mark_of)
+enum class Mark : uint8_t { Say, Good, Busy, Bad };
+inline Mark MarkOf(const std::string &text) {
+    std::string t = " ";
+    for (const char c : text) {
+        t += c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
+    }
+    const auto has = [&](std::initializer_list<const char *> words) { return std::any_of(words.begin(), words.end(), [&](const char *w) { return t.find(w) != std::string::npos; }); };
+    if (has({"could not", "did not", " cannot", "no answer", " error", " failed", "not enough", " not saved", "disconnected", "connection lost", "stopped responding", " left the"})) {
+        return Mark::Bad;
+    }
+    if (has({" starting", " waiting", " hosting", " connecting", " recording", " saving", " being ", " is coming", " is changing", " loading"})) {
+        return Mark::Busy;
+    }
+    return has({" saved", " loaded", " copied", " continued", " is ready", " are set"}) ? Mark::Good : Mark::Say;
+}
+
 class OverGame {
 public:
     // The picture written on: width x height pixels, the game's at x, y in it, w x h of them, which has `lines` lines and
@@ -114,6 +133,7 @@ public:
         m_capital = few ? 7 * k : 16 * s * kCapital;
         m_smallCapital = few ? 7 * k : std::max(7.0f, 13.5f * s * kCapital);
         m_round = few ? k : 3 * s;
+        m_unit = few ? 0 : s / 1.12f;
         m_strip = few ? 2 * k : 3 * s;
         m_heavy = few;
         m_smallHeight = few ? std::ceil(10 * k / down) : std::max(7.0f, (m_smallCapital + 4) / down);
@@ -124,13 +144,24 @@ public:
     bool Few() const { return m_heavy; } // (large letters: a line of them takes half the picture)
 
     // ---- what is written, in the game's lines (see Ink)
-    float Width(const std::string &s, bool small) const {
-        return Font()->Width(s.c_str(), small ? m_smallCapital : m_capital) / m_where[2] + 1; // (and a dot after it, as the dot font's has)
+    float Width(const std::string &s, bool small, bool strong = false) const {
+        return Font(strong)->Width(s.c_str(), small ? m_smallCapital : m_capital) / m_where[2] + 1; // (and a dot after it, as the dot font's has)
     }
     float SmallHeight() const { return m_smallHeight; }
-    enum class What : uint8_t { Fill, Box, Note, Text, Small, Right, Left }; // (Right, Left: a triangle that points there)
+    // How far to the right a message's text stands of the middle, for the mark at its left: with it the card is in the middle
+    float Beside(float tall) const { return m_unit > 0 ? (MarkRoom(tall * m_where[3]) - kEnd * m_unit) / 2 / m_where[2] : 0; }
+    enum class What : uint8_t { Fill, Box, Note, Text, Strong, Small, Right, Left }; // (Strong: a message's text; Right, Left: a triangle that points there)
+    // (Note: s is what it says, for its mark; nothing: a card without one)
     void Add(What what, float x, float y, float w, float h, Color c, const std::string &s = std::string()) {
         m_items.push_back({what, x, y, w, h, Ours(c), s});
+        if (what == What::Note && !s.empty()) {
+            const Mark mark = MarkOf(s);
+            m_items.back().s.assign(1, static_cast<char>('0' + static_cast<int>(mark)));
+            if (mark == Mark::Busy) { // (its ring turns: drawn again for every step)
+                const auto now = std::chrono::steady_clock::now().time_since_epoch() / std::chrono::milliseconds(1);
+                m_items.back().s += static_cast<char>('a' + now % 900 / 50);
+            }
+        }
     }
 
     // The picture, if something else is written now than when it was last drawn: true then
@@ -187,7 +218,7 @@ private:
             return what == o.what && x == o.x && y == o.y && w == o.w && h == o.h && c.r == o.c.r && c.g == o.c.g && c.b == o.c.b && c.a == o.c.a && s == o.s;
         }
     };
-    const recomp::MenuFont *Font() const { return m_heavy ? m_font->Bold() : m_font; }
+    const recomp::MenuFont *Font(bool strong = false) const { return m_heavy || strong ? m_font->Bold() : m_font; }
     // The launcher's colours (neogeo-launcher/src/arcade_look.cpp, set_theme) for those cps2recomp writes with
     static Color Ours(Color c) {
         static constexpr uint8_t kOurs[][6] = {
@@ -231,14 +262,16 @@ private:
         float x1 = x0 + item.w * m_where[2], y1 = y0 + item.h * m_where[3];
         switch (item.what) {
         case What::Text:
+        case What::Strong:
         case What::Small: {
             // (in the middle of the box it is in: a line of the large letters has 2 above it and 3 under, the small ones' 1 above)
             const bool small = item.what == What::Small;
             const float capital = small ? m_smallCapital : m_capital, middle = y0 + (small ? m_smallHeight / 2 - 1 : 4) * m_where[3];
             const float top = std::round(middle - capital / 2) - std::ceil(capital / 2), left = std::floor(x0) - 2;
-            const int w = static_cast<int>(std::ceil(Font()->Width(item.s.c_str(), capital))) + 6, h = static_cast<int>(std::ceil(2.2f * capital));
+            const recomp::MenuFont *const font = Font(item.what == What::Strong);
+            const int w = static_cast<int>(std::ceil(font->Width(item.s.c_str(), capital))) + 6, h = static_cast<int>(std::ceil(2.2f * capital));
             m_mask.assign(static_cast<size_t>(w) * h, 0xFF000000u);
-            Font()->Draw(m_mask.data(), w, h, x0 - left, std::ceil(capital / 2), capital, 0xFFFFFFFFu, item.s.c_str());
+            font->Draw(m_mask.data(), w, h, x0 - left, std::ceil(capital / 2), capital, 0xFFFFFFFFu, item.s.c_str());
             Shape(left, top, left + static_cast<float>(w), top + static_cast<float>(h), item.c, [&](int x, int y) {
                 return static_cast<float>(m_mask[static_cast<size_t>(y - static_cast<int>(top)) * w + (x - static_cast<int>(left))] & 255) / 255;
             });
@@ -256,6 +289,10 @@ private:
         default: break;
         }
         const bool note = item.what == What::Note;
+        if (note && m_unit > 0) {
+            Card(item.s, x0, y0, x1, y1);
+            return;
+        }
         if (note) {
             x0 -= 2 * m_strip, x1 += 2 * m_strip; // (a message has more room beside it)
         }
@@ -275,10 +312,75 @@ private:
         }
     }
 
+    // A message's card, as arcade::note draws it over every other game: dark, with a fine line round it and a soft shadow, and
+    // at its left a round mark: a tick, a ring that turns, "!" or "i"
+    static constexpr float kEnd = 5; // (right of the text, more than its box has)
+    float MarkRoom(float tall) const { return 2 * MarkRadius(tall) + 7 * m_unit; }
+    float MarkRadius(float tall) const { return std::min(13 * m_unit, 0.36f * tall); }
+    void Card(const std::string &mark, float x0, float y0, float x1, float y1) {
+        const float u = m_unit, r = MarkRadius(y1 - y0), more = std::min(2.5f * u, m_where[3]);
+        if (!mark.empty()) {
+            x0 -= MarkRoom(y1 - y0), x1 += kEnd * u;
+        }
+        x0 = std::round(x0), y0 = std::round(y0 - more), x1 = std::round(x1), y1 = std::round(y1 + more);
+        const float round = std::min(12 * u, (y1 - y0) / 2.6f), line = std::max(1.0f, std::round(u));
+        // (how far a pixel is outside the card, made larger by `by` and moved down by `down`; within: below 0)
+        const auto outside = [&](int x, int y, float by, float down) {
+            const float px = static_cast<float>(x) + 0.5f, py = static_cast<float>(y) + 0.5f - down, q = round + by;
+            const float dx = std::max(x0 - by + q - px, px - x1 - by + q), dy = std::max(y0 - by + q - py, py - y1 - by + q);
+            return std::hypot(std::max(dx, 0.0f), std::max(dy, 0.0f)) + std::min(std::max(dx, dy), 0.0f) - q;
+        };
+        const float soft = 8 * u;
+        Shape(x0 - soft, y0 - soft, x1 + soft, y1 + 2 * soft, {0, 0, 0, 120}, [&](int x, int y) {
+            const float shade = std::clamp(1 - outside(x, y, 0, 2.5f * u) / soft, 0.0f, 1.0f);
+            return shade * shade;
+        });
+        Shape(x0, y0, x1, y1, {55, 74, 65, 255}, [&](int x, int y) { return 0.5f - outside(x, y, 0, 0); });
+        Shape(x0, y0, x1, y1, {21, 34, 28, 255}, [&](int x, int y) { return 0.5f - outside(x, y, -line, 0); });
+        if (mark.empty()) {
+            return;
+        }
+        const Mark kind = static_cast<Mark>(mark[0] - '0');
+        const Color full = kind == Mark::Bad ? Color{255, 200, 87, 255} : kind == Mark::Say ? Color{226, 235, 230, 255} : Color{110, 231, 160, 255};
+        const float mx = x0 + (y1 - y0) / 2, my = (y0 + y1) / 2, w = std::max(1.6f, 0.17f * r);
+        const auto from = [&](int x, int y, float cx, float cy) { return std::hypot(static_cast<float>(x) + 0.5f - cx, static_cast<float>(y) + 0.5f - cy); };
+        const float left = mx - r - 1, top = my - r - 1, right = mx + r + 1, bottom = my + r + 1;
+        if (kind == Mark::Busy) {
+            const float at = 0.74f * r, turn = static_cast<float>(mark.size() > 1 ? mark[1] - 'a' : 0) / 18 * 6.2831853f;
+            const auto ring = [&](int x, int y) { return w / 2 + 0.5f - std::fabs(from(x, y, mx, my) - at); };
+            Shape(left, top, right, bottom, {full.r, full.g, full.b, 56}, ring);
+            Shape(left, top, right, bottom, full, [&](int x, int y) {
+                float along = std::atan2(static_cast<float>(y) + 0.5f - my, static_cast<float>(x) + 0.5f - mx) - turn;
+                along -= std::floor(along / 6.2831853f) * 6.2831853f;
+                return along < 2.1f ? ring(x, y) : std::min(ring(x, y), 0.5f - std::min(along - 2.1f, 6.2831853f - along) * at);
+            });
+            return;
+        }
+        Shape(left, top, right, bottom, {full.r, full.g, full.b, 38}, [&](int x, int y) { return r + 0.5f - from(x, y, mx, my); });
+        // (a line between two points, `half` thick at each side)
+        const auto stroke = [&](int x, int y, float ax, float ay, float bx, float by, float half) {
+            const float px = static_cast<float>(x) + 0.5f - ax, py = static_cast<float>(y) + 0.5f - ay, vx = bx - ax, vy = by - ay;
+            const float t = std::clamp((px * vx + py * vy) / std::max(0.001f, vx * vx + vy * vy), 0.0f, 1.0f);
+            return half + 0.5f - std::hypot(px - t * vx, py - t * vy);
+        };
+        if (kind == Mark::Good) {
+            Shape(left, top, right, bottom, full, [&](int x, int y) {
+                return std::max(stroke(x, y, mx - 0.42f * r, my + 0.02f * r, mx - 0.1f * r, my + 0.34f * r, 0.57f * w),
+                                stroke(x, y, mx - 0.1f * r, my + 0.34f * r, mx + 0.44f * r, my - 0.32f * r, 0.57f * w));
+            });
+            return;
+        }
+        const float up = kind == Mark::Bad ? 1.0f : -1.0f; // ("!", and "i": the same the other way up)
+        Shape(left, top, right, bottom, full, [&](int x, int y) {
+            return std::max(stroke(x, y, mx, my - up * 0.46f * r, mx, my + up * 0.08f * r, 0.6f * w), 0.72f * w + 0.5f - from(x, y, mx, my + up * 0.42f * r));
+        });
+    }
+
     const recomp::MenuFont *m_font = nullptr;
     int m_width = 0, m_height = 0, m_lines = 224, m_columns = 384;
     float m_where[4] = {}; // (the game's picture: where it begins, and how many pixels one of its dots is)
     float m_capital = 7, m_smallCapital = 7, m_round = 0, m_strip = 0, m_smallHeight = 7;
+    float m_unit = 0; // (the launcher's scale over this window; 0: too few dots for a card)
     bool m_heavy = false, m_forget = true;
     std::vector<Item> m_items, m_drawn;
     std::vector<uint32_t> m_pixels, m_mask;
@@ -321,7 +423,8 @@ struct Ink {
             recomp::text::Canvas{pixels, width, height}.Fill(x, y, w, h, c);
         }
     }
-    // The dark box something is written in; Note: a message's, with the launcher's red at its left
+    // The dark box something is written in; Note: a message's, with the mark of what it says at its left, the text then as much
+    // further to the right as Beside() says
     void Box(float x, float y, float w, float h, uint8_t alpha) const {
         if (over) {
             // (darker than behind the dot font's letters, which are thicker)
@@ -330,9 +433,10 @@ struct Ink {
             Fill(x, y, w, h, {20, 22, 30, alpha});
         }
     }
-    void Note(float x, float y, float w, float h, uint8_t alpha) const {
+    float Beside(float tall) const { return over ? over->Beside(tall) : 0; }
+    void Note(float x, float y, float w, float h, uint8_t alpha, const std::string &says = std::string()) const {
         if (over) {
-            over->Add(OverGame::What::Note, x, y, w, h, {42, 61, 52, std::max<uint8_t>(alpha, 235)}); // (arcade::SURFACE_HI)
+            over->Add(OverGame::What::Note, x, y, w, h, {42, 61, 52, std::max<uint8_t>(alpha, 235)}, says); // (arcade::SURFACE_HI)
         } else {
             Fill(x, y, w, h, {20, 22, 30, alpha});
         }
@@ -342,6 +446,15 @@ struct Ink {
             over->Add(OverGame::What::Text, x, y, 0, 0, c, s);
         } else {
             recomp::text::Canvas{pixels, width, height}.Text(x, y, 1, 0, c, s.c_str());
+        }
+    }
+    // A message's own text, on its card
+    float SaidWidth(const std::string &s) const { return over ? over->Width(s, false, true) : TextWidth(s); }
+    void SaidText(float x, float y, Color c, const std::string &s) const {
+        if (over) {
+            over->Add(OverGame::What::Strong, x, y, 0, 0, c, s);
+        } else {
+            Text(x, y, c, s);
         }
     }
     void SmallText(float x, float y, Color c, const std::string &s) const {

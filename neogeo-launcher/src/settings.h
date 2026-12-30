@@ -38,7 +38,8 @@ struct Settings {
     bool find_games = true;                   // legacy key: recurse within approved library folders only
     std::vector<std::string> rom_files;    /* ArcadeRecomp: single game files added ("+ Add games"); they stay where they are */
     int scale = 3;                /* initial window scale */
-    bool fullscreen = false;
+    bool fullscreen = false;      /* the launcher's own window */
+    bool game_fullscreen = true;  /* ArcadeRecomp: games: the whole screen until the player chooses a window (F11, Alt+Enter, the AG Menu, AG Settings) */
     bool exclusive_fullscreen = false;
     bool auto_load_state = false;
     bool auto_check_updates = false;
@@ -66,10 +67,12 @@ struct Settings {
     bool library_list = false;    /* the library as a list */
     int covers = 0;               /* ArcadeRecomp: a game's picture: 0 its official cover (fetched), 1 its last screen */
     int sides = 1;                /* ArcadeRecomp: beside a 4:3 picture on a wide screen: 0 black, 1 the picture's own glow */
+    int wide_limits = 1;          /* ArcadeRecomp, 16:9 MORE OF THE STAGE, games with a table of their limits (tools/limits): 1 shots, enemies and players
+                                     go as far as the picture, 0 as far as the arcade's screen of 320 */
     int wide_hud = 1;             /* ArcadeRecomp, 16:9 MORE OF THE STAGE: the game's own display (life bars, portraits, power bars):
                                      1 at the edges of the wide screen, 0 in the middle as on a 4:3 screen */
     int picture_width = WIDTH_320;
-    bool smooth = false;          /* bilinear filter when no shader is active */
+    int smooth = 0;               /* without a shader: 0 sharp points (the original picture), 1 smooth, 2 clean lines (ag_lines.h) */
     int volume = 100;             /* percent */
     bool ui_sounds = true;        /* ArcadeRecomp: a soft click in the launcher's pages (ag_sfx.h) */
     int frame_rate = 1;           /* 0 original (59.60 Hz, for VRR), 1 60 Hz with vsync, 2 auto (experimental) */
@@ -103,7 +106,9 @@ std::vector<std::string> cpu_speed_names();
 int cpu_speed_index(int percent);
 
 Settings load_settings();
+void remember_game_fullscreen(bool on);   /* ArcadeRecomp: only this one entry is changed, whatever the launcher wrote meanwhile */
 void save_settings(const Settings &s);
+void remember_game_fullscreen(bool on);   /* ArcadeRecomp: only this one entry is changed, whatever the launcher wrote meanwhile */
 std::string game_settings_name(const std::string &game_path);
 GameSettings load_game_settings(const std::string &name);
 void save_game_settings(const std::string &name, const std::string &title, const GameSettings &gs);
@@ -119,6 +124,8 @@ void save_play_stats(const std::string &name, const PlayStats &ps);
    right, measured from its own picture and kept per game */
 bool load_picture_uses_edges(const std::string &name);
 void save_picture_uses_edges(const std::string &name);
+int load_picture_covered(const std::string &name);   /* cartridges: are the outer 8 columns covered? 1 yes, -1 no, 0 not known yet */
+void save_picture_covered(const std::string &name, bool covered);
 std::string exe_dir();
 std::string bundled_shader_dir();                       /* empty if not found */
 std::string preset_to_setting(const std::string &path);  /* bundled presets -> "bundled:<relative path>" */

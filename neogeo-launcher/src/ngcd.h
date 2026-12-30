@@ -172,6 +172,8 @@ void video_render_line(int vpos, uint32_t *fb);
 extern uint32_t video_wide_fb[VIDEO_WIDE_MAX * SCREEN_H];
 extern int video_wide_margin, video_wide_w;
 extern bool video_wide_live;
+void video_wide_sides(int *left, int *right);   /* how much of the stage is shown beyond the screen's own 320 at each side (0, 0: not wider) */
+int video_wide_scene(void);        /* main.c: 0: the game shows its opening or title, pictures as wide as its own screen; 2: surely a stage or a menu; 1: not known */
 extern bool video_wide_always;     /* test: the sides are also filled where no stage is found */
 extern int video_wide_hud;         /* the game's own display over the stage: 1 at the wider picture's edges, 0 in its middle */
 /* what lies beside the screen (wide_side.c): the picture of the frame about to be drawn, looked at before; how far the
@@ -182,11 +184,13 @@ typedef struct { int got, layers;               /* how far the stage moved on th
                                                                 moved with it; less far (farther back); not at all; otherwise; gone;
                                                                 not in the screen's own picture */
 void video_wide_judge(const uint16_t *v, const uint16_t *moved, int want, VideoSide *s);
-bool video_wide_side(int right, const uint16_t *moved, int want, VideoSide *s);   /* false: not taken */
+bool video_wide_side(int right, const uint16_t *moved, const uint16_t *now, const uint16_t *pal, int want, VideoSide *s);   /* now: the colours of the moved one, pal: the picture's; false: not taken */
+bool video_wide_again(int need[2]);             /* a side told more of the stage: true, with what is needed now */
 void video_wide_finish(void);
 void video_wide_none(void);                     /* nothing was looked at before: the picture is taken as it is drawn */
 int  video_wide_layers(int base[], int place[], int max);   /* the stage's layers: first sprite, place counted in pixels */
 bool video_wide_touched(int right);             /* something that is not of the display lies at that edge */
+bool video_wide_doubt(int right, bool any);     /* something new stands in that half: of the stage or of the display? */
 uint16_t video_lspc_read(uint32_t a);
 void video_lspc_write(uint32_t a, uint16_t v);
 void video_end_frame(void);
@@ -260,7 +264,11 @@ void wide_side_frame(bool drawn);          /* as a frame begins */
 void wide_side_vblank(void);               /* before its VBlank interrupt */
 void wide_side_lost(void);                 /* another state was loaded */
 double wide_side_ms(void);                 /* test: how long the last frame's part took */
+void wide_side_told(const char *path);     /* the game ends: how the wider view went, for whoever tries it */
 void wide_side_load(double ms);            /* a frame that was drawn took so long: a slow PC does less of this */
+int  wide_side_help(void);                 /* a helper's life (side_helper.h) */
+bool ngl_side_start(void *start);   /* main.c: how this game was started, a SideStart */
+void cart_guest(const char *set, uint8_t *prom, uint32_t size);   /* cart.c: the same cartridge for a helper: the program alone */
 
 /* sound.cpp */
 void sound_init(void);

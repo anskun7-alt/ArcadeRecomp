@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Tommy McLeroy. Part of cps2recomp.
 
 #include "present.h"
+#include "ag_lines_draw.h"   // (ArcadeRecomp: the look "Clean lines")
 
 #include "backdrop.h"
 
@@ -116,6 +117,12 @@ SDL_FRect FitPicture(int width, int height, int columns, int rows, Shape shape, 
             }
         }
     }
+    // (a wide picture in a window of nearly its shape, one as large as the screen with its title bar: the whole window,
+    // without thin black edges)
+    const float window = height > 0 ? static_cast<float>(width) / height : ratio;
+    if (scaling != Scaling::WholePixels && shape == Shape::Arcade && ratio > 1.6f && window > ratio * 0.92f && window < ratio * 1.09f) {
+        return {0, 0, static_cast<float>(width), static_cast<float>(height)};
+    }
     where.w = std::min<float>(static_cast<float>(width), height * ratio);
     where.h = shape == Shape::Fill ? static_cast<float>(height) : where.w / ratio;
     where.x = (width - where.w) / 2;
@@ -209,6 +216,13 @@ void Presenter::SetBlurredBackdrop(bool on, int strength) {
     m_blurStrength = strength;
     if (m_shading) {
         m_shading->SetBackdrop(on, strength);
+    }
+}
+
+void Presenter::HoldBlurredBackdrop(bool on) {
+    m_blurHeld = on;
+    if (m_shading) {
+        m_shading->HoldBackdrop(on);
     }
 }
 
@@ -540,6 +554,11 @@ void Presenter::BlurPass(SDL_GPUCommandBuffer *commands, SDL_GPURenderPass *pass
 // quarter, an eighth or a sixteenth), blurred there in two rounds across and down
 void Presenter::BuildBlur(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *picture, float textureW, float textureH, float width, float height,
                           const SDL_FRect &where) {
+    if (m_blurHeld && m_bd[2]) {
+        port::BackdropCover(where.w, where.h, static_cast<float>(m_targetWidth), static_cast<float>(m_targetHeight), m_bdMap);
+        m_bdShown = m_bd[2];
+        return;
+    }
     const int at = port::BackdropDivisor(m_blurStrength);
     const int div[4] = {4, std::min(8, at), at, at}; // (one the same size as the one before it: a plain copy)
     int w[4], h[4];
@@ -586,8 +605,9 @@ void Presenter::BuildBlur(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *pictur
 // small textures, down to about BackdropSmallest across (80 at Medium), and the last stretched to cover the window,
 // dimmed; nothing is read back
 void Presenter::RenderBlur(SDL_Texture *picture, float sourceW, float sourceH, const SDL_FRect &where) {
-    if (m_blurTextures.empty() || static_cast<int>(sourceW) != m_blurFromW || static_cast<int>(sourceH) != m_blurFromH ||
-        m_blurStrength != m_blurMadeStrength) {
+    const bool held = m_blurHeld && !m_blurTextures.empty();
+    if (!held && (m_blurTextures.empty() || static_cast<int>(sourceW) != m_blurFromW || static_cast<int>(sourceH) != m_blurFromH ||
+                  m_blurStrength != m_blurMadeStrength)) {
         for (SDL_Texture *t : m_blurTextures) {
             SDL_DestroyTexture(t);
         }
@@ -609,18 +629,20 @@ void Presenter::RenderBlur(SDL_Texture *picture, float sourceW, float sourceH, c
     if (m_blurTextures.empty()) {
         return;
     }
-    SDL_ScaleMode was = SDL_SCALEMODE_NEAREST;
-    SDL_GetTextureScaleMode(picture, &was);
-    SDL_SetTextureScaleMode(picture, SDL_SCALEMODE_LINEAR);
-    SDL_Texture *from = picture;
-    SDL_FRect source = {0, 0, sourceW, sourceH};
-    for (SDL_Texture *t : m_blurTextures) {
-        SDL_SetRenderTarget(m_renderer, t);
-        SDL_RenderTexture(m_renderer, from, from == picture ? &source : nullptr, nullptr);
-        from = t;
+    SDL_Texture *from = held ? m_blurTextures.back() : picture;
+    if (!held) {
+        SDL_ScaleMode was = SDL_SCALEMODE_NEAREST;
+        SDL_GetTextureScaleMode(picture, &was);
+        SDL_SetTextureScaleMode(picture, SDL_SCALEMODE_LINEAR);
+        SDL_FRect source = {0, 0, sourceW, sourceH};
+        for (SDL_Texture *t : m_blurTextures) {
+            SDL_SetRenderTarget(m_renderer, t);
+            SDL_RenderTexture(m_renderer, from, from == picture ? &source : nullptr, nullptr);
+            from = t;
+        }
+        SDL_SetRenderTarget(m_renderer, nullptr);
+        SDL_SetTextureScaleMode(picture, was);
     }
-    SDL_SetRenderTarget(m_renderer, nullptr);
-    SDL_SetTextureScaleMode(picture, was);
     int ow = 0, oh = 0;
     SDL_GetCurrentRenderOutputSize(m_renderer, &ow, &oh);
     float map[4];
@@ -686,7 +708,7 @@ void Presenter::Draw(SDL_GPUCommandBuffer *commands, SDL_GPUTexture *target, con
         SDL_SetGPUScissor(pass, &clip);
         // (blended all over: as if each of the picture's pixels took one of the screen's, which the shader blends
         // from edge to edge)
-        const bool smooth = m_scaling == Scaling::Smooth;
+        const bool smooth = m_scaling == Scaling::Smooth || m_scaling == Scaling::Lines;
         const Sizes sizes = {{width, tall},
                              {smooth ? 1.0f : std::floor(where.w / view.w + 0.999f), smooth ? 1.0f : std::floor(where.h / view.h + 0.999f)},
                              {view.x / width, view.y / tall, view.w / width, view.h / tall},
@@ -780,6 +802,14 @@ void Presenter::Show(const uint32_t *pixels, int width, int height, const SDL_FR
         m_shading->Show(pixels, width, height, where, shade, shade ? zoomed : nullptr);
         return;
     }
+    // (clean lines: the game's own picture, four times as large; not the menu's, which is drawn for the window already)
+    if (m_scaling == Scaling::Lines && !zoomed && width * height <= 640 * 256) {
+        if (const uint32_t *fine = m_lines.draw(pixels, width, height, width)) {
+            pixels = fine;
+            width *= ag::lines::kBy;
+            height *= ag::lines::kBy;
+        }
+    }
     if (m_device) {
         SDL_GPUCommandBuffer *commands = SDL_AcquireGPUCommandBuffer(m_device);
         if (!commands) {
@@ -844,7 +874,7 @@ void Presenter::Show(const uint32_t *pixels, int width, int height, const SDL_FR
         RenderLayer(m_overlay);
         KeepShown(m_renderer);
     };
-    if (m_scaling == Scaling::Smooth) {
+    if (m_scaling == Scaling::Smooth || m_scaling == Scaling::Lines) {
         // (blended all over: the picture as it is, fitted smoothly)
         SDL_SetTextureScaleMode(m_texture, SDL_SCALEMODE_LINEAR);
         SDL_SetRenderDrawColor(m_renderer, 0, 0, 0, 255);

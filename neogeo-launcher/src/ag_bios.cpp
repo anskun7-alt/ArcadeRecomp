@@ -4,9 +4,15 @@
 #include "ag_machines.h"
 #include "ag_paths.h"
 #include "miniz.h"
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
+#ifdef _WIN32
+#include <windows.h>
+#include <shlobj.h>
+#endif
 
 namespace ag::bios {
 namespace fs = std::filesystem;
@@ -99,6 +105,7 @@ static bool there(const File &f)
     for (const auto &o : all) if (!strcmp(o.machine, f.machine) && !strcmp(o.name, f.name) && o.size == n) return true;
     return false;
 }
+bool have(const File &f) { return there(f); }
 static const File *known(uint64_t size, uint32_t crc)
 {
     for (const auto &f : all) if (f.size == size && f.crc == crc) return &f;
@@ -227,8 +234,33 @@ std::string lack(const std::string &machine)
     }
     return what.empty() ? "" : what + " (" + names + ")";
 }
+/* A player who has PCSX2 on this PC has a BIOS already, where PCSX2 keeps them: Documents\PCSX2\bios. It is looked for
+   there, once, when a game waits for it. (PCSX2's own files are only read) */
+static void look_at_pcsx2()
+{
+#ifdef _WIN32
+    static std::once_flag once;
+    std::call_once(once, [] {
+        std::string documents;
+        if (const char *test = getenv("AG_TEST_DOCUMENTS")) documents = test;
+        else {
+            PWSTR at = nullptr;
+            if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &at)) && at) documents = fs::path(at).u8string();
+            CoTaskMemFree(at);
+        }
+        std::error_code x;
+        int files = 0;
+        if (!documents.empty()) for (const auto &f : fs::directory_iterator(fs::u8path(documents + "/PCSX2/bios"), x)) {
+            std::error_code y;
+            if (++files > 200) break;
+            if (f.is_regular_file(y)) take(f.path().u8string(), f.file_size(y));
+        }
+    });
+#endif
+}
 void mark(const std::string &machine, std::string &need)
 {
+    if (machine == "ps2" && !lack(machine).empty()) look_at_pcsx2();
     for (const auto &f : all) if (f.needed && machine == f.machine) { need = lack(machine); return; }
 }
 }

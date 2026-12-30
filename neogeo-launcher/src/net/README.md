@@ -30,6 +30,10 @@ a newer file). The same two files, to the letter, are in `cps2recomp/port/`: a c
    lobby still plays a match of two, and is told to get the newest version for a bigger one. Who may come in is decided in
    `../ag_lobby.h`; the lobby is drawn by `../lobby_ui.cpp`, and in a Capcom game by `cps2recomp/port/lobby_card.cpp`.
 
+6. `port.soonShown` (2026-12-28): said of the last frames a rollback runs again, whose object lists the picture shown is made
+   from. A Capcom game's wide picture looks beside the board's picture in those (`Port::LookBeside`,
+   `cps2recomp/runtime/beside.h`); here nobody asks.
+
 `recomp-common/launcher/src/winhttp_curl.h` is also an unchanged copy (the match service asked with WinHTTP).
 
 A program built with these files is under GPL-3.0 as a whole.

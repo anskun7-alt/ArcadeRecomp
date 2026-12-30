@@ -488,6 +488,7 @@ static plat_proc *spawn(const char *const *argv, HANDLE out, int flags)
     if (si.lpAttributeList) cf |= EXTENDED_STARTUPINFO_PRESENT;
     if (flags & PLAT_NO_WINDOW) cf |= CREATE_NO_WINDOW;
     if (flags & PLAT_DETACH) cf |= CREATE_NEW_PROCESS_GROUP;
+    if (flags & PLAT_QUIET) cf |= BELOW_NORMAL_PRIORITY_CLASS;
     BOOL ok = CreateProcessW(NULL, cmd, NULL, NULL, out != NULL, cf, env, NULL, &si.StartupInfo, &pi);
     DWORD err = ok ? 0 : GetLastError();
     free(cmd);

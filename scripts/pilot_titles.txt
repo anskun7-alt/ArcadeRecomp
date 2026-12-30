@@ -4,7 +4,9 @@
 #     runtime/ag-<id>-v<interface>.dll, its entry ag_<id>_run_v<interface>.
 # play: "offline": reviewed, and only ever played from its ZIP. "either": played from its ZIP too, but when the player has
 #     the game's own program (<id>.exe) with the ZIP it was made from, that is used, as before: it is faster and plays online.
-# online: "yes": hosts and joins from its ZIP. Only after scripts/online_ready_test.sh passed with a real ZIP of it.
+# online: "yes": hosts and joins from its ZIP at once. Only after scripts/online_ready_test.sh passed with a real ZIP of it.
+#     "no": the launcher tries it by itself before the first match with it (--ag-online cps <game> <zip> --try, about half a
+#     minute), and opens online play for that copy only when it stays the same.
 # Which of them were played for a test, and with which ZIP: docs/TEST-ADD-AND-PLAY.md. The rest only loads.
 # The revision and the number of parts are those of the game's own set in cps2recomp/dat/cps2recomp.dat. The other
 # releases a game plays are in its game.cfg.

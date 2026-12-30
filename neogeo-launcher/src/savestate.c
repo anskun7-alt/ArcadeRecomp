@@ -261,13 +261,44 @@ static void machine_state(ngstate_t *s)
     if (!s->quiet) sound_z80_aot_state(s);
 }
 
+/* After the state the file may hold what the wider picture knew of the stage, so that the sides are right at once after
+   loading. A launcher that does not know it reads past it; a file without it loads as ever. "NGLWIDE1", the size, its
+   size compressed, the data */
+void *video_wide_known(size_t *bytes, bool saving);
+static bool put_known(FILE *f)
+{
+    size_t n; void *p = video_wide_known(&n, true);
+    if (!p) return true;
+    mz_ulong clen = mz_compressBound((mz_ulong)n);
+    uint8_t *c = malloc(clen);
+    bool ok = true;
+    if (c && mz_compress2(c, &clen, p, (mz_ulong)n, 1) == MZ_OK) {
+        const uint32_t size[2] = { (uint32_t)n, (uint32_t)clen };
+        ok = fwrite("NGLWIDE1", 8, 1, f) == 1 && fwrite(size, sizeof size, 1, f) == 1 && fwrite(c, 1, clen, f) == clen;
+    }
+    free(c);
+    return ok;
+}
+static uint8_t *get_known(FILE *f)      /* NULL: there is none that fits */
+{
+    char tag[8]; uint32_t size[2]; size_t n;
+    video_wide_known(&n, false);
+    if (fread(tag, 8, 1, f) != 1 || memcmp(tag, "NGLWIDE1", 8) || fread(size, sizeof size, 1, f) != 1 || size[0] != n || size[1] > mz_compressBound((mz_ulong)n)) return NULL;
+    uint8_t *c = malloc(size[1]), *p = malloc(n);
+    mz_ulong got = (mz_ulong)n;
+    const bool ok = c && p && fread(c, 1, size[1], f) == size[1] && mz_uncompress(p, &got, c, size[1]) == MZ_OK && got == n;
+    free(c);
+    if (!ok) { free(p); p = NULL; }
+    return p;
+}
+
 static bool write_file(const char *path, const FileHeader *h, const void *data, size_t n)
 {
     char tmp[1100];
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
     FILE *f = plat_fopen(tmp, "wb");
     if (!f) return false;
-    bool ok = fwrite(h, sizeof *h, 1, f) == 1 && fwrite(data, 1, n, f) == n;
+    bool ok = fwrite(h, sizeof *h, 1, f) == 1 && fwrite(data, 1, n, f) == n && put_known(f);
     ok = fclose(f) == 0 && ok;
     if (ok) ok = plat_rename(tmp, path) == 0;   /* atomic: an old slot survives a failed save */
     if (!ok) remove(tmp);
@@ -333,22 +364,24 @@ bool state_load(const char *path)
     if (h.comp_size > (1u << 30) || h.raw_size > (1u << 30)) { fclose(f); set_error("damaged state"); return false; }
     uint8_t *cbuf = malloc(h.comp_size), *raw = malloc(h.raw_size);
     bool ok = cbuf && raw && fread(cbuf, 1, h.comp_size, f) == h.comp_size;
+    uint8_t *known = ok ? get_known(f) : NULL;
     fclose(f);
     mz_ulong rlen = (mz_ulong)h.raw_size;
     ok = ok && mz_uncompress(raw, &rlen, cbuf, (mz_ulong)h.comp_size) == MZ_OK && rlen == h.raw_size;
     free(cbuf);
-    if (!ok) { free(raw); set_error("damaged state"); return false; }
+    if (!ok) { free(raw); free(known); set_error("damaged state"); return false; }
 
     /* keep the current state: if the file turns out not to fit, nothing changes */
     ngstate_t backup = { .saving = true };
     machine_state(&backup);
-    if (backup.err) { free(raw); free(backup.buf); set_error("out of memory"); return false; }
+    if (backup.err) { free(raw); free(known); free(backup.buf); set_error("out of memory"); return false; }
 
     ngstate_t s = { .buf = raw, .cap = h.raw_size, .saving = false };
     machine_state(&s);
     bool good = !s.err && s.pos == s.cap;
     free(raw);
     if (!good) {
+        free(known);
         ngstate_t r = { .buf = backup.buf, .cap = backup.pos, .saving = false };
         machine_state(&r);
         adopt_run_mode(&r);
@@ -364,6 +397,7 @@ bool state_load(const char *path)
     }
     free(backup.buf);
     adopt_run_mode(&s);
+    if (known) { size_t n; void *p = video_wide_known(&n, false); memcpy(p, known, n); free(known); }
     wide_side_lost();
     return true;
 }
@@ -430,6 +464,22 @@ bool state_quiet_load(const uint8_t *buf, size_t len)
     machine_state(&s);
     if (s.err || s.pos != s.cap) return false;
     adopt_run_mode(&s);
+    return true;
+}
+
+/* The same in a helper's process, with a state the game kept. The count of the code map is the game's then: as long as it does not
+   change, the map this process made for it is still right, unless its own run has changed it */
+bool state_quiet_load_other(const uint8_t *buf, size_t len)
+{
+    static uint64_t theirs, ours;
+    ngstate_t s = { .buf = (uint8_t *)buf, .cap = len, .saving = false, .mem = true, .small = true, .quiet = true };
+    ST_IO(&s, s.gen);
+    const uint64_t gen = s.gen;
+    s.gen = ours && gen == theirs ? ours : 0;
+    machine_state(&s);
+    if (s.err || s.pos != s.cap) { ours = 0; return false; }
+    adopt_run_mode(&s);
+    theirs = gen; ours = recomp_map_gen();
     return true;
 }
 

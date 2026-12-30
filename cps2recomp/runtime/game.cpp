@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Tommy McLeroy. Part of cps2recomp.
 
 #include "game.h"
+#include "launcher_says.h"
 #include "../machine/romset.h"
 
 #include <algorithm>
@@ -195,7 +196,86 @@ const std::string &SettingsPath() {
     return g_settingsPath;
 }
 
+namespace {
+    // (ArcadeRecomp: what the launcher's own settings say for all its games. AG_CPS_WIDE=1, its Shape: the wide picture. With it
+    // a fight is played in the whole picture; AG_CPS_WALLS=1: with the invisible walls where a game has them, so that it plays as
+    // on the board (online always: port/netplay.cpp). AG_CPS_SIDES=1, its Sides of the screen: a blur of the game
+    // beside a picture narrower than the window. What the player has chosen in this game's own menu comes before them: its
+    // settings.ini then says so)
+    constexpr const char *kOwnPart = "arcade games", *kOwnWide = "own_widescreen", *kOwnSides = "own_side_art";
+    bool LauncherSays(const char *variable) {
+        const char *told = getenv(variable);
+        return told && atoi(told);
+    }
+    bool AboutWide(const std::string &name) {
+        return name == "widescreen" || name == "widescreen_walls";
+    }
+    bool WideForAll(const std::string &name) { // (one of those two: on as long as the player has not said otherwise)
+        return LauncherSays(name == "widescreen_walls" ? "AG_CPS_WALLS" : "AG_CPS_WIDE");
+    }
+    void TakeLaunchers(const recomp::Ini &settings) {
+        const bool wide = !FeatureSetting("widescreen") && settings.get(kOwnPart, kOwnWide).empty();
+        const bool sides = LauncherSays("AG_CPS_SIDES") && !FeatureSetting("side_art") && settings.get(kOwnPart, kOwnSides).empty();
+        for (const Feature &feature : TheGame().features) {
+            if (wide && AboutWide(feature.name) && WideForAll(feature.name)) {
+                g_on[feature.name] = 1;
+            }
+            if (sides && !strcmp(feature.name, "side_art")) {
+                g_on[feature.name] = FeatureChoiceNamed(feature.name, "blur");
+            }
+        }
+    }
+} // namespace
+
+namespace {
+    std::vector<int> PresetValues(const std::vector<recomp::FeatureInfo> &features) {
+        recomp::Ini preset("");
+        recomp::SetPreset(preset, features, "enhanced");
+        return recomp::FeatureValues(preset, features);
+    }
+} // namespace
+
+std::vector<int> DefaultFeatureValues() {
+    const std::vector<recomp::FeatureInfo> features = FeatureList();
+    std::vector<int> values = PresetValues(features);
+    for (size_t i = 0; i < features.size(); i++) {
+        if (AboutWide(features[i].name) && WideForAll(features[i].name)) {
+            values[i] = 1;
+        } else if (features[i].name == "side_art" && LauncherSays("AG_CPS_SIDES")) {
+            values[i] = FeatureChoiceNamed("side_art", "blur");
+        }
+    }
+    return values;
+}
+
+namespace {
+    // What the menu says of them when the launcher's settings switch them
+    void SayWhoseChoice() {
+        std::vector<Feature> &features = TheGame().features;
+        const bool walls = std::any_of(features.begin(), features.end(), [](const Feature &f) { return !strcmp(f.name, "widescreen_walls"); });
+        static std::string sides;
+        for (Feature &feature : features) {
+            if (getenv("AG_CPS_WIDE") && !strcmp(feature.name, "widescreen")) {
+                feature.description = walls ? "Fights are shown and played in 16:9: more of the stage on each side, and the fighters and their shots "
+                                              "go to the new edges. This goes by the launcher's Aspect ratio (AG Settings, Display) until you "
+                                              "change it here."
+                                            : "The game is played in 16:9: more of the stage is seen on each side, and there is more room to walk "
+                                              "than on the arcade machine. This goes by the launcher's Aspect ratio (AG Settings, Display) until "
+                                              "you change it here.";
+            } else if (getenv("AG_CPS_WIDE") && !strcmp(feature.name, "widescreen_walls")) {
+                feature.description = "The fight is played exactly as on the arcade machine: the fighters are stopped where its picture ended, by "
+                                      "walls that are not seen. Switched off, they and their shots go to the edges of the wide picture. An online "
+                                      "match always has the walls.";
+            } else if (getenv("AG_CPS_SIDES") && !strcmp(feature.name, "side_art") && sides.empty()) {
+                sides = std::string(feature.description) + " This goes by the launcher's Sides of the screen (AG Settings, Display) until you change it here.";
+                feature.description = sides.c_str();
+            }
+        }
+    }
+} // namespace
+
 void LoadFeatures(const std::string &settingsPath, const std::string &list) {
+    SayWhoseChoice();
     g_settingsPath = settingsPath;
     g_on.clear();
     g_aids.clear();
@@ -218,6 +298,7 @@ void LoadFeatures(const std::string &settingsPath, const std::string &list) {
     for (size_t i = 0; i < values.size(); i++) {
         g_on[TheGame().features[i].name] = values[i];
     }
+    TakeLaunchers(settings);
     std::stringstream names(list);
     std::string name;
     while (std::getline(names, name, ',')) {
@@ -454,6 +535,26 @@ void SetFeatureValue(const char *name, int value) {
             recomp::Ini settings(g_settingsPath);
             settings.load();
             recomp::SetFeature(settings, features, i, value);
+            const bool sides = features[i].name == "side_art";
+            if (getenv(sides ? "AG_CPS_SIDES" : "AG_CPS_WIDE") && (sides || AboutWide(features[i].name))) {
+                // (from now on this game's own choice, the picture and the walls together. But when it is just what the launcher
+                // says, as after a reset, there is none: the game goes by the launcher again)
+                const std::vector<int> launchers = DefaultFeatureValues(), preset = PresetValues(features);
+                const auto about = [&](size_t n) { return sides ? features[n].name == "side_art" : AboutWide(features[n].name); };
+                bool own = false;
+                for (size_t n = 0; n < features.size(); n++) {
+                    own = own || (about(n) && g_on[features[n].name] != launchers[n]);
+                }
+                for (size_t n = 0; n < features.size(); n++) {
+                    if (about(n)) {
+                        recomp::SetFeature(settings, features, n, own ? g_on[features[n].name] : preset[n]);
+                    }
+                }
+                const char *mark = sides ? kOwnSides : kOwnWide;
+                if (own || !settings.get(kOwnPart, mark).empty()) {
+                    settings.set(kOwnPart, mark, own ? "1" : "");
+                }
+            }
             settings.save();
         }
     }
@@ -476,6 +577,12 @@ void ResetFeatures() {
     for (size_t i = 0; i < values.size(); i++) {
         g_on[features[i].name] = values[i];
     }
+    for (const char *own : {kOwnWide, kOwnSides}) {
+        if (!settings.get(kOwnPart, own).empty()) {
+            settings.set(kOwnPart, own, "");
+        }
+    }
+    TakeLaunchers(settings);
     if (g_settingsPath.empty()) {
         return;
     }

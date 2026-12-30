@@ -398,7 +398,7 @@ private:
         float top, bottom;
     };
     mutable std::vector<Shown> m_shown;
-    mutable float m_panelLeft = 0, m_panelRight = 0;
+    mutable float m_panelLeft = 0, m_panelRight = 0, m_panelTop = 0, m_panelBottom = 0;
     // (Reset all options asked about: the page of No and Yes is shown in place of the one it was chosen on, and the row
     // it was on, to go back to)
     bool m_confirm = false;

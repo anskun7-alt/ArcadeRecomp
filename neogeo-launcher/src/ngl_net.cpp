@@ -17,6 +17,7 @@ extern "C" {
 #include "ngcd.h"
 #include "savestate.h"
 uint32_t recomp_hash(const uint8_t *p, size_t n);
+uint32_t ngl_limits_signature(void);
 extern int ngl_cyc_line;
 }
 
@@ -296,10 +297,10 @@ const char *ngl_net_signature(void) {
     if (g_tape) return g_tapeSame.c_str();
     if (text.empty()) {
         char line[256];
-        snprintf(line, sizeof line, "neogeo launcher %s state2 sys%d prom%08x m1-%08x bios%08x mvs%d free%d four%d cycles%d", NGL_VERSION, ng->sys,
+        snprintf(line, sizeof line, "neogeo launcher %s state2 sys%d prom%08x m1-%08x bios%08x mvs%d free%d four%d cycles%d limits%08x", NGL_VERSION, ng->sys,
                  ng->sys == SYS_AES ? cart_id() : 0u, ng->m1 ? recomp_hash(ng->m1, ng->m1_size) : 0u,
                  ng->have_bios ? recomp_hash(ng->bios, sizeof ng->bios) : 0u, ngl_mvs ? 1 : 0, ngl_free_play ? 1 : 0, ngl_ftc1b ? 1 : 0,
-                 ngl_cyc_line);
+                 ngl_cyc_line, ngl_limits_signature());
         text = line;
     }
     return text.c_str();

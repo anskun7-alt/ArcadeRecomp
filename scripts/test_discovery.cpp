@@ -34,6 +34,17 @@ int main()
     }
     std::ofstream(fs::u8path(old + "/dummy.iso")) << "fixture";
     assert(d::checked(old + "/dummy.iso").empty());
+    // The launcher's own folder may have any name on the way to it: not what is below it, and nothing beside it
+    static std::string own;
+    own = (tmp / "Backup" / "Version 2" / "Launcher").generic_u8string();
+    for (const auto &dir : {own + "/runtime", own + "/backup", (tmp / "Backup" / "roms").generic_u8string(), own + "2/games"}) fs::create_directories(fs::u8path(dir));
+    assert(d::checked(own + "/runtime").empty());
+    d::own_folder = [] { return own; };
+    assert(d::checked(own + "/runtime") == own + "/runtime" && d::checked(own) == own);
+    assert(d::checked(own + "/games", true) == own + "/games");
+    assert(d::checked(own + "/backup").empty() && d::checked(own + "/backup/x.zip").empty());
+    assert(d::checked((tmp / "Backup" / "roms").generic_u8string()).empty() && d::checked(own + "2/games").empty());
+    assert(d::checked(own + "/../../roms").empty() && d::checked(old + "/dummy.iso").empty() && d::checked(roms) == roms);
     std::error_code ec;
     fs::create_directory_symlink(fs::u8path(old), app / "games" / "portal", ec);
     if (!ec) {

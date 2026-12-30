@@ -1,233 +1,119 @@
-ARCADE GAMES - INTERNAL TEST PACKAGE (tasks 04A.1-B, C, F and H)
+ARCADE LAUNCHER 0.9 - TEST VERSION OF 30 DECEMBER 2026
 
-Not a release: please do not pass it on. It plays, from your own files:
-  Capcom CPS-1 and CPS-2: 63 games, straight from their ZIP
-  Neo Geo and Neo Geo CD: prepared once on your PC, then played
-  PlayStation: straight from the disc image
-  NES, Super Nintendo, Game Boy, Color and Advance, Mega Drive, Master
-  System, Game Gear, SG-1000, Neo Geo Pocket, WonderSwan, PC Engine, Atari
-  2600 and 7800: straight from the game's file
-  Atari Lynx and Jaguar, ColecoVision, Vectrex, Virtual Boy, Pokemon mini,
-  Game & Watch, Sega 32X, Sega CD, Saturn, PC Engine CD, DOS games (new)
-  Dreamcast: with Flycast (new)
-  PlayStation 2: with PCSX2 (new)
-  Point-and-click adventure games: with ScummVM (new)
-  MSX: with openMSX (new)
-  Other arcade games: with MAME. Those of NAOMI and Atomiswave, such as
-  Metal Slug 6: with Flycast (new, prepared but not played by us)
-  Wii and GameCube: with Dolphin
-  Nintendo 64: with RMG
-  Nintendo DS: with melonDS
-  PSP: with PPSSPP (new)
-No game and no BIOS is included. Everything else is in this folder: nothing
-is installed or downloaded. You only add your games.
+This is a test version, not a finished one: things can still go wrong.
+TRY THIS FIRST.txt says what is new and what we would like you to try.
 
-PLAY
- 1. Extract the whole ZIP once into a new folder you can write to
-    (not Program Files, not over an older copy). Keep all files together.
- 2. Open arcade-launcher.exe. Windows may warn about an unknown program:
-    it is not signed. Only go on if you got this ZIP from Yuri or the team
-    and its SHA-256 is the one you were given.
- 3. Put your games in the folder "games", or press "+ Add games" for files
-    or "Add folder" for a folder (it looks three folders deep). ZIPs may
-    have any name. Folders with unpacked files, .7z and .rar work too.
- 4. Double-click a ready entry, or choose it and press Play. A Neo Geo game
-    is prepared once, by itself, after you add it; that can take a few
-    minutes. "Prepare & play" does it at once.
-    Neo Geo games start without the system file neogeo.zip too.
-    Keys: arrows move, A attack, S jump, 5 coin, 1 start, F1 menu
-    (Neo Geo: A S D F, and Enter starts too).
-    Player 2: I J K L move, F G H and V B N attack, 6 coin, 2 start (Neo Geo:
-    7 8 9 0 attack). Players 3 and 4 need a controller or a keyboard each.
-    Controllers go to the players in the order you connect them. To choose
-    who has which, or to give a player a keyboard of their own: AG Settings,
-    "Keys and gamepads". It counts for every machine but Nintendo 64 and DS.
-    F5 save, F9 load, F6 and F7 change the slot (the same in every game).
-    To leave: close the window, or F1, Quit, then Enter. The game remembers
-    where you were: "Continue" goes on from there, "Play" starts it anew.
- 5. Close the launcher, open the same arcade-launcher.exe again and press
-    Play. It must work without adding the game again. Do this twice.
+No game and no system file (BIOS) is included. You add copies of your own.
+Everything else is in this folder: nothing is installed or downloaded.
 
-WITH A CONTROLLER ALONE (new, please try it)
+START
+ 1. Unpack the whole ZIP into a new, empty folder that you can write to. Not
+    into Program Files, and not over an older copy. Keep all files together.
+ 2. Open arcade-launcher.exe. Windows may say that it does not know the
+    program, because it is not signed: "More info", then "Run anyway". Only go
+    on if you got the ZIP from the project's page on GitHub and its SHA-256 is
+    the one shown there.
+ 3. Press "+ Add games" and choose a game's file, or drop it on the window.
+    Leave a ZIP as it is. "Add folder" takes a whole folder.
+ 4. The game gets ready by itself. Then press Play.
+
+THE GUIDES ARE IN THE LAUNCHER
+ "Guides" in the menu at the left has a page for every console: which files it
+ takes, whether it needs a system file and what that one is called, how to add
+ it, and what happens then.
+
+THE FIRST TIME TAKES LONGER
+ - A Neo Geo game is made ready once, by itself, as soon as you add it: less
+   than a minute for most. A line above the games shows how far it is, and has
+   a button to cancel. You can play another game meanwhile.
+ - A disc in a ZIP is unpacked once: a few minutes, and as much room on the
+   drive as the disc is big.
+ - The first game of a console opens a few seconds later than the next ones:
+   the launcher unpacks what plays it. So this folder grows with what you play.
+
+WHAT IT PLAYS
+   Neo Geo and Neo Geo CD
+   63 games of Capcom's boards CPS-1 and CPS-2
+   other arcade games, with the names and files of MAME 0.289
+   arcade games of NAOMI and Atomiswave (we have not tried a real one)
+   PlayStation, PlayStation 2, PSP
+   NES, Super Nintendo, Nintendo 64, GameCube, Wii, Game Boy, Color and
+   Advance, Nintendo DS, Virtual Boy, Pokemon mini, Game & Watch
+   Mega Drive, Master System, Game Gear, SG-1000, 32X, Sega CD, Saturn,
+   Dreamcast
+   Atari 2600, 7800, Lynx and Jaguar, PC Engine and its discs, Neo Geo
+   Pocket, WonderSwan, ColecoVision, Vectrex
+   DOS games, MSX, point-and-click adventure games
+
+KEYS
+   arrows              move
+   A S D F             the buttons. Q W E R: those at a controller's front
+   A S D and Z X C     the buttons of games with six, like Street Fighter
+   5 and 1             coin or Select, and Start
+   F1 or Esc           the AG Menu: save, picture, sound, buttons, Quit
+   F5 and F9           save where you are, and go back to it
+   F11 or Alt+Enter    full screen, or a window
+ Super Smash Bros.: W attack, E special, D grab, S shield, Q taunt, Space jump.
+ Player 2 on the same keyboard: I J K L move, G H B N are the buttons (games
+ with six: F G H and V B N; Neo Geo: 7 8 9 0), 6 and 2 are coin and Start.
+ Other keys: AG Settings, Consoles, the console's page, "Keys and buttons".
+ For one game alone: that game's options, "Controls".
+
+WITH A CONTROLLER
  Xbox, PlayStation, Nintendo and most others, by cable or Bluetooth. The
- buttons on the screen are those of the controller you use. Move the mouse or
- press a key, and the launcher looks as before.
+ launcher shows the buttons of the controller you use.
    D-pad or left stick   move
    A / Cross             choose, play
    B / Circle            back
    Y / Triangle          the game's options
    X / Square            search
    LB RB / L1 R1         the tabs of a page
-   right stick           to the next letter, or scroll
-   Start / Options       the AG Menu: library, online, friends, settings,
-                         and More, which has Quit
- To leave a game press Start and Back together (PS4: Options and Share).
-   Capcom, Neo Geo, PlayStation, older consoles: the AG Menu opens, on Resume.
-   One step to the left is Quit: choose it twice.
-   Every other machine (arcade, Wii, GameCube, Nintendo 64, DS, PSP,
-   Dreamcast, PlayStation 2, adventure games, MSX): hold the two for 2 seconds.
+   Start / Options       the menu at the side
+ In a game press Start and Select together (Xbox: Menu and View, PS4: Options
+ and Share): the AG Menu opens. Quit is one step to the left: choose it twice.
+ PlayStation 2, PSP, DS, Dreamcast, NAOMI, GameCube, Wii, MAME, MSX and the
+ adventure games still run in programs of their own: there hold the two for two
+ seconds to leave the game.
  PS4: close DS4Windows and programs like it first, they are not needed.
- Connect the controller before you start a Nintendo DS game.
 
-GAMES OF OTHER MACHINES (new, please try them)
- "+ Add games" also has a button "Add the whole folder".
- Arcade (MAME): the ZIP as MAME names it, for MAME 0.289.
- MAME may show a short notice the first time: press a key.
- Not every game can be saved with F5; the game's page says so.
- PlayStation: .cue with its .bin, .chd, .pbp or .iso. No BIOS is needed.
- Older consoles: the game's file (.nes, .sfc, .gb, .gba, .md, .sms, .gg, .ngp,
- .ws, .pce, .a26, .a78 and so on), also in a ZIP, .7z or .rar, one or many.
- No BIOS is needed. Arrows move, A S D Z X C Q W are the buttons, 1 start,
- 5 select. F1, then Controls, names them for each machine. F5 saves, F9
- loads, "Continue" goes on where you closed. In the library each machine
- that you have games of gets a tab; what does not fit is under "More".
- Atari Lynx (.lnx), Atari Jaguar (.j64, .jag), ColecoVision (.col),
- Vectrex (.vec), Virtual Boy (.vb), Pokemon mini (.min), Game & Watch
- (.mgw) and Sega 32X (.32x): the game's file, also in a ZIP (new).
- Saturn, Sega CD and PC Engine CD: the disc image, .cue with its files, or
- .chd (new). The disc says itself which machine it is for.
- DOS: the game's ZIP, as it is (new). The keys are the PC's own there, and
- the mouse is the game's once you click the picture. F12 opens the menu
- (F1, F5 and F9 belong to the game). Closing saves; Continue goes on.
- A SYSTEM FILE (BIOS) OF YOUR OWN is needed by ColecoVision, Vectrex, Sega
- 32X (three files), PC Engine CD (Super System Card 3) and PlayStation 2.
- None is in this package. Add it like a game, with "+ Add games": the
- launcher knows it by its contents, under any name, also in a ZIP, and the
- tab "Missing" names the file a game waits for. Saturn and Lynx start
- without one.
- Wii and GameCube: .iso, .rvz, .wbfs, .gcm, .wia, .ciso, or .dol.
- Arrows are the stick, A S D Z the buttons A B X Y, C is Z, Q W are L R,
- I J K L the C stick, T F G H the cross, 1 start.
- In Dolphin: Shift+F1 saves, F1 loads, Esc ends the game.
- PSP: .iso, .cso, .chd or .pbp. No BIOS is needed. Arrows are the cross,
- I J K L the stick, A is Cross, S Circle, Z Square, X Triangle, D and C the
- shoulders, 1 start, 5 select. F5 saves, F9 loads, Esc is its menu.
- Friends at one PC: "PSPs on this PC" on the game's page gives each player
- a PSP and a window. Then choose the wireless mode (Ad Hoc) in the game.
- Nintendo 64: .z64, .n64 or .v64, also in a ZIP. Arrows are the stick, A and
- S the buttons A and B, Z the trigger, I J K L the C buttons, T F G H the
- cross, Q and W the shoulders, 1 start. F5 saves, F9 loads.
- F3 takes a picture, which the library then shows.
- Nintendo DS: .nds, also in a ZIP. A S D Z are A B X Y, Q and W the
- shoulders, 1 start, 5 select. The mouse is the pen. Shift+F1 saves, F1 loads.
- Dreamcast (new): the disc image, .cdi, or .gdi with its files. No BIOS is
- needed. A S D Z are A B X Y, Q and W the triggers, 1 start, I J K L the
- stick, Tab is Flycast's own menu. F5 saves, F9 loads.
- Arcade games of NAOMI and Atomiswave (new): the game's ZIP, and once the
- BIOS of its board: awbios.zip for Atomiswave (Metal Slug 6), naomi.zip for
- most others. Add both like games; "Missing" names what is not there. A game
- on a disc also needs its .chd in a folder beside the ZIP; the page of the
- game says which. A S D Z X C are the buttons 1 to 6, 5 coin, 1 start, Q and
- W the pedals, F2 the board's own menu, Tab Flycast's. F5 saves, F9 loads.
- A controller has no coin button there: press 5 on the keyboard.
- PlayStation 2 (new): the disc image, .iso, and a BIOS of your own (above).
- Keys as on the first PlayStation: A S D Z X C Q W are Cross, Circle, L1,
- Square, Triangle, R1, L2, R2. F5 saves, F9 loads, F11 is full screen, Esc
- is PCSX2's own menu.
- Adventure games (new): the game's folder, or a ZIP of it. ScummVM says
- which game it is. The mouse plays. Ctrl+F5 is ScummVM's menu: save and
- load there. It also saves by itself once a minute; Continue goes on there.
- MSX (new): a cartridge's file (.rom, .mx1, .mx2), also in a ZIP. No BIOS
- is needed. F5 saves, F9 loads; the MSX's own F5 key is F6. Disks and tapes
- are not taken yet.
- Dreamcast, PlayStation 2, adventure games and MSX each run in a program of
- its own: its menus and messages do not look like the launcher's yet, and
- these games are for one PC: nothing here plays them online.
+SETTINGS
+ AG Settings has a page for every console, under "Consoles": the shape and the
+ look of its picture, its sound, its keys.
 
-PLAY ONLINE (a first test: please tell us how it goes)
- Both PCs need this same package and the same game file.
- 1. Choose the game and press "Host match". Send the short code it shows (it
-    is copied already).
- 2. The others open "Private match", paste the code and press Join.
- 3. You see the name of everyone who asks. Let them in or turn them away, one
-    by one. You can remove somebody again and wait for another friend.
- 4. When every place is taken, the host starts the match.
- Capcom: Cadillacs and Dinosaurs for 2, 3 or 4; Final Fight, The Punisher,
- Street Fighter Alpha and Alpha 3 for 2. The others stay on one PC until
- they are tested. Neo Geo games: 2.
- For 3 or 4, set the number of players before you host, or open more places
- in the lobby.
- New, please try them: arcade games of MAME (we played Penguin Brothers),
- PlayStation, the older consoles that have two controllers, and PSP games
- with a wireless mode (Ad Hoc). Most are for 2; up to 4 in a MAME game made
- for it, with a multitap (Super Nintendo, PlayStation) and on PSP. The first
- time you host a game, the launcher tries it by itself for up to a minute. If
- it does not run the same way twice, its page says so and it stays offline.
- Saving is off in a match. For PSP: when both are in, choose the wireless
- mode in the game.
- Wii and GameCube: "Online with Dolphin" on the game's page opens Dolphin's
- own window for it, with codes of its own. We have not played a match there.
- Nintendo 64 and DS are not online.
- A match service on the internet gives the code (online_service.txt).
- The others in a match can see your internet address, as in most games.
+PLAY TOGETHER ONLINE
+ Both PCs need this same version and the same game file.
+ 1. Choose the game and press "Host match". Send the short code it shows (it is
+    copied already).
+ 2. The other one opens "Private match", pastes the code and presses Join.
+ 3. The host sees the name of everyone who asks, and lets them in or not.
+ 4. When all are in, the host starts the match.
+ Windows may ask once whether the launcher may use the network: allow it.
+ The people in a match can see each other's internet address, as in most games.
+ Which console plays online is on its page in the Guides.
 
 IF A GAME IS NOT READY
- The tab "Missing" says what it needs. The two usual reasons:
- - "ZIP sfa3.zip too, the main version of this game": your ZIP holds only a
-   part of the game. Add that ZIP as well; any folder will do.
- - "release this launcher plays: ...": your ZIP is good, but of a release
-   of the game that is not supported. The releases that are, are named.
- Files that are not a game for this launcher are named when you add a folder.
+ The tab "Not ready" says what it needs. The usual reasons:
+ - A system file of your own is needed: PlayStation 2, ColecoVision, Vectrex,
+   32X, PC Engine CD, NAOMI, Atomiswave.
+ - Your ZIP holds only a part of an arcade game, and the rest is in the ZIP of
+   its main version. Its name is shown. Add that one too.
+ - Your ZIP is of a release that the launcher does not play. Those it plays are
+   named.
 
-DOWNLOADS AS THEY ARE (new, please try them)
- A disc or an arcade set in a .zip, .rar, .7z or a file that unpacks itself
- (.exe) can be added as it is. The launcher looks inside, says which machine
- the game is for and gives it its name. A disc is unpacked once, into this
- folder (user\cache): that takes a minute or two for a big one, and the drive
- needs room for the whole disc and 1 GB more. If there is no room, the
- launcher says so. Then unpack the file yourself on a bigger drive and add
- the .iso.
- Programs in a download are never started and never unpacked.
- A file that is cut short, damaged or has a password is named, not added.
-
-PLEASE CHECK FOR EACH GAME, AND NOTE pass / fail / not tested
- - one ready entry for each game, no question about an EXE
- - picture, sound from the speakers, keyboard, a controller
- - two to four players, each with a controller or keyboard of their own (we
-   had only simulated ones: which real ones you used tells us most)
- - the launcher with a controller alone, by cable and over Bluetooth: play,
-   leave, add a game, change a setting, quit; are the buttons named right?
- - F1 opens the menu, Resume goes on
- - save and load, in a slot you do not need
- - close a game in the middle of play, then press Continue
- - normal exit, two restarts, play history, a favorite and a setting kept
- - the soft click in the menus (new): do you like it? AG Settings, Audio,
-   "Menu sounds" switches it off, and the launcher remembers that
- Older consoles, played by us: 38 free games and test programs, at least one
- for each machine; no commercial game. For the first Game Boy and the first
- Neo Geo Pocket we had only games that also know the Color model.
- Newer machines, played by us with free games: Lynx, Jaguar, ColecoVision,
- Virtual Boy, Vectrex and Pokemon mini; Saturn (2 games); DOS (SkyRoads,
- Jetpack, Kazugrid); Dreamcast (2, as .cdi); PlayStation 2 (2, and a tester's
- own game on a DVD); adventure games (Beneath a Steel Sky, Drascula, Flight
- of the Amazon Queen, Lure of the Temptress); MSX (5 cartridges).
- Not played by us: any arcade game of NAOMI and Atomiswave (nobody here has
- one), Game & Watch (we found no free game), Sega 32X and PC Engine CD (no
- system file here), and Sega CD: our free test disc stays on its loading
- screen. With the four programs of their own the tests heard no sound and had
- no second player; of a controller they only used the two buttons that leave.
- Other machines, played by us: Penguin Brothers and Gridlee (MAME), Tetrade
- (PlayStation), Trogdor and SuDokuL (GameCube), Super Mario 64, Mario Kart 64
- and Super Smash Bros. (Nintendo 64), Sonic Classic Collection (DS), and two
- PSP games of a tester's own (one of them ended by itself once in five runs).
- No Wii game was tried.
- Played by us from their ZIP: Cadillacs and Dinosaurs, Final Fight, The
- Punisher (USA), Street Fighter Alpha, Street Fighter Alpha 3 (USA), The
- King of Fighters '97 and '97 Plus, and Metal Slug 5 (Neo Geo: prepared in
- about a minute, then played, F5, F9 and Continue). Of all other games we
- have no copy: we know only that their part of the launcher loads. Those
- tell us most.
-
-AUTOMATIC CHECK (optional, about five minutes, nothing appears on screen)
- In this folder, with the folder's address bar: type powershell, Enter, then
-   powershell -ExecutionPolicy Bypass -File test\pilot_play_test.ps1 -Package . -Zip "C:\path\to\dino.zip" -Also "C:\path\to\ffight.zip" -Out "$HOME\Desktop\pilot test"
- With one game only, leave out -Also and what follows it, up to -Out.
- It knows dino, ffight, punisher, sfa and sfa3.
- Send back only results.md. The other files there hold copies of your games.
+WHERE EVERYTHING IS
+ Your settings, saves and pictures are in this folder, in "user". Your games
+ stay where they are. To remove everything, delete this folder.
+ Licences: licenses\README-licences.txt. The source of this version is the
+ second file on the page where you got this one:
+ ArcadeLauncher-0.9-windows-source.zip.
 
 IF SOMETHING FAILS
- Note what you did and what the message said. If there is one, look at
-   user\config\neogeo-launcher\cps\<game>\game.log
- and take out your name and folder names before you send lines from it.
+ Note what you did and what the message said. If it is a Capcom game, there is
+ a file user\config\neogeo-launcher\cps\<game>\game.log: take out your name
+ and your folders before you send lines from it.
 
-To remove everything: delete this folder. Licences: licenses\README-licences.txt
+AUTOMATIC CHECK (only if you want to, about five minutes, nothing is shown)
+ In this folder, in the folder's address bar: type powershell, Enter, then
+   powershell -ExecutionPolicy Bypass -File test\pilot_play_test.ps1 -Package . -Zip "C:\path\to\dino.zip" -Out "$HOME\Desktop\test"
+ It knows dino, ffight, punisher, sfa and sfa3. Send back only results.md: the
+ other files there hold copies of your game.

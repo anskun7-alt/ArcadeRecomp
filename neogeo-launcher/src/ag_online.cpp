@@ -11,14 +11,19 @@
 //   --net-lobby (the host starts the match, ag_lobby.h), --net-players 2-4 (as many as the game can be played by, match_most)
 // A game is tested before it is hosted the first time: it is played twice at once with made-up controls, and must stay the
 // same (some games ask the PC's clock).
-// Tests: AG_ONLINE_AUTO=<seed> makes this side's controls up, AG_LINK_LAST=<frame> ends the match there.
+// A Capcom game (ag_cps_worker.cpp) has online play of its own: only its trial is made here (cps <game> <zip> --try).
+// Tests: AG_ONLINE_AUTO=<seed> makes this side's controls up, AG_LINK_LAST=<frame> ends the match there, AG_ONLINE_TEST_LATE=<ms>
+// holds up the start of this side's MAME so long (as Windows does on a slow PC, the first time).
 #include "ag_online.h"
 #include "ag_adhoc.h"
 #include "ag_core.h"
+#include "ag_cps_pilot.h"
 #include "ag_engines.h"
 #include "ag_link.h"
 #include "ag_machines.h"
+#include "ag_buttons.h"
 #include "ag_pads.h"
+#include "ag_parts.h"
 #include "ag_paths.h"
 #include "ag_psp.h"
 #include "ag_tape.h"
@@ -38,10 +43,13 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <memory>
+#include <thread>
 #include <vector>
 
 namespace ag::online {
+constexpr Uint32 kStart = 75000;   // so long the others' games may take to start (link_script in ag_engines.cpp waits as long)
 void Tape::hand(uint16_t v)
 {
     if (!began) { began = SDL_GetTicks(); given_at = began; }
@@ -54,7 +62,11 @@ bool Tape::pump(std::string &why)
     const bool ready = ngl_net_ready();
     if (const char *e = ngl_net_ended()) { why = e; return false; }
     talk();
-    if (!began) return true;
+    if (!began) {   // (the game is still starting. Asked for the first frame, the match tells the others that this side is here)
+        uint16_t none[4];
+        ngl_net_tape_next(none);
+        return true;
+    }
     const Uint32 now = SDL_GetTicks();
     if (!measured && now - began > 1500) {   // (the first frames are the game's own start: nobody plays yet)
         measured = true;
@@ -70,7 +82,7 @@ bool Tape::pump(std::string &why)
         if (waits > 8 && want < 7) { want++; fprintf(stderr, "online: controls %d frames ahead\n", want); }
         waits = 0;
     }
-    if (asked > given && now - given_at > 15000) { why = ngl_net_players() > 2 ? "Another player's game stopped answering." : "The other player's game stopped answering."; return false; }
+    if (asked > given && now - given_at > (given ? 15000u : kStart)) { why = ngl_net_players() > 2 ? "Another player's game stopped answering." : "The other player's game stopped answering."; return false; }
     if (now - told > 5000) {
         told = now;
         char text[256] = "";
@@ -403,6 +415,78 @@ std::string try_twice(const std::string &engine, const std::string &set, const s
     return why;
 }
 
+// A Capcom game played from its ZIP that was not tested here. Its own online play takes frames back, so three plays with the
+// same made-up controls at once: one as it is, one some seconds later, one whose frames are taken back and run again
+std::string try_capcom(const ag::pilot::Title &title, const std::string &zip, const std::function<bool(int)> &going)
+{
+    const Uint32 began = SDL_GetTicks();
+    const char *const kinds[3] = { "first", "again", "back" };
+    const std::string keep = ag::paths::cps_settings() + "/" + title.id + "/try-";
+    auto sums = [&](int i) {
+        std::vector<std::string> lines;
+        std::ifstream f(fs::u8path(keep + kinds[i] + "-sums.txt"));
+        for (std::string line; std::getline(f, line);) lines.push_back(line);
+        return lines;
+    };
+    std::error_code x;
+    plat_proc *p[3] = {};
+    int code[3] = { -1, -1, -1 };
+    bool stopped = false;
+    for (int i = 0; i < 3 && !stopped; i++) {
+        fs::remove(fs::u8path(keep + kinds[i] + "-sums.txt"), x);
+        p[i] = start({ plat_exe_path(), "--ag-cps", "try", title.id, zip, kinds[i] }, "");
+        for (int k = 0; !i && k < 20 && !stopped; k++) { SDL_Delay(100); stopped = !going(0); }
+    }
+    bool over = false;
+    int percent = 0;
+    while (!stopped && !over) {
+        SDL_Delay(30);
+        over = true;
+        for (int i = 0; i < 3; i++) if (p[i] && code[i] == -1 && !plat_poll(p[i], &code[i])) over = false;
+        percent = std::min<int>(99, (int)((SDL_GetTicks() - began) / 300));
+        stopped = !going(percent) || SDL_GetTicks() - began > 180000;
+    }
+    for (auto *q : p) if (q) { int c; if (!plat_poll(q, &c)) plat_stop(q); plat_free(q); }
+    std::vector<std::string> said[3];
+    for (int i = 0; i < 3; i++) {
+        said[i] = sums(i);
+        for (const char *made : { "sums.txt", "eeprom.bin", "settings.ini" }) fs::remove(fs::u8path(keep + kinds[i] + "-" + made), x);
+    }
+    if (stopped) return SDL_GetTicks() - began > 180000 ? "This game is too slow on this PC for an online match." : "stopped";
+    constexpr size_t kSame = 2980;   /* (the last frames of 3000 may still wait to be confirmed) */
+    for (int i = 0; i < 3; i++) if (code[i] || said[i].size() < kSame) return "The game does not start.";
+    bool same = true;
+    for (size_t n = 0; n < kSame && same; n++) same = said[0][n] == said[1][n] && said[0][n] == said[2][n];
+    fprintf(stderr, "online: %s tried, %zu, %zu and %zu frames, %u ms: %s\n", title.id, said[0].size(), said[1].size(), said[2].size(), SDL_GetTicks() - began, same ? "the same" : "not the same");
+    return same ? "" : kChanges;
+}
+// --ag-online cps <game> <zip> --try, from the game's worker (ag_cps_worker.cpp). 0: tried and noted, or the window was closed
+int capcom_main(const std::string &set, const std::string &zip)
+{
+    const auto *title = ag::pilot::find(set);
+    if (!title) return 2;
+    std::error_code x;
+    fs::create_directories(fs::u8path(ag::paths::cps_settings() + "/" + set), x);
+    plat_steady(nullptr);
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER)) return 1;
+    std::string why;
+    {
+        Room room;
+        const char *name = getenv("AG_GAME_TITLE");
+        if (!room.open(name && *name ? name : set, why)) return 1;
+        why = try_capcom(*title, zip, [&](int percent) {
+            room.say("Trying the game for online play: " + std::to_string(percent) + "%", "Only this once. It is played by itself, and must stay the same.");
+            return !room.left && room.answer != -2;
+        });
+    }
+    SDL_Quit();
+    fprintf(stderr, "online: %s\n", why.empty() ? "it plays online" : why.c_str());
+    if (why == "stopped") return 0;
+    if (!why.empty() && why != kChanges) return 1;   /* (it may go better next time) */
+    ag::pilot::tried_note(*title, zip, why);
+    return 0;
+}
+
 // The match of a MAME game: its MAME waits for each frame's controls (ag_link.h)
 int play_mame(Room &room, Tape &tape, const std::string &set, const std::string &game, bool full, bool &was_on, std::string &why)
 {
@@ -414,7 +498,18 @@ int play_mame(Room &room, Tape &tape, const std::string &set, const std::string 
     plat_setenv("AG_LINK_MATCH", "1");
     plat_setenv("AG_LINK_SAY", ("The match is on. You are player " + std::to_string(me + 1)).c_str());
     const std::string log = ag::engines::log("mame");
-    plat_proc *mame = start(ag::engines::match_command("mame", set, game, full, port), log);
+    /* Windows can hold up whoever starts a program this large (its virus scanner reads the whole of it the first time). So
+       that is done beside: the others hear from this side meanwhile, or the match would be over after 5 seconds */
+    auto starting = std::async(std::launch::async, [log, words = ag::engines::match_command("mame", set, game, full, port)] {
+        if (const char *late = getenv("AG_ONLINE_TEST_LATE")) SDL_Delay((Uint32)atoi(late));
+        return start(words, log);
+    });
+    while (starting.wait_for(std::chrono::milliseconds(2)) != std::future_status::ready) {
+        if (why.empty()) tape.pump(why);
+        room.say("The match is on. The game is starting");
+    }
+    plat_proc *mame = starting.get();
+    if (mame && (!why.empty() || room.left)) { finish(mame, link); return 0; }
     if (!mame) { why = std::string("The game did not start: ") + plat_spawn_error(); return 0; }
     static const char *const auto_ = getenv("AG_ONLINE_AUTO");
     Hands made(auto_ ? (uint32_t)atoi(auto_) : 1);
@@ -422,6 +517,7 @@ int play_mame(Room &room, Tape &tape, const std::string &set, const std::string 
     Uint32 heard = began, first = 0;
     uint64_t frames = 0;
     int code = -1;
+    ag::pads::Controls keys;
     while (!plat_poll(mame, &code)) {
         if (!tape.pump(why)) break;
         const Uint32 now = SDL_GetTicks();
@@ -431,13 +527,14 @@ int play_mame(Room &room, Tape &tape, const std::string &set, const std::string 
         const bool front = plat_game_in_front(mame);
         while (link.frame(summed, sum)) {
             if (summed) tape.sum(frames, sum);
-            tape.hand(auto_ ? made.at(me, frames) : front ? ag::pads::cabinet(0, link.has) : 0);
+            if (keys.empty()) keys = ag::buttons::controls(ag::buttons::arcade_kind(link.has), set);
+            tape.hand(auto_ ? made.at(me, frames) : front ? ag::pads::cabinet(0, link.has, keys) : 0);
             frames++;
             heard = now;
             if (!first) first = now;
         }
         for (uint16_t all[4]; tape.next(all);) if (!link.controls(all)) break;
-        if (!first && now - began > 60000) { why = "The game did not start."; break; }
+        if (!first && now - began > 60000) { why = "The game did not start."; break; }   /* (sooner than the others give up: kStart) */
         if (first && now - heard > 20000 && tape.given == frames) { why = "The game stopped answering."; break; }
         if (room.win) {   // the window stays until the game's is there
             if (front || (first && now - first > 4000)) room.close();
@@ -544,6 +641,7 @@ int ag_online_main(int argc, char **argv)
 {
     if (argc < 6) { printf("--ag-online engine set game --host | --join CODE\n"); return 2; }
     const std::string engine = argv[2], set = argv[3], game = argv[4];
+    if (engine == "cps") return argc == 6 && !strcmp(argv[5], "--try") ? capcom_main(set, game) : 2;
     NglNetSettings net = {};
     net.delay = 0;
     net.ask = true;
@@ -576,6 +674,7 @@ int ag_online_main(int argc, char **argv)
     if (!chosen) return 2;
     std::string same, why;
     if (!ag::engines::match_ready(engine, set, game, same)) return give_up("This game does not play online.", false);
+    if (std::string part = ag::engines::part(engine); !ag::parts::open(part, why)) return give_up(why, false);
     if (ag::engines::match_tested(engine, set, why) && !why.empty()) return give_up(why, false);
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");   /* (MAME's window is the one in front) */
     plat_steady(nullptr);
@@ -597,6 +696,10 @@ int ag_online_main(int argc, char **argv)
         if (!why.empty()) return give_up(why, false);
     }
 
+    if (engine == "mame") {   /* read once, while the players still wait for each other: then Windows starts it at once in the match */
+        const std::string exe = ag::engines::folder(*ag::engines::find(engine)) + "/" + ag::engines::find(engine)->program;
+        std::thread([exe] { if (plat_proc *p = start({ exe, "-version" }, "")) { int code; for (int i = 0; i < 6000 && !plat_poll(p, &code); i++) SDL_Delay(10); plat_free(p); } }).detach();
+    }
     ngl_net_tape(ag::engines::match_id(engine, set, game).c_str(), same.c_str(), ag::engines::match_title(engine, set, game).c_str());
     char text[512] = "";
     net.most = ag::engines::match_most(engine, set, game);

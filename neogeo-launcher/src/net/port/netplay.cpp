@@ -818,6 +818,10 @@ namespace {
             default: break;
             }
         }
+        // (ArcadeRecomp: a wide fight online is the board's own, whatever this player has for playing alone)
+        if (hosting && getenv("AG_CPS_WIDE") && HasFeature("widescreen_walls")) {
+            SetFeatureForNow("widescreen_walls", 1);
+        }
     }
 } // namespace
 
@@ -1052,7 +1056,9 @@ void Netplay::Hello() {
         hello.U8(static_cast<uint8_t>(std::clamp(settings.runAhead, 0, 254)));      // (... and its run-ahead)
         // (... and its flags: 1, Early frame on, and 4, One frame less on, for the others' network readout; 2,
         // widescreen on: the match is widescreen only when every machine has it on)
-        hello.U8(static_cast<uint8_t>((settings.earlyFrame ? 1 : 0) | (settings.widescreen ? 2 : 0) | (settings.oneFrameLess ? 4 : 0)));
+        // (ArcadeRecomp: 8 in place of 2, since the shots and the enemies count the wide picture's columns: a copy from before
+        // would play the match by other rules, and so gets the board's picture)
+        hello.U8(static_cast<uint8_t>((settings.earlyFrame ? 1 : 0) | (settings.widescreen ? 16 : 0) | (settings.oneFrameLess ? 4 : 0)));
         // (ArcadeRecomp: it knows the lobby, and its own number. A copy without it does not look at what comes after)
         hello.U8(1);
         hello.U32(who);
@@ -1176,7 +1182,8 @@ namespace {
         SDL_free(out);
 #endif
         if (getenv("CPS2RECOMP_NET_DEBUG")) {
-            fprintf(stderr, "online: %s %s: curl %d: %s\n", method.c_str(), url.c_str(), exitCode, text.c_str());
+            const size_t path = url.find("/v1/"); // (not the service's address: it has a key in it)
+            fprintf(stderr, "online: %s %s: curl %d: %s\n", method.c_str(), path == std::string::npos ? "" : url.c_str() + path, exitCode, text.c_str());
         }
         const size_t line = text.rfind('\n');
         if (exitCode != 0 || line == std::string::npos) {
@@ -1715,7 +1722,7 @@ int Netplay::Waiting(Port &port, std::string &error) {
                 const uint32_t theirTicket = in.U32();
                 const int theirDelay = std::clamp<int>(in.U8(), 0, kMostAhead);
                 const int theirRunAhead = in.U8();
-                const int theirFlags = in.U8(); // (1: Early frame; 2: widescreen; 4: One frame less)
+                const int theirFlags = in.U8(); // (1: Early frame; 2, 8: widescreen, of a copy from before; 4: One frame less; 16: widescreen)
                 const bool theirLobby = in.ok && in.end - in.at >= 5 && in.U8(); // (ArcadeRecomp: Netplay::Hello)
                 const uint32_t theirWho = theirLobby ? in.U32() : 0;
                 // (in a match of two, one at each machine, whatever the other machine's People at this machine says)
@@ -1785,7 +1792,7 @@ int Netplay::Waiting(Port &port, std::string &error) {
                         // (widescreen only when every machine has it on: it changes where the fighters can go in some
                         // games, and both must see the same. A match of more than two is welcomed before all have come: 4:3)
                         // (the setting as it was before, put back for a match after one that turned it off: Port::Again)
-                        widescreenOff = settings.widescreen && (!(theirFlags & 2) || needed > 2);
+                        widescreenOff = settings.widescreen && (!(theirFlags & 16) || needed > 2);
                         if (settings.widescreen) {
                             SetFeatureForNow("widescreen", widescreenOff ? 0 : settings.widescreen);
                         }
@@ -3058,7 +3065,9 @@ void Netplay::Frame(Port &port, const uint16_t *controls, bool hold) {
             if (at != wrong) {
                 port.KeepState(kept[at % kKept].state);
             }
+            port.soonShown = at + 2 >= frame; // (ArcadeRecomp: the picture is made from these frames' object lists: Port::LookBeside)
             Run(port, at, false);
+            port.soonShown = false;
         }
         port.machine->audio.resize(sound);
         rollbacks++;

@@ -30,7 +30,7 @@ for core in $(sed -nE 's/.*"([a-z_]+_libretro\.dll)".*/\1/p' $neo/src/ag_machine
 done
 [[ -d $cores/licenses && -d $cores/source ]] || die "The engines of the older consoles have no licences or source: run bash scripts/build_cores.sh."
 engines=$neo/engines
-[[ -s $engines/mame/mame.exe && -s $engines/mame/arcade-games.tsv && -s $engines/dolphin/Dolphin.exe && -s $engines/n64/RMG.exe && -s $engines/nds/melonDS.exe && -s $engines/psp/PPSSPPWindows64.exe &&
+[[ -s $engines/mame/mame.exe && -s $engines/mame/arcade-games.tsv && -s $engines/dolphin/Dolphin.exe && -s $engines/n64/Core/mupen64plus.dll && -s $engines/nds/melonDS.exe && -s $engines/psp/PPSSPPWindows64.exe &&
    -s $engines/dc/flycast.exe && -s $engines/dc/arcade-sets.tsv && -s $engines/ps2/pcsx2-qt.exe && -s $engines/scummvm/scummvm.exe && -s $engines/scummvm/adventure-files.tsv && -s $engines/msx/openmsx.exe ]] ||
     die "The engines are not all there: run bash scripts/get_engines.sh once (it adds those that are missing)."
 python=
@@ -132,10 +132,10 @@ mkdir -p "$stage/tools" "$stage/src" "$stage/third_party/neogeorecomp" "$stage/t
 cp "$translator" "$stage/m68krecomp.exe"
 strip "$stage/m68krecomp.exe"
 cp "$neo/tools/recomp_ngcd.py" "$neo/tools/recomp_z80.py" "$stage/tools/"
+cp -r "$neo/tools/limits" "$stage/tools/"
 cp "$neo/src/recomp_rt.h" "$neo/src/z80_game.h" "$stage/src/"
 cp -r "$neo/src/rt" "$stage/src/rt"
 cp -r "$neo/third_party/neogeorecomp/include" "$stage/third_party/neogeorecomp/include"
-cp -r "$neo/third_party/shaders" "$stage/shaders"
 cp "$neo/tcc/tcc.exe" "$neo/tcc/libtcc.dll" "$stage/tcc/"
 cp -r "$neo/tcc/include" "$neo/tcc/lib" "$stage/tcc/"
 mkdir "$stage/licenses"; cp "$neo/tcc/COPYING" "$stage/licenses/tinycc-COPYING.txt"
@@ -225,7 +225,7 @@ engines_start() {
     local f; for f in Dolphin.exe Qt6Core.dll QtPlugins/platforms/qwindows.dll Sys msvcp140.dll vcruntime140.dll vcruntime140_1.dll; do
         [[ -e engines/dolphin/$f ]] || die "Dolphin has no $f in $PWD"
     done
-    for f in n64/{RMG.exe,portable.txt,Core/mupen64plus.dll,Plugin/GFX/mupen64plus-video-GLideN64.dll,Plugin/Input/RMG-Input.dll,platforms/qwindows.dll} nds/melonDS.exe \
+    for f in n64/{Core/mupen64plus.dll,Plugin/GFX/mupen64plus-video-GLideN64.dll,Plugin/RSP/mupen64plus-rsp-hle.dll,Data/mupen64plus.ini} nds/melonDS.exe \
              dc/{flycast.exe,arcade-sets.tsv,COPYING-GPL-2.0.txt} ps2/{pcsx2-qt.exe,Qt6Core.dll,QtPlugins/platforms/qwindows.dll,resources,docs/GPL.html,msvcp140.dll,vcruntime140.dll,vcruntime140_1.dll} \
              scummvm/{scummvm.exe,adventure-files.tsv,COPYING.txt} msx/{openmsx.exe,share/machines,doc/GPL.txt}; do
         [[ -e engines/$f ]] || die "No engines/$f in $PWD"
@@ -235,7 +235,7 @@ engines_start() {
         [[ -e engines/psp/$f ]] || die "PPSSPP has no $f in $PWD"
     done
     [[ ! -e engines/psp/installed.txt ]] || die "PPSSPP would save in the player's Documents: engines/psp/installed.txt"
-    echo "PASS: MAME starts; Dolphin, RMG, melonDS, PPSSPP, Flycast, PCSX2, ScummVM and openMSX are whole."
+    echo "PASS: MAME starts; Dolphin, melonDS, PPSSPP, Flycast, PCSX2, ScummVM, openMSX and the Nintendo 64 part are whole."
 }
 # every engine the launcher's table names loads from the package itself
 cores_load() {

@@ -20,10 +20,13 @@
 // where its variables went (lined up with games/ssf2t's), so these are its rewrites with this game's addresses.
 #include "alternative.h"
 #include "battle.h"
+#include "beside.h"
 #include "court.h"
 #include "hsf2.h"
 #include "state.h"
 #include "wide_ends.h"
+#include "wide_tests.h"
+#include "wide_text.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -322,9 +325,9 @@ namespace {
         return CameraRightEnd() >= CameraLeftEnd() + 2 * kSide && camera >= CameraLeftEnd() && camera <= CameraRightEnd();
     }
 
-    // An object's place: the panel's stay in the middle, the stage's and the fighters' go with the view
+    // An object's place: the panel's stay in the middle or go to the edges, the stage's and the fighters' go with the view
     int MoveObject(uint32_t tile, uint16_t attributes, int) {
-        return ThePanel(tile, attributes) ? 0 : g_shift;
+        return ThePanel(tile, attributes) ? wide::PanelPlace(false) : g_shift;
     }
 
     // 00342A, 003460, 003496 (Super Turbo's 003036, 00306E, 0030A6), from where each tests the object's place across (A6
@@ -341,13 +344,14 @@ namespace {
     constexpr Room kRooms[3] = {{0x200, 0x40, 0x180}, {0x240, 0x40, 0x1C0}, {0x280, 0x40, 0x200}};
 
     bool NearPicture(M68K &c, const Room &room) {
-        if (!Margin()) {
+        const int reach = beside::Reach(Margin());
+        if (!reach) {
             return false;
         }
         const uint32_t object = c.a[6] & 0xFFFFFF, layer = c.a[0] & 0xFFFFFF;
-        SetLow16(c.d[0], static_cast<uint16_t>(Low(c.d[0]) - Ram16(layer + kPlaceX) + 0x40 + Margin()));
+        SetLow16(c.d[0], static_cast<uint16_t>(Low(c.d[0]) - Ram16(layer + kPlaceX) + 0x40 + reach));
         SetLow16(c.d[1], static_cast<uint16_t>(Low(c.d[1]) - Ram16(layer + kPlaceY) + room.above));
-        if (Low(c.d[0]) > room.across + 2 * Margin() || Low(c.d[1]) > room.down) {
+        if (Low(c.d[0]) > room.across + 2 * reach || Low(c.d[1]) > room.down) {
             Return(c); // (not drawn)
             return true;
         }
@@ -417,7 +421,9 @@ void WidescreenBeforeFrame(Machine &machine) {
     const bool court = court::On();
     g_shown = (FeatureOn("widescreen") || court) && InFight() && !modes::StageViewer();
     g_play = g_shown && (!FeatureOn("widescreen_walls") || court);
+    wide::TestsReach(WideMargin(), WideMargin()); // (shots and the rest count its columns too: wide_tests.h)
     SetWide(machine, camera, shown);
+    beside::Want(g_shown && !g_play, g_shift); // (what stands beside the board's picture, with invisible walls: beside.h)
 }
 
 // A spare machine's frame (the modes' other machines) is drawn as wide as the port's picture is, so that the two can

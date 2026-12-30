@@ -51,7 +51,11 @@ def generate(catalog, listed, output):
     root = {g.get("name"): g for g in ElementTree.parse(catalog).getroot().findall("game")}
     parts, sets, table, seen = "", "", "", {}
     for name, revision, count, version, play, online in titles(listed):
-        rows, second = "", gamecfg.load(name).get("extra_set", "")   # (a game that reads another game's files too)
+        cfg = gamecfg.load(name)
+        rows, second = "", cfg.get("extra_set", "")   # (a game that reads another game's files too)
+        buttons, players = cfg.get("buttons", ""), int(cfg.get("players", "2"))   # (for the launcher's Controls page)
+        if not re.fullmatch(r"[A-Za-z0-9 |-]*", buttons) or not 1 <= players <= 4:
+            raise ValueError(f"{name}: buttons or players")
         for n, (rom_set, first) in enumerate(sets_of(name)):
             game = root.get(rom_set)
             if game is None:
@@ -79,7 +83,7 @@ def generate(catalog, listed, output):
             parts += f"inline constexpr Part ag_{name}_{n}_parts[] = {{\n{lines}}};\n"
             rows += f'    {{"{rom_set}", "{text}", "{game.get("cloneof") or ""}", ag_{name}_{n}_parts, {len(had)}}},\n'
         sets += f"inline constexpr Set ag_{name}_sets[] = {{\n{rows}}};\n"
-        table += f'    {{"{name}", "{revision}", {version}, ag_{name}_sets, {n + 1}, {str(play == "either").lower()}, {str(bool(second)).lower()}, {str(online == "yes").lower()}}},\n'
+        table += f'    {{"{name}", "{revision}", {version}, ag_{name}_sets, {n + 1}, {str(play == "either").lower()}, {str(bool(second)).lower()}, {str(online == "yes").lower()}, "{buttons}", {players}}},\n'
     Path(output).write_text(f"{parts}{sets}inline constexpr Title titles[] = {{\n{table}}};\n", encoding="ascii")
 
 

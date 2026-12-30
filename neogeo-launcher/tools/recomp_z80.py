@@ -381,9 +381,7 @@ def routine_writes(image, entry: int, limit: int = 4096, active=None) -> frozens
                 written = set(ALL_REGISTERS)
                 break
             b0 = image[pc]
-            for name, names in (("a", "a"), ("h", "h"), ("l", "l"), ("bc", "bc"), ("de", "de")):
-                if writes_register(image, pc, name):
-                    written.update(names)
+            written.update(registers_written(image, pc))
             if b0 in (0xDD, 0xFD):
                 written.add("ix" if b0 == 0xDD else "iy")
             if kind == "branch" and (b0 == 0xCD or b0 in CALL_CC or b0 & 0xC7 == 0xC7):
@@ -679,9 +677,8 @@ def evaluate_block(image, block: list[int], end: int):
             for name in routine_writes(image, callee):
                 reg[name] = fresh(pc, name)
         else:
-            for name in R8:
-                if name and writes_register(image, pc, {"b": "bc", "c": "bc", "d": "de", "e": "de"}.get(name, name)):
-                    reg[name] = fresh(pc, name)
+            for name in registers_written(image, pc):
+                reg[name] = (0, 1, f"{name}@{pc:x}")                 # (fresh)
     hl = pair("h", "l", end)
     if image[end] in (0xDD, 0xFD) and image[end + 1] == 0xE9:      # JP (IX), JP (IY)
         hl = get("ix" if image[end] == 0xDD else "iy")
@@ -746,6 +743,21 @@ def writes_register(image: bytes, pc: int, name: str) -> bool:
             return False
         return False                                             # IX/IY or memory only
     return b0 in REGISTER_WRITES[name]
+
+
+WRITTEN: dict = {}
+
+
+def registers_written(image, pc: int) -> tuple:
+    """The single registers that the instruction at pc may write: writes_register for each of them. It goes
+    by the instruction's own bytes, so each kind is looked at once."""
+    b0, b1 = image[pc], image[pc + 1]
+    kind = b0 if b0 not in (0xCB, 0xDD, 0xFD) else (b0, b1, image[pc + 3] if b1 == 0xCB and b0 != 0xCB else 0)
+    names = WRITTEN.get(kind)
+    if names is None:
+        names = WRITTEN[kind] = tuple(
+            name for name in R8 if name and writes_register(image, pc, {"b": "bc", "c": "bc", "d": "de", "e": "de"}.get(name, name)))
+    return names
 
 
 def stub_table(image, base: int, stride: int, limit: int) -> list[int]:
@@ -851,16 +863,19 @@ class FileView:
         return self.data[a]
 
 
-class MappedView:
-    """The Z80 address space of a cartridge under fixed bank values ($F800-$FFFF reads 0)."""
+class MappedView(dict):
+    """The Z80 address space of a cartridge under fixed bank values ($F800-$FFFF reads 0).
+    A byte that was asked for once is kept: the analysis asks for the same ones many times."""
 
     def __init__(self, image: bytes, banks: tuple):
+        super().__init__()
         self.image, self.banks = image, banks
         self.writes_memo: dict[int, frozenset] = {}
 
-    def __getitem__(self, a: int) -> int:
+    def __missing__(self, a: int) -> int:
         offset = physical(a & 0xFFFF, self.banks, len(self.image))
-        return 0 if offset is None else self.image[offset]
+        value = self[a] = 0 if offset is None else self.image[offset]
+        return value
 
 
 def discover_static(image: bytes, cd: bool = False) -> dict[tuple[str, int, int], tuple[int, bytes]]:

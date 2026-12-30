@@ -25,7 +25,7 @@ struct Machine {
     const char *covers;    // its name in the collection of covers
     int players;           // at one PC, with what the player has
     const char *start, *select;     // what the keys 1 and 5 are there ("": nothing)
-    std::vector<Button> buttons;    // the keys A S D Z X C Q W of player 1, F G H V B N R T of player 2
+    std::vector<Button> buttons;    // in the order of their usual keys (ag_buttons.cpp)
     int computer = 0;      // 1: a computer, the keys are its keyboard. 2: one played with a joystick: the arrow keys are that at first
 };
 extern const std::vector<Machine> all;
