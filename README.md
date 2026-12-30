@@ -6,14 +6,14 @@ over the internet.
 
 ## Download
 
-### [Download Arcade Launcher 0.8 for Windows](https://github.com/anskun7-alt/ArcadeRecomp/releases/download/v0.8/ArcadeLauncher-0.8-windows.zip)
+### [Download Arcade Launcher 0.9 for Windows](https://github.com/anskun7-alt/ArcadeRecomp/releases/download/v0.9/ArcadeLauncher-0.9-windows.zip)
 
-Test version of 29 December 2026, 266 MB. [What is new, and older versions](https://github.com/anskun7-alt/ArcadeRecomp/releases)
+Test version of 30 December 2026, 264 MB. [What is new, and older versions](https://github.com/anskun7-alt/ArcadeRecomp/releases)
 
 1. Unpack the whole ZIP into a new, empty folder.
 2. Start `arcade-launcher.exe`. If Windows says "Windows protected your PC": **More info**, then **Run anyway**. The
    program is not signed, so Windows does not know it.
-3. Press **+ Add games**, choose your game's file, then press **Play**.
+3. Press **+ Add games** and choose your game's file. It gets ready by itself; then press **Play**.
 
 Everything that plays the games is in the ZIP: nothing else has to be installed or downloaded. No game is included.
 **Guides** in the launcher has a page for every console: what you need, how to add it, and what happens then. The keys
@@ -63,6 +63,8 @@ and right. In Metal Slug 5, The King of Fighters '97 and '97 Plus, the Street Fi
 Dinosaurs and The Punisher you also play there, up to the new edges. So you do in Metal Slug X for the PlayStation (the
 American disc). The others show their own picture.
 
+The games look as they always did. A new look with smoother lines is being worked on and is not in this version yet.
+
 It is a test version. Which games were really played, what was not tested and what is known to go wrong is in
 `docs/STATUS.md` of the source (see below).
 
@@ -82,9 +84,9 @@ games and machines. All names and trademarks belong to their owners and are used
 
 ## The source
 
-- **Of version 0.8:** the second file of the release,
-  [`ArcadeLauncher-0.8-windows-source.zip`](https://github.com/anskun7-alt/ArcadeRecomp/releases/download/v0.8/ArcadeLauncher-0.8-windows-source.zip)
-  (38 MB), together with the source of the small engines. The other programs (MAME, Dolphin and so on) are there as their
+- **Of version 0.9:** the second file of the release,
+  [`ArcadeLauncher-0.9-windows-source.zip`](https://github.com/anskun7-alt/ArcadeRecomp/releases/download/v0.9/ArcadeLauncher-0.9-windows-source.zip)
+  (39 MB), together with the source of the small engines. The other programs (MAME, Dolphin and so on) are there as their
   makers publish them; `licenses` in the download says where their source is.
 - **The folders here on `main`** are still those of version 0.6, for Neo Geo and Capcom only.
 
@@ -115,7 +117,7 @@ cmake --build build/cmake
 Preparing a Neo Geo game also needs TinyCC in `neogeo-launcher/tcc` (`scripts/build_tcc.sh` builds it from
 its source). For CPS games see [cps2recomp/docs/BUILDING.md](cps2recomp/docs/BUILDING.md); your own game
 set is needed to build one. The scripts in `scripts/` have the folder `D:\Dev\Projects\ArcadeRecomp`
-written in them: change it to yours. How to build 0.8 is in its own source, `docs/STATUS.md`.
+written in them: change it to yours. How to build 0.9 is in its own source, `docs/STATUS.md`.
 
 ## Licences
 
