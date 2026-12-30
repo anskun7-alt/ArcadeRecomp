@@ -2,7 +2,7 @@
 
 Version 3 · Alpha 4 · Windows x64 · Revision 1.10 · 30 December 2026
 
-**New in revision 1.10**, with version 0.9: a request to Yuri's Astra, to [recreate the visuals](FOR-YURI.md#the-visuals-a-request-to-yuris-astra), and [what comes next](#what-comes-next), as agreed with Ans on 30 December. Nintendo 64 now plays in our own player and online, the wide picture is played in, every console has its page in AG Settings, and the download is 264 MB instead of 595. [Where each engine stands](#where-each-engine-stands), the [order of the steps](#the-steps-m1-to-m8) and the [sizes](#where-the-size-is) are brought up to date.
+**New in revision 1.10**, with version 0.9: everything that remains is now [a list of 17 steps](STEPS-FOR-ASTRA.md). Yuri's AI, Astra, chooses first, and Ans's side does what is left out: [what comes next](#what-comes-next). It begins with a request to [recreate the visuals](FOR-YURI.md#the-visuals-a-request-to-yuris-astra). Nintendo 64 now plays in our own player and online, the wide picture is played in, every console has its page in AG Settings, and the download is 264 MB instead of 595. [Where each engine stands](#where-each-engine-stands), the [order of the steps](#the-steps-m1-to-m8) and the [sizes](#where-the-size-is) are brought up to date.
 
 **New in revision 1.9.1**: the two branches are together. The controllers, the lobby, PSP and the one look are now in the same launcher as all the newer machines. That makes [43 machines and 32 engines](#in-the-launcher-now-43-machines-32-engines), and the list of [what is still to come](#still-to-come-easier-ones-first) is short.
 
@@ -225,15 +225,18 @@ Review the branch, merge into `main` after approval and retest the exact release
 
 ## What comes next
 
-> Agreed with Ans on 30 December. One thing at a time: each step is finished, tested and shown before the next one begins. After each one everything that worked still works.
+> Decided by Ans on 30 December: Yuri's AI, Astra, chooses first from [the 17 steps that remain](STEPS-FOR-ASTRA.md), and Ans's side does what Astra leaves out. One thing at a time: each step is finished, tested and shown before the next one begins. After each one everything that worked still works.
 
-| Step | What is done | State |
+| What | Steps in the list | Here in the plan |
 |---|---|---|
-| The visuals | **Yuri's Astra** recreates the visuals of the games, even better than ours. Our look "Clean lines" is the starting point: [the request, with everything that still goes wrong](FOR-YURI.md#the-visuals-a-request-to-yuris-astra) | asked on 30 December |
-| PSP, Dreamcast and DS inside | They play in our own player, as Nintendo 64 does: M3 and M2 of [the steps](#the-steps-m1-to-m8) | next on our side. Ready-made libraries of these engines exist |
-| PlayStation 2, GameCube and Wii inside | The same, with Dolphin's own options in AG Settings, such as taking over the settings of a controller: M5 | after that |
-| MAME, adventure games, MSX | A trial of each shows whether it fits behind the plug | later |
-| Neo Geo and Capcom behind the same plug | M6: one player instead of three | later |
+| The visuals of the games, even better than our look "Clean lines": [the request](FOR-YURI.md#the-visuals-a-request-to-yuris-astra) | 1 and 2 | below |
+| PSP, Dreamcast and DS in our own player, as Nintendo 64 is | 3 to 5 | M3 and M2 |
+| PlayStation 2, GameCube and Wii, with Dolphin's own options in AG Settings | 6 and 7 | M5 |
+| MAME, adventure games, MSX: a trial of each | 8 and 9 | M4 |
+| Neo Geo and Capcom behind the same plug: one player instead of three | 10 | M6, S5, S7 |
+| Online for the machines that cannot do it yet | 11 | M7, S2 |
+| A launcher that sleeps, storage and backup, picture filters, known faults, new machines | 12 to 16 | 04B, 05 |
+| The questions about licences | 17 | [LICENCE-CHECK.md](LICENCE-CHECK.md) |
 
 ### The new look: Clean lines
 
@@ -361,7 +364,7 @@ One engine is one pull request. Start a free game of that machine from the launc
 
 ### Who does it
 
-Since revision 1.10 the way is the plug, not a menu in each foreign program. PSP, Dreamcast and DS are done on Ans's side next, then PlayStation 2, GameCube and Wii. Yuri is asked to look at the order, and at our menus in the games that are in already. Whoever starts on an engine writes their name beside it here, so that nobody does it twice.
+Since revision 1.10 the way is the plug, not a menu in each foreign program. These are steps 3 to 10 of [the list for Astra](STEPS-FOR-ASTRA.md). The table there says who has taken what, so that nobody does it twice.
 
 ## The main goal: one engine for every game
 

@@ -13,6 +13,7 @@ root = pathlib.Path(__file__).resolve().parent.parent
 github = "https://github.com/anskun7-alt/ArcadeRecomp/blob/ans/joined/"      # where a link to another guide leads
 books = {  # the guide, its PDF, the small red line above its title
     "FOR-YURI.md": ("Arcade-Games-For-Yuri.pdf", "For Yuri / Version 0.9"),
+    "STEPS-FOR-ASTRA.md": ("Arcade-Games-Steps-For-Astra.pdf", "For Yuri's AI / What remains"),
     "WHAT-CHANGED.md": ("Arcade-Games-What-Changed.pdf", "History / Versions 0.1 to 0.9"),
     "ALPHA-4-HANDOFF.md": ("Arcade-Games-Development-Plan.pdf", ""),
     "TESTING-GUIDE.md": ("Arcade-Games-Testing-Guide.pdf", "For testers / Version 0.9"),

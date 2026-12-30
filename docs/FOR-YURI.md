@@ -12,7 +12,7 @@ Version 0.9, 30 December 2026. What was added, changed and fixed since the last 
 - **Online with a lobby.** The host sees who asks to join, and lets in or turns away each one. Not yet tested between two homes.
 - **A controller is enough** for the whole launcher, and the screen shows the buttons of the controller in use.
 - **Less than half the download:** 264 MB instead of 595 in version 0.7.
-- **One big request:** Yuri's Astra should recreate the visuals of the games, even better than ours. [All about it](#the-visuals-a-request-to-yuris-astra).
+- **What remains is a list of 17 steps for Yuri's AI, Astra.** Astra chooses first, and we do what Astra leaves out: [the list](STEPS-FOR-ASTRA.md). It begins with [the visuals](#the-visuals-a-request-to-yuris-astra).
 
 ![A tab in the library for every console you have games of](pictures/library.png) ![A guide for every console: what you need, how to add it, what happens then](pictures/guides.png)
 ![AG Settings has a page for every console, here the Nintendo DS](pictures/settings.png) ![Private match: choose the game, how many play, and who may come in](pictures/private-match.png)
@@ -149,14 +149,17 @@ We suggest the first way for all games, and the second as a trial with one.
 
 ## What comes next
 
-| Step | What is done | State |
-|---|---|---|
-| The visuals | Yuri's Astra recreates them, with our look "Clean lines" as the starting point: [the request](#the-visuals-a-request-to-yuris-astra) | asked on 30 December |
-| PSP, Dreamcast and DS inside | They play in our own window, with our menu, keys, saved games and controllers. The three separate programs go | next on our side |
-| PlayStation 2, GameCube and Wii inside | The same, with Dolphin's own options, such as taking over the settings of a controller | after that |
-| MAME, adventure games, MSX | A trial of each shows how they can come inside | later |
+Everything that remains is in [17 steps for Yuri's AI, Astra](STEPS-FOR-ASTRA.md), also as a PDF: `Arcade-Games-Steps-For-Astra.pdf`. Each step says what to do, where in the code, what to watch, and when it is done.
 
-The whole plan is in [the development plan](ALPHA-4-HANDOFF.md#what-comes-next), revision 1.10.
+| Steps | What |
+|---|---|
+| 1 and 2 | The visuals: first a hand, a foot and a face, then every game |
+| 3 to 10 | One engine for every game: PSP, Dreamcast, DS, PlayStation 2, GameCube, Wii, other arcade games, adventure games and MSX come into our own window, and Neo Geo and Capcom behind the same plug |
+| 11 | Online for the machines that cannot do it yet |
+| 12 to 16 | A launcher that sleeps, a page "Storage" and a backup, the picture filters, the known faults, new machines |
+| 17 | The questions about licences |
+
+**Please let Astra answer first:** "taken" or "left out" beside every step. What is left out, Ans's side does. Until then we start none of them, so that nothing is done twice.
 
 ## Please decide
 

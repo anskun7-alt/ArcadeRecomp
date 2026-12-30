@@ -246,8 +246,8 @@ both branches together, so that work can start.
      switched off at first, or take it out?
    - Is "one engine for every game" the right main goal, and are its steps in the right order?
    - What is the weakest PC the games should run on?
-5. A request to Yuri's Astra: recreate the visuals of the games, even better than our look "Clean lines". What it should become, and what still
-   goes wrong in ours, most of all hands and toes: [the request](FOR-YURI.md#the-visuals-a-request-to-yuris-astra).
+5. Let Astra, Yuri's AI, choose from [the 17 steps that remain](STEPS-FOR-ASTRA.md): "taken" or "left out" beside each. Ans's side does what is left
+   out. The first step is [the visuals](FOR-YURI.md#the-visuals-a-request-to-yuris-astra), even better than our look "Clean lines".
 
 ## Rules for whoever works on this
 
@@ -256,5 +256,5 @@ both branches together, so that work can start.
 - Do not say that a game or a mode works before it was run. Write down what was not tested.
 - Keep the jade and red design and the AG logo.
 
-More: [for Yuri](FOR-YURI.md) · [what changed](WHAT-CHANGED.md) · [plan and handoff](ALPHA-4-HANDOFF.md) · [engines](ENGINES.md) · [testing guide](TESTING-GUIDE.md) · [test results](TEST-ADD-AND-PLAY.md) ·
+More: [for Yuri](FOR-YURI.md) · [what remains, in steps](STEPS-FOR-ASTRA.md) · [what changed](WHAT-CHANGED.md) · [plan and handoff](ALPHA-4-HANDOFF.md) · [engines](ENGINES.md) · [testing guide](TESTING-GUIDE.md) · [test results](TEST-ADD-AND-PLAY.md) ·
 [may it be sold?](LICENCE-CHECK.md) · [building](../scripts/PILOT-04A1.md). The same as PDFs: `docs/Arcade-Games-*.pdf`, made by `scripts/make_pdfs.py`
