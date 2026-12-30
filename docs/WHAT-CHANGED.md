@@ -5,7 +5,7 @@
 ## After 0.9: in the source, not in a download yet
 
 - **The look "Clean lines" draws better and faster.** Jaws, ears, necks and hair stay whole, thin lines run on instead of breaking up, and bars of small squares are smooth. One picture takes 4 to 6 thousandths of a second instead of 40 to 60.
-- It is **not offered in any menu yet**: it still has to be compared with the original picture in many games.
+- It is **not offered in any menu yet**. Hands and toes still go wrong in it, among other things. Yuri's Astra is asked to recreate the visuals, even better: [the request](FOR-YURI.md#the-visuals-a-request-to-yuris-astra).
 
 ## 0.9, 30 December 2026
 

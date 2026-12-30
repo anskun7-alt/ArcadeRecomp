@@ -12,6 +12,7 @@ Version 0.9, 30 December 2026. What was added, changed and fixed since the last 
 - **Online with a lobby.** The host sees who asks to join, and lets in or turns away each one. Not yet tested between two homes.
 - **A controller is enough** for the whole launcher, and the screen shows the buttons of the controller in use.
 - **Less than half the download:** 264 MB instead of 595 in version 0.7.
+- **One big request:** Yuri's Astra should recreate the visuals of the games, even better than ours. [All about it](#the-visuals-a-request-to-yuris-astra).
 
 ![A tab in the library for every console you have games of](pictures/library.png) ![A guide for every console: what you need, how to add it, what happens then](pictures/guides.png)
 ![AG Settings has a page for every console, here the Nintendo DS](pictures/settings.png) ![Private match: choose the game, how many play, and who may come in](pictures/private-match.png)
@@ -34,7 +35,7 @@ Version 0.9, 30 December 2026. What was added, changed and fixed since the last 
 - **More of the stage on a wide screen:** Metal Slug 5, The King of Fighters '97 and '97 Plus, Street Fighter Alpha, Alpha 3 and II, Final Fight, Cadillacs and Dinosaurs, The Punisher, and Metal Slug X for the PlayStation (the American disc). "Play on a wide screen" in the AG Menu goes back to the arcade's own limits.
 - **Nintendo 64 games are drawn wider,** and keep their pace: where the graphics chip cannot keep up, fewer points are drawn until it can.
 - **Full screen without a border and without the taskbar** for every game. F11 or Alt+Enter goes to a window and back.
-- **Being worked on: a look with smoother lines,** "Clean lines". Faces, hair and thin lines are drawn anew from the game's own picture, and nothing in the game is changed. It is fast enough now, but not offered in any menu yet: see [what comes next](#what-comes-next).
+- **Being worked on: a look with smoother lines,** "Clean lines". Faces, hair and thin lines are drawn anew from the game's own picture, and nothing in the game is changed. It is fast enough now, but not offered in any menu yet: see [the request to Yuri's Astra](#the-visuals-a-request-to-yuris-astra).
 
 ### Playing together
 
@@ -89,12 +90,69 @@ All on one Windows 11 PC, with keys and controllers pressed by a test program.
 
 Everything that works, with its limits: [STATUS.md](STATUS.md).
 
+## The visuals: a request to Yuri's Astra
+
+Ans would like Yuri's Astra to recreate the visuals of the games. Ours, the look "Clean lines", is fine as a starting point. **Astra's should look even better.** Here is everything we know, also what still goes wrong in ours.
+
+### What it should become
+
+- **The same game, drawn for a screen of today.** The same figures, poses, colours and moves. How the game plays, computes and saves is not touched.
+- **Lines** are straight or evenly curved, never random. No strokes across walls, floors or crowds.
+- **Faces and hair** are at least as good as the original: the same expression, and hair in clean strands.
+- **Hands and feet** have every finger and every toe, in the right number and length.
+- **Shades** are like in a good illustration: soft where a body is round, sharp where cloth or metal has an edge. No flat patches, and no smear.
+- **Walls, floors, trees and crowds** keep their material: stone stays stone.
+
+### What still goes wrong in ours
+
+| Where | What happens |
+|---|---|
+| **Toes:** Ryu and Ken in Street Fighter Alpha 3, the barefoot enemy in Final Fight | They become claws or small hooks of different lengths, or run together into one point |
+| **Fingers and fists:** Ryu, Cody in Final Fight, Nick Fury in The Punisher | Fingers melt into each other. Cody's fist looks like a letter B, and Nick Fury's back hand is a smooth ball without fingers |
+| **Shoes:** Mai's sandals in The King of Fighters '97 | The red toe caps become blobs |
+| **Small faces:** Ryu beside his large portrait | Eyes and brows run into one dark patch. Large portraits are good |
+| **Hair** | Better than at first. It can get better still: strands drawn as strands |
+| **Stone and concrete:** the street in Final Fight | The grain turns soft, like watercolour |
+| **Stripes and frames** | The striped building behind Hannah in Cadillacs and Dinosaurs loses some stripes. The white frame of the energy bar in Street Fighter Alpha 3 waves a little |
+| **Small black points:** elbows and window sills in Final Fight | They are in the original artwork, but large they look like holes. They should become what they are meant to be: a shadow, a button, a gap |
+| **Pace:** Metal Slug X for the PlayStation | 179 of 4,500 pictures came slightly late |
+
+**What must not come back** from our first tries: flat patches and hard strokes ("like a kid painted over a masterpiece", in Ans's words), crowds that look like a child's drawing, an extra limb or a trail behind a body, and loose pieces at the edges of the picture.
+
+### Why ours stops there
+
+A finger is two or three points wide in the original, and the gap between two fingers is one. Our look only compares neighbouring points. It does not know that it is drawing a hand, so it cannot count the fingers. Whoever does better has to know what is in the picture.
+
+### Two ways to do it
+
+**1. A better way of drawing, for all games at once.** It gets the game's picture and gives back one that is four times as wide and high. The place for it is ready: `ag::lines::Picture::draw` in `ag_lines.h`. Neo Geo, Capcom, PlayStation and the older consoles all go through it. What is missing is something that has learned what hands, faces and hair look like, for example a small trained network on the graphics chip. It has about 8 thousandths of a second for a picture; ours takes 4 to 6.
+
+**2. New artwork for one game.** Every figure and every background is drawn anew, four times as large, and shown in place of the old one. That can look best of all. But the launcher cannot load such artwork yet, so we would build that part first; a game has thousands of pieces in several colours; and it is new work for each game.
+
+We suggest the first way for all games, and the second as a trial with one.
+
+### The rules
+
+- **The original picture stays the default,** and Yuri's look of the launcher too. The new visuals are a choice until Yuri and Ans decide otherwise.
+- **Nothing made from a commercial game goes into Git or into the download,** neither pictures of it nor artwork redrawn from it: that belongs to the game's owner. A way of drawing that works on the player's PC, from the player's own copy, is fine. For public examples there are [free games](TESTING-GUIDE.md#free-games-to-test-with).
+- **What is added must fit the licence GPL-3.0,** also the data of a trained network.
+
+### How we judge it
+
+1. The original and the new picture of the same moment, large and side by side. One shape that looks worse than the original means: not ready.
+2. Count the fingers and the toes.
+3. Ten seconds of play: nothing flickers, doubles or leaves a trail.
+4. 60 pictures a second on an ordinary laptop.
+5. The games to look at: Street Fighter Alpha 3, Final Fight, The Punisher, Cadillacs and Dinosaurs, The King of Fighters '97, Metal Slug 5, and Metal Slug X for the PlayStation.
+
+**A good first step:** only a hand, a foot and a face, for Ans and Yuri to look at, before anything else is drawn. Ans has our tries beside the original and sends them.
+
 ## What comes next
 
 | Step | What is done | State |
 |---|---|---|
-| The new look | "Clean lines" is compared with the original picture in many games. A shape that looks worse than the original counts as a fault. Only then it is offered, as a choice: your look and the original picture stay the default | next |
-| PSP, Dreamcast and DS inside | They play in our own window, with our menu, keys, saved games and controllers. The three separate programs go | after it |
+| The visuals | Yuri's Astra recreates them, with our look "Clean lines" as the starting point: [the request](#the-visuals-a-request-to-yuris-astra) | asked on 30 December |
+| PSP, Dreamcast and DS inside | They play in our own window, with our menu, keys, saved games and controllers. The three separate programs go | next on our side |
 | PlayStation 2, GameCube and Wii inside | The same, with Dolphin's own options, such as taking over the settings of a controller | after that |
 | MAME, adventure games, MSX | A trial of each shows how they can come inside | later |
 

@@ -246,6 +246,8 @@ both branches together, so that work can start.
      switched off at first, or take it out?
    - Is "one engine for every game" the right main goal, and are its steps in the right order?
    - What is the weakest PC the games should run on?
+5. A request to Yuri's Astra: recreate the visuals of the games, even better than our look "Clean lines". What it should become, and what still
+   goes wrong in ours, most of all hands and toes: [the request](FOR-YURI.md#the-visuals-a-request-to-yuris-astra).
 
 ## Rules for whoever works on this
 

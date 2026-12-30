@@ -2,7 +2,7 @@
 
 Version 3 · Alpha 4 · Windows x64 · Revision 1.10 · 30 December 2026
 
-**New in revision 1.10**, with version 0.9: [what comes next](#what-comes-next), as agreed with Ans on 30 December. Nintendo 64 now plays in our own player and online, the wide picture is played in, every console has its page in AG Settings, and the download is 264 MB instead of 595. [Where each engine stands](#where-each-engine-stands), the [order of the steps](#the-steps-m1-to-m8) and the [sizes](#where-the-size-is) are brought up to date.
+**New in revision 1.10**, with version 0.9: a request to Yuri's Astra, to [recreate the visuals](FOR-YURI.md#the-visuals-a-request-to-yuris-astra), and [what comes next](#what-comes-next), as agreed with Ans on 30 December. Nintendo 64 now plays in our own player and online, the wide picture is played in, every console has its page in AG Settings, and the download is 264 MB instead of 595. [Where each engine stands](#where-each-engine-stands), the [order of the steps](#the-steps-m1-to-m8) and the [sizes](#where-the-size-is) are brought up to date.
 
 **New in revision 1.9.1**: the two branches are together. The controllers, the lobby, PSP and the one look are now in the same launcher as all the newer machines. That makes [43 machines and 32 engines](#in-the-launcher-now-43-machines-32-engines), and the list of [what is still to come](#still-to-come-easier-ones-first) is short.
 
@@ -229,8 +229,8 @@ Review the branch, merge into `main` after approval and retest the exact release
 
 | Step | What is done | State |
 |---|---|---|
-| The new look | "Clean lines" is compared with the original picture in many games, and what is worse is repaired | next |
-| PSP, Dreamcast and DS inside | They play in our own player, as Nintendo 64 does: M3 and M2 of [the steps](#the-steps-m1-to-m8) | after it. Ready-made libraries of these engines exist |
+| The visuals | **Yuri's Astra** recreates the visuals of the games, even better than ours. Our look "Clean lines" is the starting point: [the request, with everything that still goes wrong](FOR-YURI.md#the-visuals-a-request-to-yuris-astra) | asked on 30 December |
+| PSP, Dreamcast and DS inside | They play in our own player, as Nintendo 64 does: M3 and M2 of [the steps](#the-steps-m1-to-m8) | next on our side. Ready-made libraries of these engines exist |
 | PlayStation 2, GameCube and Wii inside | The same, with Dolphin's own options in AG Settings, such as taking over the settings of a controller: M5 | after that |
 | MAME, adventure games, MSX | A trial of each shows whether it fits behind the plug | later |
 | Neo Geo and Capcom behind the same plug | M6: one player instead of three | later |
@@ -241,11 +241,11 @@ Review the branch, merge into `main` after approval and retest the exact release
 
 **The rule.** The look is there to improve a masterpiece, not to paint over it. A shape that looks worse than the original counts as a fault. Your look and the original picture stay the default; the new one will be a choice.
 
-**Where it stands.** One picture takes 4 to 6 thousandths of a second on an Intel Core i7-10850H; it was 40 to 60. Metal Slug 5 and Final Fight keep their full pace with it. In Metal Slug X for the PlayStation 179 of 4,500 pictures came slightly late (13 of 3,300 without it). A slower PC was not tried. Known faults: the white frame of an energy bar in Street Fighter Alpha 3 waves a little, and a striped building in Cadillacs and Dinosaurs loses some of its stripes.
+**Where it stands.** One picture takes 4 to 6 thousandths of a second on an Intel Core i7-10850H; it was 40 to 60. Metal Slug 5 and Final Fight keep their full pace with it. In Metal Slug X for the PlayStation 179 of 4,500 pictures came slightly late (13 of 3,300 without it). A slower PC was not tried. What still goes wrong, most of all hands and toes, is in [the request to Yuri's Astra](FOR-YURI.md#the-visuals-a-request-to-yuris-astra).
 
 **Where the code is.** `ag_lines.h`, `ag_lines_draw.h` and `ag_lines_steps.h`, the same files in `neogeo-launcher/src/` and `cps2recomp/port/`. No menu offers it. For a test: `smooth=2` in `launcher.ini` together with the variable `AG_LOOK_TRIAL=1`.
 
-**When it is offered.** After the comparison in many games, with Ans and Yuri looking at the pictures.
+**What happens with it.** It stays in the source as the starting point for Astra's. Yuri and Ans decide whether it is offered in the meantime.
 
 ## Every machine in one launcher
 
