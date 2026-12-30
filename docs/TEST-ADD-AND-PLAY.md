@@ -1,6 +1,6 @@
 # Add a game and play: test results
 
-25 to 27 December 2026, Windows 11 Pro, build 26300. All runs hidden, on one PC. Where to get the free games: TESTING-GUIDE.md. "Played" means coin, start and play with keys.
+25 to 30 December 2026, up to version 0.9. Windows 11 Pro, build 26300. All runs hidden, on one PC. Where to get the free games: [the testing guide](TESTING-GUIDE.md). "Played" means coin, start and play with keys.
 
 | Game | File | Added with | Played | Saves | Online |
 |---|---|---|---|---|---|
@@ -119,7 +119,27 @@ Controllers were simulated, nothing was heard, and the desktop of the tests was 
 | The launcher is closed, or the game taken off the list, while a disc is unpacked | nothing half-done is left |
 | The menu sound: each kind of action, off, off after a restart, no loudspeaker | pass |
 
-The other 58 Capcom games were built and load. We have no copy of them, so nobody has played them here; online stays off for them.
+The other 58 Capcom games were built and load. Four versions of Street Fighter II were played with the data of a collection; of the other 54 we have no copy, so nobody has played them here. Online opens for a copy of them only after the launcher has checked it by itself.
+
+## What 0.8 and 0.9 added, 29 and 30 December
+
+| Case | Result |
+|---|---|
+| Nintendo 64 in our own window: Super Smash Bros. and Mario Kart 64. Started, saved, loaded, closed, Continue; a fight and a race played by the computer | pass. Places saved with F5 in version 0.7 cannot be loaded; what a game saves itself is kept |
+| Its pace: Super Smash Bros. in a maximised window, on the built-in graphics of a laptop (Intel UHD) | 60 pictures a second, without a break in the sound. It was 52 |
+| Online: both games for 2, 3 and 4, also with one player in 4:3 and the others wide | pass: the same game on all sides at every check |
+| Metal Slug X (PlayStation, the American disc) in the wide picture, all six missions, played by made-up controls in stretches, each to its boss | pass. A strip or a corner at the edge can be black or wrong for a moment. Not played through by a person |
+| The King of Fighters '97 and '97 Plus, fighters and shots go to the new edges | pass: the computer played both to the end |
+| Metal Slug 5 with the new edges | pass as far as it was played: the last stages, the last bosses and vehicles were not reached |
+| Capcom games with the new edges: Street Fighter Alpha, Alpha 3, Street Fighter II, Final Fight, Cadillacs and Dinosaurs, The Punisher | pass. Cadillacs with complete panels for three and four players |
+| Online in the wide picture: Final Fight, The Punisher, Cadillacs, Street Fighter Alpha, Super Turbo | pass: both sides showed the same at every look |
+| Online for the other Capcom games: the launcher first plays the game by itself, three times half a minute | pass with games we have. Nobody has played a match with one of the 58 others |
+| PlayStation 2: Xump, Fruit'Y and Jet Li: Rise to Honor, with a player's own BIOS | pass; Jet Li was played into its first fight |
+| PSP: Metal Slug XX | pass, played into its first level |
+| Settings of every console in AG Settings | PSP, DS and MAME: the changed picture was looked at. PlayStation 2, Dreamcast, Wii, GameCube, MSX and adventure games: only what is written for the program was checked |
+| Full screen without a border, F11, Alt+Enter | pass on a screen of 1920x1080; a second screen was not tried |
+| The package of 0.9 | every engine opens and starts, all 63 Capcom parts load, five Capcom games run. The long play test (131 cases, passed on 26 December) was not repeated with it |
+| **Not offered yet:** the look "Clean lines" | twelve scenes drawn the same on older and newer processors, with one and four threads. One picture takes 4 to 6 ms. Metal Slug 5 and Final Fight keep their pace; in Metal Slug X 179 of 4,500 pictures were slightly late. The comparison with the original in many games is still to come |
 
 ## What was checked
 

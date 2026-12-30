@@ -144,7 +144,7 @@ Neo Geo, PlayStation and older console games. [ENGINES.md](ENGINES.md) says what
 | **New:** a page for every console in AG Settings: its picture, its sound, its keys, and what its engine can do | works. For PSP, DS and arcade games of MAME a changed picture was looked at; for PlayStation 2, Dreamcast, Wii, GameCube, MSX and adventure games only what is written for the program was checked |
 | **New:** a tab in the library for every console the player has games of, and guides for every console | works, in three window sizes, with a controller, keys and mouse |
 | One look, one font and one style in the launcher and in every menu, lobby and message of ours | works. The eight separate programs still show some things of their own. The version for arcade monitors was only seen in pictures |
-| **New:** the whole package as a ZIP | 266 MB instead of 595. The engines and the Capcom parts are packed small; one is opened when a game first needs it, which takes 1 to 8 seconds, once. Its own checks pass: every engine opens and starts, all 63 Capcom parts load, five Capcom games run. The long play test (131 cases, passed by the package of 26 December) was not repeated with it |
+| **New:** the whole package as a ZIP | 264 MB instead of 595. The engines and the Capcom parts are packed small; one is opened when a game first needs it, which takes 1 to 8 seconds, once. Its own checks pass: every engine opens and starts, all 63 Capcom parts load, five Capcom games run. The long play test (131 cases, passed by the package of 26 December) was not repeated with it |
 
 The single results are in [TEST-ADD-AND-PLAY.md](TEST-ADD-AND-PLAY.md), those of the older consoles in [ENGINES.md](ENGINES.md).
 
@@ -155,7 +155,7 @@ The single results are in [TEST-ADD-AND-PLAY.md](TEST-ADD-AND-PLAY.md), those of
   Bluetooth is the next test.
 - Sound from the speakers. The automatic runs have no sound.
 - A second PC with this version.
-- 56 of the 63 Capcom games. They load, but we have no copy to play. Marvel vs. Capcom is one of them.
+- 54 of the 63 Capcom games. They load, but we have no copy to play. Marvel vs. Capcom is one of them.
 - A Wii game, and a disc of a real GameCube game.
 - Games for the 32X, PC Engine CD and Game & Watch. The first two need the player's own system files, and we have none; for
   Game & Watch we found no free game.
@@ -208,7 +208,7 @@ The single results are in [TEST-ADD-AND-PLAY.md](TEST-ADD-AND-PLAY.md), those of
 
 ## The plan
 
-The steps are those of [ALPHA-4-HANDOFF.md](ALPHA-4-HANDOFF.md), revision 1.9.1. The request of revision 1.7, to make the
+The steps are those of [ALPHA-4-HANDOFF.md](ALPHA-4-HANDOFF.md), revision 1.10. The request of revision 1.7, to make the
 launcher better to use with a controller alone, **is done**, so it need not be done again: please try it and say
 what is missing. Revision 1.8 asks for something new: our menu and look for
 [the programs that still have their own](ALPHA-4-HANDOFF.md#engines-that-still-need-our-menu-and-look). Revision 1.9.1 brings
@@ -230,7 +230,7 @@ both branches together, so that work can start.
 | M1: older consoles in our own player | done, with twelve more machines since then (Lynx to DOS); waits for Yuri's review |
 | M2 to M8: one engine for every game | begun: Nintendo 64 is in our player, which can show pictures of the graphics card now. PSP, Dreamcast, PlayStation 2, adventure games and MSX are still programs of their own. One online play, with one lobby, is there for MAME, PlayStation, Nintendo 64, the older consoles and PSP (M7) |
 | S1 to S7: speed | the first measurement is done |
-| Z1 to Z6: size | the download is 266 MB instead of 595: engines and Capcom parts packed small, the source in a ZIP of its own, parts of other programs that no game needs left out. The packaging stops above its limit |
+| Z1 to Z6: size | the download is 264 MB instead of 595: engines and Capcom parts packed small, the source in a ZIP of its own, parts of other programs that no game needs left out. The packaging stops above its limit |
 
 ## What Yuri can do next
 
@@ -254,5 +254,5 @@ both branches together, so that work can start.
 - Do not say that a game or a mode works before it was run. Write down what was not tested.
 - Keep the jade and red design and the AG logo.
 
-More: [plan and handoff](ALPHA-4-HANDOFF.md) · [engines](ENGINES.md) · [testing guide](TESTING-GUIDE.md) · [test results](TEST-ADD-AND-PLAY.md) ·
-[may it be sold?](LICENCE-CHECK.md) · [building](../scripts/PILOT-04A1.md)
+More: [for Yuri](FOR-YURI.md) · [what changed](WHAT-CHANGED.md) · [plan and handoff](ALPHA-4-HANDOFF.md) · [engines](ENGINES.md) · [testing guide](TESTING-GUIDE.md) · [test results](TEST-ADD-AND-PLAY.md) ·
+[may it be sold?](LICENCE-CHECK.md) · [building](../scripts/PILOT-04A1.md). The same as PDFs: `docs/Arcade-Games-*.pdf`, made by `scripts/make_pdfs.py`

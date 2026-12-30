@@ -1,6 +1,6 @@
 # Testing guide: add a game and play
 
-For the test package `ArcadeLauncher-04A1-test-<commit>.zip`. The package is not in Git: Ans sends it to you.
+For version 0.9, 30 December 2026: [ArcadeLauncher-0.9-windows.zip](https://github.com/anskun7-alt/ArcadeRecomp/releases/tag/v0.9), 264 MB.
 Unpack it into a new folder and open `arcade-launcher.exe`. `READ ME FIRST.txt` has the steps and the keys.
 
 ## Free games to test with
@@ -171,8 +171,9 @@ launcher was on one PC. A test between two homes is the one we miss most.
    for another friend. When every place is taken, the host starts the match. Who comes in without being asked about is a
    choice in AG Settings, Online.
 
-- Capcom games that can host: `dino` (2 to 4 players), `ffight`, `punisher`, `sfa` and `sfa3` (2). For all others it is
-  switched off until they are tested.
+- Capcom games that can host: `dino` (2 to 4 players), `ffight`, `punisher`, `sfa` and `sfa3` (2). For every
+  other one the launcher plays the game by itself for half a minute first, three times, and opens online play for your copy
+  only if it stays the same each time. Nobody has played a match with one of those yet.
 - New: arcade games that MAME plays, PlayStation, the older consoles with two controllers, and PSP games with a wireless
   mode. The first time you host one, the launcher plays it twice by itself, for up to a minute, and compares. If the two
   differ, the game stays offline and its page says why. Saving is off during such a match. We played Penguin Brothers,
@@ -181,7 +182,8 @@ launcher was on one PC. A test between two homes is the one we miss most.
   with two places, because the game's file does not say how many it is for: open the others in the lobby.
 - You can also host from inside a Capcom game: F1, Online, "Host a match". Your game goes on until somebody asks to join.
 - Wii and GameCube: "Online with Dolphin" on the game's page opens Dolphin's own window for it, with codes of its own. No
-  match was played there yet. Nintendo 64 is online for up to 4 (tested with 2). DS is not online.
+  match was played there yet. Nintendo 64 is online for up to 4: Super Smash Bros. and Mario Kart 64 were tested with 2, 3 and 4. Not
+  online: DS, Dreamcast, PlayStation 2, adventure games and MSX.
 - The package has the address of a match service in `online_service.txt`: cps2recomp's own, run by its author. It gives
   the short codes and helps when two networks cannot reach each other. The file is not in Git. Without it the launcher
   uses direct codes, for two people; such a match starts by itself when the other one is there.

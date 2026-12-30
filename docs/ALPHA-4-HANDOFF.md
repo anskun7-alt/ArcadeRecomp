@@ -1,6 +1,8 @@
 # Arcade Games development plan
 
-Version 3 · Alpha 4 · Windows x64 · Revision 1.9.1 · 28 December 2026
+Version 3 · Alpha 4 · Windows x64 · Revision 1.10 · 30 December 2026
+
+**New in revision 1.10**, with version 0.9: [what comes next](#what-comes-next), as agreed with Ans on 30 December. Nintendo 64 now plays in our own player and online, the wide picture is played in, every console has its page in AG Settings, and the download is 264 MB instead of 595. [Where each engine stands](#where-each-engine-stands), the [order of the steps](#the-steps-m1-to-m8) and the [sizes](#where-the-size-is) are brought up to date.
 
 **New in revision 1.9.1**: the two branches are together. The controllers, the lobby, PSP and the one look are now in the same launcher as all the newer machines. That makes [43 machines and 32 engines](#in-the-launcher-now-43-machines-32-engines), and the list of [what is still to come](#still-to-come-easier-ones-first) is short.
 
@@ -221,6 +223,30 @@ Redesign the CPS F1 menu shown in the pilot, then the Neo Geo menu. Align Resume
 
 Review the branch, merge into `main` after approval and retest the exact release commit. Tag a new prerelease, not Alpha 3. Publish the verified ZIP, SHA-256 checksum, matching source and limitations on GitHub Releases. Test the downloaded asset on a clean PC. Players extract the app once, keep their game ZIPs intact and click Play. No branch switching or developer setup.
 
+## What comes next
+
+> Agreed with Ans on 30 December. One thing at a time: each step is finished, tested and shown before the next one begins. After each one everything that worked still works.
+
+| Step | What is done | State |
+|---|---|---|
+| The new look | "Clean lines" is compared with the original picture in many games, and what is worse is repaired | next |
+| PSP, Dreamcast and DS inside | They play in our own player, as Nintendo 64 does: M3 and M2 of [the steps](#the-steps-m1-to-m8) | after it. Ready-made libraries of these engines exist |
+| PlayStation 2, GameCube and Wii inside | The same, with Dolphin's own options in AG Settings, such as taking over the settings of a controller: M5 | after that |
+| MAME, adventure games, MSX | A trial of each shows whether it fits behind the plug | later |
+| Neo Geo and Capcom behind the same plug | M6: one player instead of three | later |
+
+### The new look: Clean lines
+
+**What it is.** An arcade picture is 224 to 240 lines high, and a screen of today has four to nine times as many. The look draws the picture anew at that size, from the game's own picture: slanted and curved lines become smooth, and faces, hair and thin lines stay whole. The game itself is not changed: it computes, plays and saves as before.
+
+**The rule.** The look is there to improve a masterpiece, not to paint over it. A shape that looks worse than the original counts as a fault. Your look and the original picture stay the default; the new one will be a choice.
+
+**Where it stands.** One picture takes 4 to 6 thousandths of a second on an Intel Core i7-10850H; it was 40 to 60. Metal Slug 5 and Final Fight keep their full pace with it. In Metal Slug X for the PlayStation 179 of 4,500 pictures came slightly late (13 of 3,300 without it). A slower PC was not tried. Known faults: the white frame of an energy bar in Street Fighter Alpha 3 waves a little, and a striped building in Cadillacs and Dinosaurs loses some of its stripes.
+
+**Where the code is.** `ag_lines.h`, `ag_lines_draw.h` and `ag_lines_steps.h`, the same files in `neogeo-launcher/src/` and `cps2recomp/port/`. No menu offers it. For a test: `smooth=2` in `launcher.ini` together with the variable `AG_LOOK_TRIAL=1`.
+
+**When it is offered.** After the comparison in many games, with Ans and Yuri looking at the pictures.
+
 ## Every machine in one launcher
 
 > Added in revision 1.6. The easy machines came first and are done. "Easy" and "hard" are about playing on one PC: online play needs work and tests of its own for each engine.
@@ -268,7 +294,7 @@ Review the branch, merge into `main` after approval and retest the exact release
 
 No BIOS is in the package. Where one is needed the launcher names the file, and the player adds their own like a game. The older consoles were tried with free games only: [ENGINES.md](ENGINES.md) has the results, versions and licences. What was played on the others is in [STATUS.md](STATUS.md). Not played yet: a Wii game and a Game & Watch one, because we have none, and games for the 32X and the PC Engine CD, because nobody here has their system files. The free test disc for the Sega CD stays on its engine's loading screen.
 
-**Five of them came as separate programs,** against the rule below that a new machine is a library. PSP, Dreamcast and PlayStation 2 need 3D pictures; adventure games and MSX need whole folders of files. Our player can do neither yet. They play now, and they become libraries in M3 or after it.
+**Five of them came as separate programs,** against the rule below that a new machine is a library. PSP, Dreamcast and PlayStation 2 need 3D pictures; adventure games and MSX need whole folders of files. Our player can do neither yet. They play now, and they become libraries in M3 or after it: [what comes next](#what-comes-next).
 
 ### Still to come, easier ones first
 
@@ -292,7 +318,7 @@ No BIOS is in the package. Where one is needed the launcher names the file, and 
 
 ## Engines that still need our menu and look
 
-> Added in revision 1.8, a request from Ans to Yuri and Yuri's AI: some programs in the package still show a menu, a font and settings of their own. Every game should feel like one Arcade Games, whatever plays it. This list is here so that none is forgotten.
+> Added in revision 1.8, a request from Ans to Yuri and Yuri's AI: some programs in the package still show a menu and a font of their own. Every game should feel like one Arcade Games, whatever plays it. This list is here so that none is forgotten.
 
 ### What every game should have
 
@@ -309,15 +335,15 @@ No BIOS is in the package. Where one is needed the launcher names the file, and 
 | Engine | Machines | Ours already | Still its own |
 |---|---|---|---|
 | Our three players | Neo Geo, Capcom, PlayStation, the older consoles | everything | nothing; but our menu is there twice until M6 |
-| MAME | other arcade games | logo and name, lobby, controllers, font and colours of its menu | the menu itself, its settings, short notices at the start |
-| PPSSPP | PSP | logo and name, lobby, controllers, colours of its menu | the menu itself, its settings, the font |
-| Dolphin | Wii, GameCube | logo and name, controllers | no menu over the game; own windows for settings and online |
+| MAME | other arcade games | logo and name, lobby, controllers, font and colours of its menu, its settings in AG Settings | the menu itself, short notices at the start |
+| PPSSPP | PSP | logo and name, lobby, controllers, colours of its menu, its settings in AG Settings | the menu itself, the font. **Next to come into our player** |
+| Dolphin | Wii, GameCube | logo and name, controllers, its main settings in AG Settings | no menu over the game; own windows for online and for the rest of its options |
 | (RMG) | Nintendo 64 | **done in 0.8:** plays in our own player, with our menu, our settings and our controllers | |
-| melonDS | Nintendo DS | logo and name, our keys, the buttons of each controller | the menu bar and the settings; it reads the controllers itself |
-| Flycast | Dreamcast, and four arcade boards | logo and name, our keys | the menu (Tab), its settings, the font; it reads the controllers itself |
-| PCSX2 | PlayStation 2 | logo and name, our keys | the menu (Esc), its settings, the font; it reads the controllers itself |
-| ScummVM | adventure games | logo and name | the menu (Ctrl+F5), its settings, the font; it reads the controllers itself |
-| openMSX | MSX | logo and name, F5 and F9 | its menu, its console (F10), the font; it reads the controllers itself |
+| melonDS | Nintendo DS | logo and name, our keys, the buttons of each controller, its settings in AG Settings | the menu bar; it reads the controllers itself. **Next to come into our player** |
+| Flycast | Dreamcast, and four arcade boards | logo and name, our keys, its settings in AG Settings | the menu (Tab), the font; it reads the controllers itself. **Next to come into our player** |
+| PCSX2 | PlayStation 2 | logo and name, our keys, its settings in AG Settings | the menu (Esc), the font; it reads the controllers itself |
+| ScummVM | adventure games | logo and name, its settings in AG Settings | the menu (Ctrl+F5), the font; it reads the controllers itself |
+| openMSX | MSX | logo and name, F5 and F9, its settings in AG Settings | its menu, its console (F10), the font; it reads the controllers itself |
 
 The last four came with revision 1.9. `plat_dress` in `platform.c` gives them our logo and the game's name, as it does for every program the launcher starts. Start and Select held for 2 seconds close them, and the launcher is back.
 
@@ -335,15 +361,15 @@ One engine is one pull request. Start a free game of that machine from the launc
 
 ### Who does it
 
-Ans asks Yuri to take over this list, now that both branches are in. Whoever starts on an engine writes their name beside it here, so that nobody does it twice.
+Since revision 1.10 the way is the plug, not a menu in each foreign program. PSP, Dreamcast and DS are done on Ans's side next, then PlayStation 2, GameCube and Wii. Yuri is asked to look at the order, and at our menus in the games that are in already. Whoever starts on an engine writes their name beside it here, so that nobody does it twice.
 
 ## The main goal: one engine for every game
 
-> Today a game opens in one of twelve ways: our Neo Geo player, our Capcom player, our player for libraries, or one of nine separate programs with menus and settings of their own. The goal is one Arcade Games engine: every game opens in the same window with the same menu, keys, saved games and online play.
+> Today a game opens in one of eleven ways: our Neo Geo player, our Capcom player, our player for libraries, or one of eight separate programs with menus of their own. The goal is one Arcade Games engine: every game opens in the same window with the same menu, keys, saved games and online play.
 
 ### What "one engine" means
 
-**One player.** Window, picture, sound, controllers, F1 menu, saving, Continue, pictures for the library and online play are written once. That player exists: it is `ag_core.cpp`, and 21 of the 32 engines already run in it.
+**One player.** Window, picture, sound, controllers, F1 menu, saving, Continue, pictures for the library and online play are written once. That player exists: it is `ag_core.cpp`, and 22 of the 32 engines already run in it, Nintendo 64 as the first one with 3D pictures.
 
 **One plug.** Each engine is connected through the same small interface, libretro's. It says: start this game, run one picture, here are the buttons, save, load.
 
@@ -366,7 +392,7 @@ Each step is one pull request. After each one everything that worked still works
 | M7 | One online play for all machines: the same rooms, codes and match service | online code written twice |
 | M8 | Clean up: one place for settings and saved games; old saved games are carried over | everything that is left twice |
 
-**The order.** The Capcom half of M6 first: it waits for nothing and makes the package smaller by more than any other step. Then M3, because PSP and Dreamcast wait for it. Then M2, M4 and M5, and the Neo Geo half of M6. M7 grows with them: each engine gets its online test when it is in the player. M8 is last. New machines from the list above can come in between, as libraries from the start.
+**The order,** as agreed on 30 December. First PSP and Dreamcast (the rest of M3) with DS (M2): the player can show 3D pictures now, and these three use what Nintendo 64 brought. Then PlayStation 2 with GameCube and Wii (M5). MAME (M4), adventure games and MSX follow after a trial of each. The Capcom and Neo Geo half of M6 no longer has to come first: its parts are packed small since 0.8, so the download does not wait for it. M7 grows with them: each engine gets its online test when it is in the player. M8 is last. New machines from the list above can come in between, as libraries from the start.
 
 ### Online for every machine
 
@@ -396,6 +422,8 @@ Measured on 26 December, one thing at a time, on an Intel Core i7-10850H with it
 | Going back for online play | 7 pictures or more on every new machine but the Super Nintendo, which reaches 0 to 2 |
 | MAME, Dolphin, melonDS | not measured: they are programs of their own |
 
+Since then: Super Smash Bros. (Nintendo 64) went from 52 to 60 pictures a second in a maximised window on this PC, because fewer points are drawn whenever the graphics chip cannot keep up.
+
 The launcher and the small engines are fast enough today. But the free games we measured with are simple: real ones can ask more.
 
 ### The steps, S1 to S7
@@ -405,48 +433,55 @@ The launcher and the small engines are fast enough today. But the free games we 
 | S1 | The same measurement on a second, weaker PC, and before every package: `test_cores.sh` prints it | every engine at least 2 times as fast as needed on the weakest PC we want to support. Yuri and Ans choose that PC |
 | S2 | Super Nintendo: bringing back a saved game takes 10 to 15 ms, because bsnes switches the console off and on each time. It has a quicker way, which it uses inside itself: use that one for online play | 4 pictures or more, enough for online play |
 | S3 | The heavier engines (bsnes, Mesen, BlastEm, later MAME) are compiled a second time with what a test run showed about them (profile-guided optimization) | faster without a change in their code. Not tried yet: kept only if it helps |
-| S4 | 3D pictures stay on the graphics card from the engine to the window (with step M3) | PSP, Dreamcast and Nintendo 64 at full speed on built-in graphics |
+| S4 | 3D pictures stay on the graphics card from the engine to the window (with step M3) | PSP, Dreamcast and Nintendo 64 at full speed on built-in graphics. **Done for Nintendo 64** |
 | S5 | Neo Geo games are prepared by a program of ours in place of Python | less waiting after adding a game, and a smaller package |
 | S6 | The time from a key to the picture is measured. Where an engine has time to spare, it can hide one picture of delay (run-ahead) | the same feeling as the console |
-| S7 | The common Capcom code is compiled once, not 63 times (with step M6) | a full build in minutes. It takes about an hour now |
+| S7 | The common Capcom code is compiled once, not 63 times (with step M6) | a full build in minutes. It takes about half an hour now |
 
 **Rule.** The free games of `get_free_games.sh` run before and after each step. Pictures, saved games and Continue must be the same.
 
 ## Size plan
 
-> With the older consoles in it the package was a ZIP of 391 MB, and 1 GB unpacked; with the newer machines, but without PSP, it is 582 MB and 1.4 GB. Much of that is the same code several times. The aim of the steps below was under 150 MB with the machines of 26 December; what the newer ones add is in [ENGINES.md](ENGINES.md#how-big-the-package-is-and-its-limit).
+> The download of version 0.9 is 264 MB, with 43 machines in it; version 0.7 was 595 MB. The aim is still under 150 MB for the machines of 26 December. What each engine adds is in [ENGINES.md](ENGINES.md#how-big-the-package-is-and-its-limit).
 
 ### Where the size is
 
-| Part | In the ZIP | Unpacked |
-|---|---|---|
-| 63 Capcom parts, each with the same common code | 156 MB | 342 MB |
-| MAME | 89 MB | 312 MB |
-| Nintendo 64 (RMG; in 0.8 only the parts that play: 15 MB, 51 MB) | 48 MB | 121 MB |
-| Wii and GameCube (Dolphin) | 24 MB | 57 MB |
-| Source code, which the licences ask for | 27 MB | 29 MB |
-| Nintendo DS (melonDS) | 18 MB | 42 MB |
-| Python, for preparing Neo Geo games | 7 MB | 21 MB |
-| The ten new engines, 16 machines | 7 MB | 35 MB |
-| Everything else | 14 MB | 45 MB |
-| **The whole package of 26 December** | **391 MB** | **1,004 MB** |
+The engines are packed small inside the ZIP, and each is unpacked once, when its first game is played.
+
+| Part | In the ZIP |
+|---|---|
+| Adventure games (ScummVM) | 62 MB |
+| Other arcade games (MAME) | 58 MB |
+| PlayStation 2 (PCSX2) | 21 MB |
+| Wii and GameCube (Dolphin) | 16 MB |
+| Nintendo 64 | 15 MB |
+| PSP (PPSSPP) | 14 MB |
+| Nintendo DS (melonDS) | 13 MB |
+| Dreamcast and four arcade boards (Flycast) | 7 MB |
+| MSX (openMSX) | 6 MB |
+| 63 Capcom parts, with what they need | 24 MB |
+| The small engines of the older consoles, with PlayStation, Saturn and DOS | 13 MB |
+| The launcher itself, Python for preparing Neo Geo games, and everything else | 15 MB |
+| **The whole package of 0.9** | **264 MB** |
+
+Unpacked it is 348 MB at first, and about 1 GB when every console was used once. The source is a second download of 39 MB.
 
 ### The steps, Z1 to Z6
 
 | Step | What is done | The ZIP gets smaller by | How sure |
 |---|---|---|---|
-| Z1 | The common Capcom code once, and a small file for each game (with step M6) | about 149 MB, and 326 MB unpacked | a trial link of 61 of the 63 games gave 10 MB for all of them. They were not run in that form yet |
-| Z2 | The source code in a second ZIP beside the package | 27 MB | sure. Both must be offered at the same place |
-| Z3 | Nintendo 64, DS and Dolphin as libraries (steps M2, M3, M5) | about 70 MB | from the sizes of the libretro project's own builds |
+| Z1 | The common Capcom code once, and a small file for each game (with step M6) | little by now: the 63 parts are packed together since 0.8, 24 MB instead of 156. On the PC it would still save about 300 MB | a trial link of 61 of the 63 games gave 10 MB for all of them. They were not run in that form yet |
+| Z2 | The source code in a second ZIP beside the package | 27 MB | **done in 0.8.** Both are offered at the same place |
+| Z3 | Nintendo 64, DS and Dolphin as libraries (steps M2, M3, M5) | to be measured again: the separate programs are packed small now | Nintendo 64 **done in 0.8:** 15 MB instead of 48. PSP, Dreamcast and DS are next |
 | Z4 | MAME with only the arcade machines, as a library (step M4) | not known yet | needs a trial build |
 | Z5 | Neo Geo games prepared without Python (step S5) | about 6 MB | an estimate |
-| Z6 | Packed as one block (`.7z`) in place of a ZIP | about 210 MB on its own, much of it the same as Z1 | measured. Windows 11 opens `.7z` by itself, Windows 10 does not |
+| Z6 | Packed as one block (`.7z`) in place of a ZIP | about 330 MB, together with Z2 and Nintendo 64 | **done in 0.8 in another way:** each engine is packed as one block inside the ZIP, so every Windows can still open the download |
 
-With Z1, Z2, Z3 and Z5 the ZIP is about 140 MB, even if MAME stays as it is. Z6 helps at once: the download would be about 180 MB today. But the folder on the PC stays as big, and players on Windows 10 need a program to open it. That is a decision for Yuri and Ans.
+What is left is mostly two programs: ScummVM and MAME are 120 of the 264 MB. ScummVM with only the kinds of games our launcher offers, and MAME with only the arcade machines (Z4), are the next things to measure.
 
 ### Keeping it small
 
-**A table and a limit.** `stage_pilot.sh` prints how big each part is and stops when the ZIP is over its limit: 620 MB now, 400 MB before the newer machines and PSP. The limit goes down after each step. Raising it is a decision, with the reason in the pull request.
+**A table and a limit.** `stage_pilot.sh` prints how big each part is and stops when the ZIP is over its limit: 300 MB now, 620 MB before version 0.8. The limit goes down after each step. Raising it is a decision, with the reason in the pull request.
 
 **Nothing twice.** One copy of each library in the package. Unused parts of an engine are left out of its build and of its source: that took the sources of the ten new engines from 33 to 8 MB.
 
